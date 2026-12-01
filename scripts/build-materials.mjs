@@ -19,23 +19,23 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const MATC_VERSION = '1.53.4';
+const MATC_VERSION = '1.81.0';
 const RELEASE_BASE = `https://github.com/google/filament/releases/download/v${MATC_VERSION}`;
 /** SHA-256 of each release archive, so a tampered download is never executed. */
 const ARCHIVES = {
   linux: {
     file: `filament-v${MATC_VERSION}-linux.tgz`,
-    sha256: '7ce0242434927ef4916c58788b49ba06642fae3ec350be0704bf819eb450f8da',
+    sha256: 'ce4ee046c9ed7254448bca2a08fd25afce5481ec48d8c457391d19bfddda3a1f',
     binary: 'filament/bin/matc',
   },
   darwin: {
     file: `filament-v${MATC_VERSION}-mac.tgz`,
-    sha256: 'b042bb2219b8dd8cdb6a0610dfff6bd2f861d49f88db54befe29040f1e3b0087',
+    sha256: 'dd4dd2db2a27b188e22aac7feb39e1dd06091c5131a42cc581cf8e6d8755cc1c',
     binary: 'filament/bin/matc',
   },
   win32: {
     file: `filament-v${MATC_VERSION}-windows.tgz`,
-    sha256: '83d061cd63c11abde47b22842e09b7c4df9db4fdb34fd1d15780bc84f72251a1',
+    sha256: 'c0181617a3056501fe9c987d1de99c9f112a5b27db3f8a155821eb613b25010e',
     binary: 'bin/matc.exe',
   },
 };
