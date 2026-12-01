@@ -312,7 +312,7 @@ class WorldRenderer(
     }
 
     private fun destroyDrawn(d: Drawn) {
-        scene.removeEntity(d.entity)
+        scene.remove(d.entity)
         engine.destroyEntity(d.entity)
         EntityManager.get().destroy(d.entity)
     }

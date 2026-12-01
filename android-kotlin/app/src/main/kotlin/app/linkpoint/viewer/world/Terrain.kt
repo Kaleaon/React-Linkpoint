@@ -108,12 +108,12 @@ class TerrainRenderer(private val engine: Engine, private val scene: Scene, priv
             .material(0, instance).culling(false).build(engine, e)
         scene.addEntity(e)
         entity = e; face = newFace
-        if (oldEntity != 0) { scene.removeEntity(oldEntity); engine.destroyEntity(oldEntity); EntityManager.get().destroy(oldEntity) }
+        if (oldEntity != 0) { scene.remove(oldEntity); engine.destroyEntity(oldEntity); EntityManager.get().destroy(oldEntity) }
         old?.destroy(engine)
     }
 
     fun destroy() {
-        if (entity != 0) { scene.removeEntity(entity); engine.destroyEntity(entity); EntityManager.get().destroy(entity) }
+        if (entity != 0) { scene.remove(entity); engine.destroyEntity(entity); EntityManager.get().destroy(entity) }
         face?.destroy(engine)
         composition?.let { engine.destroyTexture(it) }
         engine.destroyMaterialInstance(instance)

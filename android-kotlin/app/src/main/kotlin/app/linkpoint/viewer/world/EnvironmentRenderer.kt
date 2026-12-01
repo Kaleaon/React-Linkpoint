@@ -122,7 +122,7 @@ class EnvironmentRenderer(private val engine: Engine, private val scene: Scene, 
     }
 
     fun destroy() {
-        for (e in listOf(skyEntity, waterEntity)) if (e != 0) { scene.removeEntity(e); engine.destroyEntity(e); EntityManager.get().destroy(e) }
+        for (e in listOf(skyEntity, waterEntity)) if (e != 0) { scene.remove(e); engine.destroyEntity(e); EntityManager.get().destroy(e) }
         skyVb?.let { engine.destroyVertexBuffer(it) }; skyIb?.let { engine.destroyIndexBuffer(it) }
         waterVb?.let { engine.destroyVertexBuffer(it) }; waterIb?.let { engine.destroyIndexBuffer(it) }
         engine.destroyMaterialInstance(skyMi); engine.destroyMaterialInstance(waterMi)
