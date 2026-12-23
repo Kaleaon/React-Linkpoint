@@ -1185,14 +1185,21 @@ export class LLQuaternion {
     public w: number = 1,
   ) {}
 
+  /**
+   * Unpacks a Second Life 12-byte packed unit quaternion (x, y, z as Float32 LE),
+   * reconstructing w = sqrt(max(0, 1 - x^2 - y^2 - z^2)).
+   */
   static unpack(buffer: ArrayBuffer): LLQuaternion {
+    if (buffer.byteLength < 12) {
+      throw new RangeError('A packed LLQuaternion requires at least 12 bytes');
+    }
     const view = new DataView(buffer);
-    return new LLQuaternion(
-      view.getFloat32(0, LITTLE_ENDIAN),
-      view.getFloat32(4, LITTLE_ENDIAN),
-      view.getFloat32(8, LITTLE_ENDIAN),
-      view.getFloat32(12, LITTLE_ENDIAN),
-    );
+    const x = view.getFloat32(0, LITTLE_ENDIAN);
+    const y = view.getFloat32(4, LITTLE_ENDIAN);
+    const z = view.getFloat32(8, LITTLE_ENDIAN);
+    const wSq = 1 - (x * x + y * y + z * z);
+    const w = wSq > 0 ? Math.sqrt(wSq) : 0;
+    return new LLQuaternion(x, y, z, w);
   }
 }
 
