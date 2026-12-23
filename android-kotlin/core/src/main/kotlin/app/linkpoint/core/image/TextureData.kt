@@ -5,6 +5,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -65,7 +66,8 @@ object TextureOps {
 
 /**
  * Downloads textures from the region's GetTexture capability and decodes them (JPEG 2000). Large
- * textures are decoded at reduced resolution ([maxDimension]); results and failures are remembered.
+ * textures are decoded at reduced resolution ([maxDimension]). Successful results are cached;
+ * failed downloads are evicted so transient failures can be retried.
  */
 class TextureFetcher(
     private val http: Http,
@@ -76,25 +78,22 @@ class TextureFetcher(
 ) {
     private val gate = Semaphore(maxConcurrent)
     private val cache = ConcurrentHashMap<UUID, Deferred<Result<TextureData>>>()
+    private val lastFailure = ConcurrentHashMap<UUID, Throwable>()
 
     fun peek(id: UUID): TextureData? {
         val d = cache[id] ?: return null
         return if (d.isCompleted) d.getCompleted().getOrNull() else null
     }
 
-    fun failure(id: UUID): Throwable? {
-        val d = cache[id] ?: return null
-        return if (d.isCompleted) d.getCompleted().exceptionOrNull() else null
-    }
+    fun failure(id: UUID): Throwable? = lastFailure[id]
 
     /**
      * Drop the decoded pixels of a finished texture once they have been uploaded elsewhere (the GPU), so they do not
-     * pile up on the heap. Failures are kept so a bad texture is not requested again; a released texture is fetched
-     * again only if it is requested again.
+     * pile up on the heap. A released texture is fetched again only if it is requested again.
      */
     fun release(id: UUID) {
         val d = cache[id] ?: return
-        if (d.isCompleted && d.getCompleted().isSuccess) cache.remove(id, d)
+        if (d.isCompleted) cache.remove(id, d)
     }
 
     val pending: Int get() = cache.values.count { !it.isCompleted }
@@ -103,7 +102,8 @@ class TextureFetcher(
     fun request(id: UUID): Boolean {
         if (cache.containsKey(id)) return true
         val cap = capability() ?: return false
-        val job = scope.async(Dispatchers.Default) {
+        lateinit var job: Deferred<Result<TextureData>>
+        job = scope.async(Dispatchers.Default, start = CoroutineStart.LAZY) {
             gate.withPermit {
                 runCatching {
                     val sep = if (cap.contains('?')) '&' else '?'
@@ -111,11 +111,18 @@ class TextureFetcher(
                     if (!r.ok) throw java.io.IOException("Texture $id: HTTP ${r.status}")
                     val first = J2kDecoder.decode(r.body, discardLevels = discardFor(r.body))
                     TextureOps.fromImage(first)
+                }.also { res ->
+                    res.onSuccess { lastFailure.remove(id) }
+                    res.onFailure { ex ->
+                        lastFailure[id] = ex
+                        cache.remove(id, job)
+                    }
                 }
             }
         }
         val prior = cache.putIfAbsent(id, job)
-        if (prior != null) job.cancel()
+        if (prior != null) { job.cancel(); return true }
+        job.start()
         return true
     }
 
@@ -128,7 +135,7 @@ class TextureFetcher(
         return d
     }
 
-    fun clear() { cache.clear() }
+    fun clear() { cache.clear(); lastFailure.clear() }
 }
 
 /** Reads just the image size from a codestream or JP2 file. */

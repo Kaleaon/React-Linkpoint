@@ -1,5 +1,9 @@
 package app.linkpoint.core.inventory
 
+import app.linkpoint.core.llsd.Llsd
+import app.linkpoint.core.llsd.asLlsdList
+import app.linkpoint.core.llsd.asLlsdMap
+import java.util.UUID
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -130,12 +134,26 @@ class AisClient(
     }
 
     override suspend fun createFolder(parentId: String, name: String, folderType: Int): String {
-        val bodyPayload = """{"name":"$name","folder_type":$folderType,"parent_id":"$parentId"}"""
+        val parentValue: Any = runCatching { UUID.fromString(parentId) }.getOrNull() ?: parentId
+        val bodyPayload = Llsd.toXml(
+            mapOf(
+                "categories" to listOf(
+                    mapOf(
+                        "name" to name,
+                        "type_default" to folderType,
+                        "parent_id" to parentValue,
+                    )
+                )
+            )
+        )
         val response = transport.execute(
             method = "POST",
             url = "$capabilityUrl/category/$parentId",
             body = bodyPayload,
-            headers = mapOf("Content-Type" to "application/json")
+            headers = mapOf(
+                "Content-Type" to "application/llsd+xml",
+                "Accept" to "application/llsd+xml",
+            )
         )
         return extractIdFromResponse(response.body, parentId)
     }
@@ -161,7 +179,10 @@ class AisClient(
             method = "POST",
             url = "$capabilityUrl/category/$folderId",
             body = jsonPayload,
-            headers = mapOf("Content-Type" to "application/json")
+            headers = mapOf(
+                "Content-Type" to "application/llsd+xml",
+                "Accept" to "application/llsd+xml",
+            )
         )
         return extractIdFromResponse(response.body, folderId)
     }
@@ -177,6 +198,9 @@ class AisClient(
 
     private fun extractIdFromResponse(responseBody: String, fallbackId: String): String {
         if (responseBody.isBlank()) return fallbackId
+        if (responseBody.trimStart().startsWith("<")) {
+            extractIdFromLlsdXml(responseBody)?.let { return it }
+        }
         val decoded = parseEmbeddedPayload(responseBody)
         decoded.item_id?.let { return it }
         decoded.id?.let { return it }
@@ -217,6 +241,39 @@ class AisClient(
             fallbackId
         }
     }
+
+    private fun extractIdFromLlsdXml(responseBody: String): String? = runCatching {
+        val root = Llsd.parseXml(responseBody).asLlsdMap() ?: return null
+        fun idOf(map: Map<String, Any?>?): String? {
+            if (map == null) return null
+            for (k in listOf("category_id", "item_id", "id")) {
+                val v = map[k]?.toString()
+                if (!v.isNullOrEmpty()) return v
+            }
+            return null
+        }
+        idOf(root)?.let { return it }
+        val embedded = root["_embedded"].asLlsdMap()
+        for (container in listOf(embedded, root)) {
+            if (container == null) continue
+            for (section in listOf("categories", "items", "links")) {
+                when (val entry = container[section]) {
+                    is Map<*, *> -> {
+                        for ((k, v) in entry) {
+                            idOf(v.asLlsdMap())?.let { return it }
+                            if (k != null && k.toString().isNotEmpty()) return k.toString()
+                        }
+                    }
+                    is List<*> -> {
+                        for (v in entry) {
+                            idOf(v.asLlsdMap())?.let { return it }
+                        }
+                    }
+                }
+            }
+        }
+        null
+    }.getOrNull()
 
     private fun String?.isNull_or_Empty(): Boolean = this == null || this.isEmpty()
 }

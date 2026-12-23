@@ -347,7 +347,11 @@ class ViewerSession(
 
     private fun closeChildren() {
         pendingChildren.clear()
-        for (k in children.keys.toList()) children.remove(k)?.let { it.job.cancel(); it.circuit.close() }
+        for (k in children.keys.toList()) children.remove(k)?.let {
+            it.job.cancel()
+            it.circuit.send(Messages.closeCircuit())
+            it.circuit.close()
+        }
     }
 
     /** Open a circuit to a simulator and complete the handshake. Used at login, teleport and region crossing. */
@@ -398,6 +402,7 @@ class ViewerSession(
             circuitJobs = if (previous != null) mutableListOf(scope.launch(start = CoroutineStart.UNDISPATCHED) { previous.messages.collect { onMessage(it) } }) else mutableListOf()
             throw java.io.IOException("The simulator did not complete the handshake in ${timeoutMs / 1000.0} seconds".replace(".0 ", " "))
         }
+        previous?.send(Messages.closeCircuit())
         previous?.close()
         teleportAskedAt = 0
         arrivedAt = clock()
@@ -664,8 +669,9 @@ class ViewerSession(
                 names[from] = m.fromName
             }
             40 -> system("${m.fromName} declined your friendship offer")
-            38, 41 -> { system("${m.fromName} sent a friendship offer: $text"); _offers.update { it + PendingOffer.Friend(m.sessionId, m.fromName, text) } }
-            else -> Unit // typing indicators, group sessions and other dialogs are not shown
+            38 -> { system("${m.fromName} sent a friendship offer: $text"); _offers.update { it + PendingOffer.Friend(m.sessionId, m.fromName, text) } }
+            41, 42 -> Unit // IM_TYPING_START / IM_TYPING_STOP: typing indicators are not friendship offers
+            else -> Unit // group sessions and other dialogs are not shown
         }
     }
 
@@ -839,6 +845,7 @@ class ViewerSession(
         jobs.forEach { it.cancel() }; jobs.clear()
         capsJob?.cancel()
         circuitJobs.forEach { it.cancel() }; circuitJobs.clear()
+        circuit?.send(Messages.closeCircuit())
         circuit?.close(); circuit = null
         closeChildren()
         _nearby.value = emptyList()

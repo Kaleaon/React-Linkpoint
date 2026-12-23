@@ -25,6 +25,7 @@ object Msg {
 
     val PacketAck = fixed(0xFB)
     val OpenCircuit = fixed(0xFC)
+    val CloseCircuit = fixed(0xFD)
     val StartPingCheck = high(1)
     val CompletePingCheck = high(2)
     val AgentUpdate = high(4)

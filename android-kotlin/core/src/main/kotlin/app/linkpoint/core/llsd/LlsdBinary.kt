@@ -1,7 +1,10 @@
 package app.linkpoint.core.llsd
 
+import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
+import java.time.Instant
 import java.util.UUID
+import kotlin.math.floor
 
 /**
  * LLSD in its binary and notation encodings. Mesh assets carry their header in one of these and
@@ -11,17 +14,22 @@ import java.util.UUID
 object LlsdBinary {
     class Parsed(val value: Any?, val end: Int)
 
-    private const val SENTINEL = "<? llsd/binary ?>"
-
-    /** Parse one value starting at [start]. Detects the optional `<? LLSD/Binary ?>` header and notation. */
+    /** Parse one value starting at [start]. Detects the optional `<?llsd/binary?>` header (with or without spaces) and notation. */
     fun parse(data: ByteArray, start: Int = 0): Parsed {
         var pos = start
-        // Skip an optional sentinel line.
-        if (data.size - pos > SENTINEL.length && data[pos].toInt() == '<'.code) {
-            val head = String(data, pos, minOf(SENTINEL.length + 4, data.size - pos), Charsets.US_ASCII).lowercase()
-            if (head.startsWith("<?") && head.contains("llsd/binary")) {
-                val nl = (pos until data.size).firstOrNull { data[it].toInt() == '\n'.code } ?: throw IllegalArgumentException("Unterminated LLSD header")
-                pos = nl + 1
+        // Skip an optional sentinel header (e.g. `<?llsd/binary?>\n` or `<? llsd/binary ?>\n`).
+        if (data.size - pos >= 15 && data[pos].toInt() == '<'.code && data[pos + 1].toInt() == '?'.code) {
+            val scanLen = minOf(40, data.size - pos)
+            val head = String(data, pos, scanLen, Charsets.US_ASCII)
+            val closeIdx = head.indexOf("?>")
+            if (closeIdx >= 2) {
+                if (head.substring(2, closeIdx).trim().equals("llsd/binary", ignoreCase = true)) {
+                    pos += closeIdx + 2
+                    if (pos < data.size && data[pos].toInt() == '\r'.code) pos++
+                    if (pos < data.size && data[pos].toInt() == '\n'.code) pos++
+                }
+            } else if (head.lowercase().contains("llsd/binary")) {
+                throw IllegalArgumentException("Unterminated LLSD header")
             }
         }
         require(pos < data.size) { "Empty LLSD" }
@@ -46,7 +54,7 @@ object LlsdBinary {
             'u' -> { val msb = b.long; val lsb = b.long; UUID(msb, lsb) }
             'b' -> bytes(b, b.int)
             's', 'l' -> String(bytes(b, b.int), Charsets.UTF_8)
-            'd' -> LlsdDate(b.double.toString())
+            'd' -> LlsdDate(formatEpochSeconds(b.double))
             '[' -> {
                 val n = b.int
                 require(n in 0..1_000_000) { "Bad array length" }
@@ -69,6 +77,13 @@ object LlsdBinary {
             }
             else -> throw IllegalArgumentException("Unknown LLSD type '$t'")
         }
+    }
+
+    private fun formatEpochSeconds(seconds: Double): String {
+        if (!seconds.isFinite()) return Instant.EPOCH.toString()
+        val wholeSeconds = floor(seconds).toLong()
+        val nanos = Math.round((seconds - wholeSeconds) * 1_000_000_000.0)
+        return Instant.ofEpochSecond(wholeSeconds, nanos).toString()
     }
 
     private fun bytes(b: ByteBuffer, n: Int): ByteArray {
@@ -143,13 +158,39 @@ internal class LlsdNotation(private val d: ByteArray, private var p: Int) {
     }
 
     private fun scalarString(): String {
-        val q = peek(); p++
-        val sb = StringBuilder()
+        val q = peek().code; p++
+        val out = ByteArrayOutputStream()
         while (true) {
-            val c = peek()
-            if (c == q) { p++; break }
-            if (c == '\\') { p++; sb.append(peek()); p++ } else { sb.append(c); p++ }
+            require(p < d.size) { "Truncated LLSD notation" }
+            val b = d[p].toInt() and 0xFF
+            if (b == q) { p++; break }
+            if (b == '\\'.code) {
+                p++
+                require(p < d.size) { "Truncated LLSD notation" }
+                val esc = d[p++].toInt() and 0xFF
+                when (esc) {
+                    'a'.code -> out.write(0x07)
+                    'b'.code -> out.write(0x08)
+                    'f'.code -> out.write(0x0C)
+                    'n'.code -> out.write('\n'.code)
+                    'r'.code -> out.write('\r'.code)
+                    't'.code -> out.write('\t'.code)
+                    'v'.code -> out.write(0x0B)
+                    'x'.code -> {
+                        if (p + 2 <= d.size) {
+                            val hex = String(d, p, 2, Charsets.US_ASCII).toIntOrNull(16)
+                            if (hex != null) { out.write(hex); p += 2 } else out.write('x'.code)
+                        } else {
+                            out.write('x'.code)
+                        }
+                    }
+                    else -> out.write(esc)
+                }
+            } else {
+                out.write(b)
+                p++
+            }
         }
-        return sb.toString()
+        return String(out.toByteArray(), Charsets.UTF_8)
     }
 }
