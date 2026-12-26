@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useTheme } from '../context/ThemeContext.jsx';
+import { useRlvState, maskRlvName, RLV_STRINGS } from '../hooks/useRlvState';
 import { app } from '../linkpoint/app';
 import Icon from './Icon.jsx';
 import TouchTarget from './TouchTarget';
@@ -50,6 +51,7 @@ function eulerDegreesToQuat([degX, degY, degZ]: number[]): number[] {
 
 export const ObjectInspector: React.FC<ObjectInspectorProps> = ({ style, className }) => {
   const { V, t } = useTheme();
+  const rlv = useRlvState();
   const [selection, setSelection] = useState<any>(() => app.world.selectedObject);
   const [objects, setObjects] = useState<any[]>(() => app.world.objects || []);
   const [nearbyUsers, setNearbyUsers] = useState<any[]>(() => app.world.nearbyUsers || []);
@@ -262,7 +264,35 @@ export const ObjectInspector: React.FC<ObjectInspectorProps> = ({ style, classNa
     setConfirmDialog({ open: false, nextAction: null });
   };
 
+  const selectionRlvInfo =
+    selection?.id && rlv.enabled
+      ? (app.world.getRlvObjectInfo(selection.id) ?? {
+          id: String(selection.id),
+          rootId: String(selection.id),
+          isAttachment: Boolean(selection.isAttachment || selection.attachment),
+          isHud: false,
+          isOwnedByYou: false,
+          isVolume: !selection.avatar && !selection.isAvatar,
+          distanceSquared: 0,
+        })
+      : null;
+  const canEditSelection =
+    !rlv.enabled || !selectionRlvInfo || app.rlv.handler.canEdit(selectionRlvInfo);
+  const canTouchSelection =
+    !rlv.enabled ||
+    !selectionRlvInfo ||
+    (app.rlv.handler.canInteract(selectionRlvInfo) && app.rlv.handler.canTouch(selectionRlvInfo));
+  const canSitSelection =
+    !rlv.enabled || !selectionRlvInfo || app.rlv.handler.canSit(selectionRlvInfo);
+
   const handleApply = async () => {
+    if (!canEditSelection) {
+      app.world.emit('action_failed', {
+        action: 'edit',
+        message: RLV_STRINGS.blockedGeneric,
+      });
+      return;
+    }
     try {
       await app.objectEditPipeline.commit();
     } catch (error) {
@@ -287,11 +317,25 @@ export const ObjectInspector: React.FC<ObjectInspectorProps> = ({ style, classNa
   };
 
   const handleTouch = () => {
+    if (!canTouchSelection) {
+      app.world.emit('action_failed', {
+        action: 'touch',
+        message: RLV_STRINGS.blockedGeneric,
+      });
+      return;
+    }
     void app.world.touchSelected();
   };
 
   const handleSit = () => {
     if (!selection) return;
+    if (!canSitSelection) {
+      app.world.emit('action_failed', {
+        action: 'sit',
+        message: RLV_STRINGS.blockedGeneric,
+      });
+      return;
+    }
     void app.protocol.sit(selection.id).catch((error) => {
       app.world.emit('action_failed', {
         action: 'sit',
@@ -305,7 +349,7 @@ export const ObjectInspector: React.FC<ObjectInspectorProps> = ({ style, classNa
     index: number,
     value: number,
   ) => {
-    if (!selection?.id || Number.isNaN(value)) return;
+    if (!selection?.id || Number.isNaN(value) || !canEditSelection) return;
     const snap = app.objectEditPipeline.getSnapshot(selection.id) || currentSnapshot || selection;
 
     if (field === 'position') {
@@ -386,10 +430,14 @@ export const ObjectInspector: React.FC<ObjectInspectorProps> = ({ style, classNa
     null;
 
   if (!selection) {
-    const combinedList = [
-      ...nearbyUsers.map((u) => ({ ...u, isAvatar: true })),
-      ...objects.map((o) => ({ ...o, isAvatar: false })),
-    ];
+    const visibleNearby = rlv.canShowNearbyAgents
+      ? nearbyUsers.map((u) => ({
+          ...u,
+          name: maskRlvName(u.id, u.name || 'Resident'),
+          isAvatar: true,
+        }))
+      : [];
+    const combinedList = [...visibleNearby, ...objects.map((o) => ({ ...o, isAvatar: false }))];
 
     return (
       <div className={className} style={containerStyle}>

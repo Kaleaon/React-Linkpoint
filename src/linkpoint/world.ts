@@ -1950,10 +1950,142 @@ export class WorldViewer extends Utils.EventEmitter {
     return this.camera3d?.preset === 'first-person' ? 'first_person' : 'third_person';
   }
 
+  private flyingFallback = false;
+
   /** Sitting on an object: the avatar's object has a parent. Sitting on the ground has none, and is not detected. */
   public isSitting(): boolean {
     const me = this.protocol.agentId ? this.sceneObjects.get(this.protocol.agentId) : undefined;
     return Number(me?.parentId) > 0;
+  }
+
+  /** UUID of the object the avatar is currently sitting on, or '' when standing. */
+  public getSitObjectId(): string {
+    const me = this.protocol.agentId ? this.sceneObjects.get(this.protocol.agentId) : undefined;
+    const parentLocalId = Number(me?.parentId);
+    if (!Number.isFinite(parentLocalId) || parentLocalId <= 0) return '';
+    return this.localObjectIds.get(parentLocalId) ?? '';
+  }
+
+  /** Whether the avatar is currently flying according to the active movement controller. */
+  public isFlying(): boolean {
+    if (this.agentKeyboard?.controller) {
+      return Boolean(this.agentKeyboard.controller.flying);
+    }
+    return this.flyingFallback;
+  }
+
+  /** Toggle flying state (used by RLVa `@fly=force` and viewer controls). */
+  public setFlying(fly: boolean): void {
+    const next = Boolean(fly);
+    this.flyingFallback = next;
+    if (this.agentKeyboard) {
+      this.agentKeyboard.setFlying(next);
+      return;
+    }
+    if (this.protocol.connected) {
+      void this.protocol.setMovement({ up: next ? 1 : 0 }).catch(() => {});
+    }
+  }
+
+  /** Whether the given object UUID is an attachment or HUD worn by the logged-in avatar. */
+  public isOwnAttachment(objectId: string): boolean {
+    const selfId = String(this.protocol.agentId || '').toLowerCase();
+    if (!objectId || !selfId) return false;
+    const object = this.sceneObjects.get(objectId);
+    if (!object || object.avatar) return false;
+    let current = object;
+    let attachment = false;
+    const visited = new Set<string>();
+    while (current && !visited.has(current.id)) {
+      visited.add(current.id);
+      if (current.avatar) {
+        return attachment && String(current.id || '').toLowerCase() === selfId;
+      }
+      attachment ||= Boolean(current.attachment || Number(current.attachmentPoint) > 0);
+      const parentId = this.localObjectIds.get(Number(current.parentId));
+      current = parentId ? this.sceneObjects.get(parentId) : null;
+    }
+    return attachment && String(object.ownerId || '').toLowerCase() === selfId;
+  }
+
+  /** Build RLVa object inspection metadata for touch, interact, edit, sit, and hover-text checks. */
+  public getRlvObjectInfo(idOrLocalId: string | number): {
+    id: string;
+    rootId: string;
+    isAttachment: boolean;
+    isHud: boolean;
+    isOwnedByYou: boolean;
+    isVolume: boolean;
+    wearerId?: string;
+    distanceSquared: number;
+  } | null {
+    let object: any = null;
+    if (typeof idOrLocalId === 'number') {
+      const uuid = this.localObjectIds.get(idOrLocalId);
+      object = uuid ? this.sceneObjects.get(uuid) : null;
+    } else if (typeof idOrLocalId === 'string') {
+      object = this.sceneObjects.get(idOrLocalId) ?? null;
+      if (!object && /^\d+$/.test(idOrLocalId)) {
+        const uuid = this.localObjectIds.get(Number(idOrLocalId));
+        object = uuid ? this.sceneObjects.get(uuid) : null;
+      }
+    }
+    if (!object) return null;
+
+    let current = object;
+    let root = object;
+    let isAttachment = Boolean(object.attachment || Number(object.attachmentPoint) > 0);
+    let wearerId: string | undefined;
+    const visited = new Set<string>();
+
+    while (current && !visited.has(current.id)) {
+      visited.add(current.id);
+      if (current.avatar) {
+        wearerId = String(current.id);
+        break;
+      }
+      root = current;
+      isAttachment ||= Boolean(current.attachment || Number(current.attachmentPoint) > 0);
+      const parentId = this.localObjectIds.get(Number(current.parentId));
+      current = parentId ? this.sceneObjects.get(parentId) : null;
+    }
+
+    const isHud = Boolean(this.hudRootOf(object));
+    if (isHud) isAttachment = true;
+    const selfId = String(this.protocol.agentId || '').toLowerCase();
+    const isOwnedByYou = Boolean(
+      selfId &&
+      ((wearerId && wearerId.toLowerCase() === selfId) ||
+        String(object.ownerId || root?.ownerId || '').toLowerCase() === selfId),
+    );
+
+    let distanceSquared = 0;
+    const me = this.avatarPosition;
+    const targetPos = this.worldTransform(object).position;
+    if (
+      Array.isArray(me) &&
+      me.length >= 3 &&
+      Array.isArray(targetPos) &&
+      targetPos.length >= 3 &&
+      me.every(Number.isFinite) &&
+      targetPos.every(Number.isFinite)
+    ) {
+      const dx = me[0] - targetPos[0];
+      const dy = me[1] - targetPos[1];
+      const dz = me[2] - targetPos[2];
+      distanceSquared = dx * dx + dy * dy + dz * dz;
+    }
+
+    return {
+      id: String(object.id),
+      rootId: String(root?.id || object.id),
+      isAttachment,
+      isHud,
+      isOwnedByYou,
+      isVolume: !object.avatar,
+      ...(wearerId ? { wearerId } : {}),
+      distanceSquared,
+    };
   }
 
   /** Alt+click: zoom the orbit camera onto the avatar or object under the pointer. */

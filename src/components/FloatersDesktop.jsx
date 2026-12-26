@@ -1135,40 +1135,54 @@ function buildFBody(state) {
   const invFolders = Array.from(app.inventory?.folders?.values() || []);
   const chatMessages = app.chat?.messages || [];
   const nearby = app.world?.nearbyUsers || [];
+  const rlv = app.rlv?.handler;
+  const rlvOn = Boolean(rlv?.isEnabled());
+  const hideLoc = rlvOn && !rlv.canShowLocation();
+  const hideMap = rlvOn && (!rlv.canShowWorldMap() || !rlv.canShowLocation());
+  const hideNearby = rlvOn && !rlv.canShowNearbyAgents();
+  const hideInv = rlvOn && !rlv.canShowInventory();
+  const maskName = (id, name) =>
+    rlvOn && !rlv.canShowName(id || '') ? rlv.anonym(name || id || 'Resident') : name;
 
   return {
     Chat: chatMessages.slice(-6).map((m) => ({
       a: `${m.sender || 'Resident'}: ${m.text || ''}`,
       b: new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     })),
-    Radar: nearby.slice(0, 8).map((r) => ({
-      a: r.name || `Resident ${r.id.slice(0, 8)}`,
-      b: `${Math.round(r.distance || 0)}m`,
-    })),
+    Radar: hideNearby
+      ? []
+      : nearby.slice(0, 8).map((r) => ({
+          a: maskName(r.id, r.name || `Resident ${r.id.slice(0, 8)}`),
+          b: `${Math.round(r.distance || 0)}m`,
+        })),
     Friends: friends.slice(0, 12).map((r) => ({
-      a: r.name,
+      a: maskName(r.id, r.name),
       b: r.onlineStatus || 'offline',
     })),
-    Inventory: invFolders.slice(0, 10).map((n) => ({
-      a: n.name,
-      b: `${(n.children || []).length} items`,
-    })),
-    Map: app.world?.region
-      ? [
-          {
-            a: app.world.region.name || 'Current region',
-            b: Number.isFinite(app.world.region.x)
-              ? `${app.world.region.x}, ${app.world.region.y}`
-              : 'coordinates unavailable',
-          },
-        ]
-      : [],
+    Inventory: hideInv
+      ? []
+      : invFolders.slice(0, 10).map((n) => ({
+          a: n.name,
+          b: `${(n.children || []).length} items`,
+        })),
+    Map: hideMap
+      ? []
+      : app.world?.region
+        ? [
+            {
+              a: app.world.region.name || 'Current region',
+              b: Number.isFinite(app.world.region.x)
+                ? `${app.world.region.x}, ${app.world.region.y}`
+                : 'coordinates unavailable',
+            },
+          ]
+        : [],
     Profile: [
       {
         a: app.auth.user?.fullName || 'Not connected',
         b: app.auth.isLoggedIn() ? 'online' : 'offline',
       },
-      { a: 'Region', b: app.world?.region?.name || 'not supplied' },
+      { a: 'Region', b: hideLoc ? '(Hidden region)' : app.world?.region?.name || 'not supplied' },
       { a: 'Grid', b: app.auth.user?.grid || 'not connected' },
       { a: 'Groups', b: String(groups.length) },
     ],
@@ -1178,15 +1192,21 @@ function buildFBody(state) {
       b: item.type || '',
     })),
     Teleport: (app.teleportHistory?.entries || []).slice(0, 8).map((entry) => ({
-      a: entry.parcelName ? `${entry.regionName} · ${entry.parcelName}` : entry.regionName,
-      b: entry.position
-        ? `${Math.round(entry.position[0])},${Math.round(entry.position[1])},${Math.round(entry.position[2])}`
-        : '—',
+      a: hideLoc
+        ? '(Hidden region)'
+        : entry.parcelName
+          ? `${entry.regionName} · ${entry.parcelName}`
+          : entry.regionName,
+      b: hideLoc
+        ? '(Hidden)'
+        : entry.position
+          ? `${Math.round(entry.position[0])},${Math.round(entry.position[1])},${Math.round(entry.position[2])}`
+          : '—',
     })),
     Settings: [
       { a: 'Connection', b: app.protocol.connected ? 'connected' : 'disconnected' },
       { a: 'Resident', b: app.auth.user?.fullName || 'not connected' },
-      { a: 'Region', b: app.world?.region?.name || 'not supplied' },
+      { a: 'Region', b: hideLoc ? '(Hidden region)' : app.world?.region?.name || 'not supplied' },
     ],
     Diagnostics: [
       { a: 'Connection', b: app.protocol.connected ? 'connected' : 'disconnected' },

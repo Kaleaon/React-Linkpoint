@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useApp } from '../context/AppContext.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
+import { useRlvState, RLV_STRINGS } from '../hooks/useRlvState.ts';
 import { app } from '../linkpoint/app';
 import Icon from './Icon.jsx';
 import FocusRing from './FocusRing.tsx';
@@ -29,6 +30,8 @@ export default function LandmarkFloater({
 }) {
   const { state, actions } = useApp();
   const { V, t, ink } = useTheme();
+  const rlv = useRlvState();
+  const locationRestricted = !rlv.canShowLocation;
 
   const kind = deskKind(t);
   const G = deskGeometry(kind);
@@ -69,22 +72,27 @@ export default function LandmarkFloater({
   // Read live world / parcel context without fabricating values
   const region = app.world?.region || null;
   const parcel = region?.parcel || null;
-  const parcelName =
+  const rawParcelName =
     (typeof parcel?.name === 'string' && parcel.name.trim()) ||
     (typeof parcel?.Name === 'string' && parcel.Name.trim()) ||
     '';
-  const regionName =
+  const rawRegionName =
     (typeof region?.name === 'string' && region.name.trim()) ||
     (typeof app.world?.regionName === 'string' && app.world.regionName.trim()) ||
     (typeof app.protocol?.authReply?.sim_name === 'string' &&
       app.protocol.authReply.sim_name.trim()) ||
     '';
-  const maturityRating = formatMaturityRating(region);
+  const parcelName = locationRestricted ? RLV_STRINGS.hiddenParcel : rawParcelName;
+  const regionName = locationRestricted ? RLV_STRINGS.hiddenRegion : rawRegionName;
+  const maturityRating = locationRestricted
+    ? RLV_STRINGS.hiddenGeneric
+    : formatMaturityRating(region);
   const avatarPosition = Array.isArray(app.world?.avatarPosition) ? app.world.avatarPosition : null;
-  const coordsText =
-    avatarPosition &&
-    avatarPosition.length >= 3 &&
-    avatarPosition.slice(0, 3).every((n) => typeof n === 'number' && Number.isFinite(n))
+  const coordsText = locationRestricted
+    ? RLV_STRINGS.hiddenGeneric
+    : avatarPosition &&
+        avatarPosition.length >= 3 &&
+        avatarPosition.slice(0, 3).every((n) => typeof n === 'number' && Number.isFinite(n))
       ? `${Math.round(avatarPosition[0])}, ${Math.round(avatarPosition[1])}, ${Math.round(avatarPosition[2])}`
       : '—';
 
@@ -112,11 +120,15 @@ export default function LandmarkFloater({
   // Pre-populate landmark name from live parcel/region when user hasn't typed a custom name
   useEffect(() => {
     if (userEditedNameRef.current) return;
-    const suggested = parcelName || regionName;
+    if (locationRestricted) {
+      setName('');
+      return;
+    }
+    const suggested = rawParcelName || rawRegionName;
     if (suggested) {
       setName(truncateUtf8Bytes(suggested, MAX_LANDMARK_NAME_BYTES));
     }
-  }, [parcelName, regionName]);
+  }, [locationRestricted, rawParcelName, rawRegionName]);
 
   // Populate hierarchical folder selector asynchronously without blocking UI thread
   const refreshFolders = useCallback(() => {
@@ -205,6 +217,12 @@ export default function LandmarkFloater({
   const handleSubmit = async (e) => {
     e?.preventDefault();
     if (isSaving) return;
+    if (locationRestricted) {
+      setErrorMessage(
+        'Blocked by RLV: creating landmarks is restricted while @showloc=n is active.',
+      );
+      return;
+    }
 
     const trimmedName = truncateUtf8Bytes(
       name.trim() || parcelName || regionName || 'Landmark',

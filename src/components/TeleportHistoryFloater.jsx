@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useApp } from '../context/AppContext.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
+import { useRlvState, RLV_STRINGS } from '../hooks/useRlvState.ts';
 import { app } from '../linkpoint/app';
 import { buildSecondLifeSlurl } from '../linkpoint/indexeddb-store';
 import Icon from './Icon.jsx';
@@ -64,6 +65,8 @@ export default function TeleportHistoryFloater({
 }) {
   const { state, actions } = useApp();
   const { V, t, ink, isFloat } = useTheme();
+  const rlv = useRlvState();
+  const locationRestricted = !rlv.canShowLocation;
 
   const kind = deskKind(t);
   const G = deskGeometry(kind);
@@ -189,12 +192,20 @@ export default function TeleportHistoryFloater({
   const handleTeleport = useCallback(
     async (entry) => {
       if (!entry || isBusy) return;
+      if (!rlv.canTeleportLocation) {
+        announce('error', RLV_STRINGS.blockedTeleport);
+        return;
+      }
       setSelectedTimestamp(entry.timestamp);
       setIsBusy(true);
       try {
         await app.teleportHistory.teleportToEntry(entry);
         const coords = formatCoordinates(entry.position);
-        const targetLabel = coords !== '—' ? `${entry.regionName} (${coords})` : entry.regionName;
+        const targetLabel = locationRestricted
+          ? RLV_STRINGS.hiddenRegion
+          : coords !== '—'
+            ? `${entry.regionName} (${coords})`
+            : entry.regionName;
         announce('info', `Teleporting to ${targetLabel}…`);
       } catch (err) {
         const msg = err?.message || 'Teleport failed.';
@@ -203,12 +214,16 @@ export default function TeleportHistoryFloater({
         setIsBusy(false);
       }
     },
-    [announce, isBusy],
+    [announce, isBusy, locationRestricted, rlv.canTeleportLocation],
   );
 
   const handleShowOnMap = useCallback(
     (entry) => {
       if (!entry) return;
+      if (locationRestricted || !rlv.canShowWorldMap) {
+        announce('error', RLV_STRINGS.blockedGeneric);
+        return;
+      }
       setSelectedTimestamp(entry.timestamp);
       app.world?.focusMapLocation?.({
         regionName: entry.regionName,
@@ -229,6 +244,10 @@ export default function TeleportHistoryFloater({
   const handleCopySlurl = useCallback(
     async (entry) => {
       if (!entry) return;
+      if (locationRestricted) {
+        announce('error', RLV_STRINGS.blockedGeneric);
+        return;
+      }
       setSelectedTimestamp(entry.timestamp);
       const slurl = entry.slurl || buildSecondLifeSlurl(entry.regionName, entry.position);
       if (!slurl) {
@@ -656,9 +675,14 @@ export default function TeleportHistoryFloater({
             {filteredEntries.map((entry, idx) => {
               const isSelected = activeEntry?.timestamp === entry.timestamp;
               const isRowFocused = focusedTimestamp === entry.timestamp;
-              const coordLabel = formatCoordinates(entry.position);
+              const regionLabel = locationRestricted ? RLV_STRINGS.hiddenRegion : entry.regionName;
+              const coordLabel = locationRestricted
+                ? RLV_STRINGS.hiddenGeneric
+                : formatCoordinates(entry.position);
               const timeLabel = formatVisitTimestamp(entry.timestamp);
-              const parcelLabel = entry.parcelName || '—';
+              const parcelLabel = locationRestricted
+                ? RLV_STRINGS.hiddenParcel
+                : entry.parcelName || '—';
 
               return (
                 <div
@@ -712,7 +736,7 @@ export default function TeleportHistoryFloater({
                         whiteSpace: 'nowrap',
                       }}
                     >
-                      {entry.regionName}
+                      {regionLabel}
                     </div>
                     <div
                       style={{
@@ -755,11 +779,11 @@ export default function TeleportHistoryFloater({
                     <FocusRing ringColor={V.pri} borderRadius={btnRadius}>
                       <button
                         type="button"
-                        aria-label={`Teleport to ${entry.regionName}${
+                        aria-label={`Teleport to ${regionLabel}${
                           coordLabel !== '—' ? ` (${coordLabel})` : ''
                         }`}
-                        title={`Teleport to ${entry.regionName}`}
-                        disabled={isBusy}
+                        title={`Teleport to ${regionLabel}`}
+                        disabled={isBusy || !rlv.canTeleportLocation}
                         onClick={(e) => {
                           e.stopPropagation();
                           void handleTeleport(entry);
@@ -811,9 +835,9 @@ export default function TeleportHistoryFloater({
         <FocusRing ringColor={V.pri} borderRadius={btnRadius}>
           <button
             type="button"
-            disabled={!activeEntry || isBusy}
+            disabled={!activeEntry || isBusy || !rlv.canTeleportLocation}
             onClick={() => activeEntry && void handleTeleport(activeEntry)}
-            style={actionBtnStyle(true, false, !activeEntry || isBusy)}
+            style={actionBtnStyle(true, false, !activeEntry || isBusy || !rlv.canTeleportLocation)}
           >
             <Icon name="zap" size={12} />
             <span>Teleport</span>
@@ -823,9 +847,13 @@ export default function TeleportHistoryFloater({
         <FocusRing ringColor={V.pri} borderRadius={btnRadius}>
           <button
             type="button"
-            disabled={!activeEntry}
+            disabled={!activeEntry || !rlv.canShowWorldMap || !rlv.canShowLocation}
             onClick={() => activeEntry && handleShowOnMap(activeEntry)}
-            style={actionBtnStyle(false, false, !activeEntry)}
+            style={actionBtnStyle(
+              false,
+              false,
+              !activeEntry || !rlv.canShowWorldMap || !rlv.canShowLocation,
+            )}
           >
             <Icon name="map" size={12} />
             <span>Show on Map</span>
@@ -835,9 +863,9 @@ export default function TeleportHistoryFloater({
         <FocusRing ringColor={V.pri} borderRadius={btnRadius}>
           <button
             type="button"
-            disabled={!activeEntry}
+            disabled={!activeEntry || !rlv.canShowLocation}
             onClick={() => activeEntry && void handleCopySlurl(activeEntry)}
-            style={actionBtnStyle(false, false, !activeEntry)}
+            style={actionBtnStyle(false, false, !activeEntry || !rlv.canShowLocation)}
           >
             <Icon name="copy" size={12} />
             <span>Copy SLURL</span>

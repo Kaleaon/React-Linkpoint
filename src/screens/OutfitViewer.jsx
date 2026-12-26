@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useMemo, useCallback } from 'react';
 import { useTheme } from '../context/ThemeContext.jsx';
+import { useRlvState } from '../hooks/useRlvState.ts';
 import { app } from '../linkpoint/app.ts';
 import Icon from '../components/Icon.jsx';
 import SecondaryViewLoader from '../components/SecondaryViewLoader.tsx';
@@ -26,6 +27,7 @@ const CAMERA_PRESETS = [
  */
 export default function OutfitViewer() {
   const { V } = useTheme();
+  const rlv = useRlvState();
   const [activePanel, setActivePanel] = useState('viewport'); // "viewport" | "outfit" | "shape" | "mesh"
   const [autoRotate, setAutoRotate] = useState(false);
   const [cameraPreset, setCameraPreset] = useState('front');
@@ -857,33 +859,46 @@ export default function OutfitViewer() {
                           {item.typeName} · {item.category}
                         </div>
                       </div>
-                      {item.category !== 'body' && (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() =>
-                            void change(
-                              () => slBridge.removeWorn({ linkId: item.id }),
-                              `Took off ${item.name}.`,
-                            )
-                          }
-                          title={
-                            item.category === 'attachment' ? 'Detach and take off' : 'Take off'
-                          }
-                          style={{
-                            padding: '3px 8px',
-                            fontSize: 10,
-                            fontWeight: 700,
-                            borderRadius: V.rs,
-                            border: `1px solid ${V.err || V.outv}`,
-                            background: 'transparent',
-                            color: V.err || V.ink,
-                            cursor: 'pointer',
-                          }}
-                        >
-                          TAKE OFF
-                        </button>
-                      )}
+                      {item.category !== 'body' &&
+                        (() => {
+                          const removeBlocked =
+                            rlv.enabled &&
+                            (item.category === 'attachment'
+                              ? !app.rlv.canDetach(item.name, item.id) || !rlv.canDetach
+                              : !rlv.canRemoveOutfit);
+                          return (
+                            <button
+                              type="button"
+                              disabled={busy || removeBlocked}
+                              onClick={() =>
+                                void change(
+                                  () => slBridge.removeWorn({ linkId: item.id }),
+                                  `Took off ${item.name}.`,
+                                )
+                              }
+                              title={
+                                removeBlocked
+                                  ? 'Locked by RLV restrictions'
+                                  : item.category === 'attachment'
+                                    ? 'Detach and take off'
+                                    : 'Take off'
+                              }
+                              style={{
+                                padding: '3px 8px',
+                                fontSize: 10,
+                                fontWeight: 700,
+                                borderRadius: V.rs,
+                                border: `1px solid ${V.err || V.outv}`,
+                                background: 'transparent',
+                                color: V.err || V.ink,
+                                cursor: busy || removeBlocked ? 'not-allowed' : 'pointer',
+                                opacity: busy || removeBlocked ? 0.45 : 1,
+                              }}
+                            >
+                              TAKE OFF
+                            </button>
+                          );
+                        })()}
                     </div>
                   ))
                 ) : (
@@ -934,13 +949,14 @@ export default function OutfitViewer() {
                       <span style={{ flex: 1, fontSize: 12, color: V.ink }}>{it.name}</span>
                       <button
                         type="button"
-                        disabled={busy || !loggedIn}
+                        disabled={busy || !loggedIn || !rlv.canAddOutfit}
                         onClick={() =>
                           void change(
                             () => slBridge.wearItem({ itemId: it.id }),
                             `Now wearing ${it.name}.`,
                           )
                         }
+                        title={!rlv.canAddOutfit ? 'Locked by RLV restrictions' : undefined}
                         style={{
                           padding: '3px 8px',
                           fontSize: 10,
@@ -949,7 +965,9 @@ export default function OutfitViewer() {
                           border: `1px solid ${V.pri}`,
                           background: V.pri,
                           color: V.onpri || '#fff',
-                          cursor: 'pointer',
+                          cursor:
+                            busy || !loggedIn || !rlv.canAddOutfit ? 'not-allowed' : 'pointer',
+                          opacity: busy || !loggedIn || !rlv.canAddOutfit ? 0.5 : 1,
                         }}
                       >
                         WEAR
@@ -1022,12 +1040,23 @@ export default function OutfitViewer() {
                         <button
                           id={`wear-outfit-${outfit.id}`}
                           type="button"
-                          disabled={busy || !loggedIn}
+                          disabled={
+                            busy ||
+                            !loggedIn ||
+                            !rlv.canRemoveOutfit ||
+                            !rlv.canAddOutfit ||
+                            !rlv.canDetach
+                          }
                           onClick={() =>
                             void change(
                               () => slBridge.wearOutfit({ folderId: outfit.id }),
                               `Now wearing the outfit ${outfit.name}.`,
                             )
+                          }
+                          title={
+                            !rlv.canRemoveOutfit || !rlv.canAddOutfit || !rlv.canDetach
+                              ? 'Locked by RLV restrictions'
+                              : undefined
                           }
                           style={{
                             padding: '3px 8px',
@@ -1037,7 +1066,22 @@ export default function OutfitViewer() {
                             border: `1px solid ${V.pri}`,
                             background: V.pri,
                             color: V.onpri || '#fff',
-                            cursor: 'pointer',
+                            cursor:
+                              busy ||
+                              !loggedIn ||
+                              !rlv.canRemoveOutfit ||
+                              !rlv.canAddOutfit ||
+                              !rlv.canDetach
+                                ? 'not-allowed'
+                                : 'pointer',
+                            opacity:
+                              busy ||
+                              !loggedIn ||
+                              !rlv.canRemoveOutfit ||
+                              !rlv.canAddOutfit ||
+                              !rlv.canDetach
+                                ? 0.5
+                                : 1,
                           }}
                         >
                           WEAR OUTFIT
