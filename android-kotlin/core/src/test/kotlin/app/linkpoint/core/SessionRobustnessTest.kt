@@ -230,7 +230,7 @@ class SessionRobustnessTest {
             s.connect(login(sim.socket.localPort, sim.agent))
             im(sim, 0, "group chat line", fromGroup = true) // group IMs route to ChatKind.GROUP, not person-to-person IM
             im(sim, 38, "friend?") // friendship offer (dialog 38)
-            im(sim, 41, "") // typing start (dialog 41) must not create a friend offer or chat line
+            im(sim, 41, "") // typing start (dialog 41 -> typingPeers, not a friend offer)
             im(sim, 19, "scripted hello") // object IM
             im(sim, 32, "ignored dialog") // ignored dialog type
             im(sim, 0, "hello there")
@@ -242,6 +242,7 @@ class SessionRobustnessTest {
             assertTrue(texts.contains(ChatKind.OBJECT_IM to "scripted hello"))
             assertTrue(texts.none { it.second == "ignored dialog" })
             assertEquals(1, s.offers.value.count { it is PendingOffer.Friend })
+            assertTrue(UUID(7, 7) in s.typingPeers.value)
             s.logout(); sc.cancel()
         }
     }

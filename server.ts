@@ -1,13 +1,10 @@
 import express from 'express';
-import fs from 'fs';
 import { createServer as createViteServer } from 'vite';
-import axios from 'axios';
+import axios, { type AxiosResponse } from 'axios';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import cors from 'cors';
 import http from 'http';
-import { WebSocketServer, WebSocket } from 'ws';
-import dgram from 'dgram';
 import { createViewerViteConfig } from './vite.config.mts';
 import { createRequire } from 'module';
 const requireCjs = createRequire(import.meta.url);
@@ -19,8 +16,12 @@ const { fetchProfilePhoto } = requireCjs(
     options?: { thumbnail?: boolean },
   ) => Promise<{ base64: string; contentType: string } | null>;
 };
-import { getAllowedProxyHosts, parseSecureProxyTarget } from './src/linkpoint/proxy-policy.ts';
-import { CapabilityPermitService, extractSeedCapability } from './src/linkpoint/proxy-permit.ts';
+import {
+  getAllowedProxyHosts,
+  isCleartextAllowedForLoginHost,
+  parseSecureProxyTarget,
+} from './src/linkpoint/proxy-policy.ts';
+import { CapabilityPermitService, extractCapabilityUrls } from './src/linkpoint/proxy-permit.ts';
 import { processLLSDWithGemini } from './src/server/llsd-assistant.ts';
 import {
   createSLSession,
@@ -102,13 +103,15 @@ export async function createApp(httpServer?: http.Server) {
           .status(400)
           .json({ error: 'USERNAME and PASSWORD secrets are not configured on server' });
       }
-      const { start } = req.body || {};
+      const { start, mac, id0 } = req.body || {};
       console.log(`[SL Session] Auto-logging in resident "${username}" to Second Life (agni)...`);
       const session = await createSLSession({
         loginUrl: 'https://login.agni.lindenlab.com/cgi-bin/login.cgi',
         username,
         password,
         start: start || 'last',
+        mac,
+        id0,
       });
       res.json(session);
     } catch (err: any) {
@@ -119,7 +122,7 @@ export async function createApp(httpServer?: http.Server) {
 
   app.post('/api/sl/connect', async (req, res) => {
     try {
-      const { loginUrl, username, password, start, mfaToken, mfaHash } = req.body || {};
+      const { loginUrl, username, password, start, mfaToken, mfaHash, mac, id0 } = req.body || {};
       if (!username || !password) {
         return res.status(400).json({ error: 'Username and password are required' });
       }
@@ -133,6 +136,8 @@ export async function createApp(httpServer?: http.Server) {
         start,
         mfaToken,
         mfaHash,
+        mac,
+        id0,
       });
       res.json(session);
     } catch (err: any) {
@@ -219,76 +224,6 @@ export async function createApp(httpServer?: http.Server) {
     res.json({ ok: true });
   });
 
-  // --- Local / Removable Flashdrive Cache System ---
-  const getCacheDir = (customPath?: string) => {
-    if (customPath && typeof customPath === 'string' && customPath.trim().length > 0) {
-      if (customPath.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(customPath)) {
-        return customPath;
-      }
-      return path.resolve(process.cwd(), customPath);
-    }
-    return path.resolve(process.cwd(), '.sl-cache');
-  };
-
-  app.post('/api/sl/cache/inventory', async (req, res) => {
-    try {
-      const { agentId, customPath, inventoryData } = req.body || {};
-      if (!agentId || !inventoryData) {
-        return res.status(400).json({ error: 'Missing agentId or inventoryData' });
-      }
-      const cacheDir = getCacheDir(customPath);
-      await fs.promises.mkdir(cacheDir, { recursive: true });
-      const filePath = path.join(cacheDir, `inventory_${agentId}.json`);
-      await fs.promises.writeFile(filePath, JSON.stringify(inventoryData), 'utf8');
-      res.json({ ok: true, path: filePath, foldersCount: inventoryData.foldersCount || 0 });
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
-    }
-  });
-
-  app.get('/api/sl/cache/inventory', async (req, res) => {
-    try {
-      const agentId = req.query.agentId as string;
-      const customPath = req.query.path as string;
-      if (!agentId) return res.status(400).json({ error: 'Missing agentId' });
-      const cacheDir = getCacheDir(customPath);
-      const filePath = path.join(cacheDir, `inventory_${agentId}.json`);
-      if (!fs.existsSync(filePath)) {
-        return res.status(404).json({ error: 'Cache not found' });
-      }
-      const data = await fs.promises.readFile(filePath, 'utf8');
-      res.json(JSON.parse(data));
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
-    }
-  });
-
-  app.post('/api/sl/cache/texture', async (req, res) => {
-    try {
-      const { uuid, dataUrl, customPath } = req.body || {};
-      if (!uuid || !dataUrl) return res.status(400).json({ error: 'Missing uuid or dataUrl' });
-      const texDir = path.join(getCacheDir(customPath), 'textures');
-      await fs.promises.mkdir(texDir, { recursive: true });
-      await fs.promises.writeFile(path.join(texDir, `${uuid}.txt`), dataUrl, 'utf8');
-      res.json({ ok: true });
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
-    }
-  });
-
-  app.post('/api/sl/cache/clear', async (req, res) => {
-    try {
-      const { customPath } = req.body || {};
-      const cacheDir = getCacheDir(customPath);
-      if (fs.existsSync(cacheDir)) {
-        await fs.promises.rm(cacheDir, { recursive: true, force: true });
-      }
-      res.json({ ok: true });
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
-    }
-  });
-
   // LLSD assistant status. This only explains pasted LLSD; it cannot stand in for a grid.
   app.get('/api/gemini/status', (req, res) => {
     res.json({
@@ -315,28 +250,44 @@ export async function createApp(httpServer?: http.Server) {
     const targetUrl = (req.query.url || req.body?.url) as string;
     let target: URL | null = null;
     const host = req.headers.host || 'localhost:3000';
-    const proto =
-      (req.headers['x-forwarded-proto'] as string) ||
-      (req.secure
-        ? 'https'
-        : host.includes('localhost') || host.includes('127.0.0.1')
-          ? 'http'
-          : 'https');
+    const currentHost = host.split(':')[0].toLowerCase();
+    const allowedHosts = getAllowedProxyHosts();
+    if (currentHost) allowedHosts.add(currentHost);
+    const permitToken = req.header('x-linkpoint-capability-permit');
+
+    const authorizeProxyTarget = (candidate: URL, previousTarget?: URL) => {
+      if (
+        previousTarget &&
+        previousTarget.protocol === 'https:' &&
+        candidate.protocol !== 'https:'
+      ) {
+        throw new Error('Redirect attempted to downgrade HTTPS to HTTP');
+      }
+      const candidateHost = candidate.hostname.toLowerCase();
+      const isLoginHost = allowedHosts.has(candidateHost);
+      const isPermittedCap = permits.permits(candidate, permitToken);
+      const isSameOriginRedirect =
+        previousTarget &&
+        candidateHost === previousTarget.hostname.toLowerCase() &&
+        (candidate.protocol === previousTarget.protocol ||
+          (previousTarget.protocol === 'http:' && candidate.protocol === 'https:'));
+
+      if (isPermittedCap || isSameOriginRedirect) {
+        return;
+      }
+      if (isLoginHost) {
+        if (candidate.protocol === 'http:' && !isCleartextAllowedForLoginHost(candidateHost)) {
+          throw new Error('Only HTTPS targets are allowed for this grid');
+        }
+        return;
+      }
+      throw new Error('Target host is not allowed by this session permit');
+    };
 
     try {
       if (targetUrl) {
         target = parseSecureProxyTarget(targetUrl);
-        // Ensure local server targets always use http protocol to avoid SSL wrong version errors
-        if (target.hostname === 'localhost' || target.hostname === '127.0.0.1') {
-          target.protocol = 'http:';
-        }
-        const currentHost = host.split(':')[0].toLowerCase();
-        const allowedHosts = getAllowedProxyHosts();
-        if (currentHost) allowedHosts.add(currentHost);
-        const isLoginHost = allowedHosts.has(target.hostname.toLowerCase());
-        if (!isLoginHost && !permits.permits(target, req.header('x-linkpoint-capability-permit'))) {
-          throw new Error('Target host is not allowed by this session permit');
-        }
+        authorizeProxyTarget(target);
       }
     } catch (error: any) {
       return res.status(400).json({ error: error.message });
@@ -361,44 +312,98 @@ export async function createApp(httpServer?: http.Server) {
       forwardData = undefined;
     }
 
-    const xmlBodyStr = Buffer.isBuffer(forwardData)
-      ? forwardData.toString('utf8')
-      : typeof forwardData === 'string'
-        ? forwardData
-        : JSON.stringify(forwardData || '');
-
     if (!target) {
       return res.status(400).json({ error: 'Missing proxy target URL' });
     }
 
+    const MAX_REDIRECTS = 5;
+    const PROXY_TIMEOUT_MS = 90_000; // >30s so Second Life EventQueueGet long-polls are not aborted
+    const forwardHeaders: Record<string, string> = {
+      Accept: String(req.headers.accept || 'text/xml, application/xml'),
+    };
+    if (req.headers['content-type']) {
+      forwardHeaders['Content-Type'] = String(req.headers['content-type']);
+    } else if (forwardData !== undefined) {
+      forwardHeaders['Content-Type'] = 'text/xml';
+    }
+    if (typeof req.headers.range === 'string' && req.headers.range.trim()) {
+      forwardHeaders['Range'] = req.headers.range;
+    }
+
     try {
-      const response = await axios({
-        method: req.method,
-        url: target.toString(),
-        data: forwardData,
-        responseType: 'arraybuffer',
-        headers: {
-          Accept: String(req.headers.accept || 'text/xml, application/xml'),
-          'Content-Type': String(req.headers['content-type'] || 'text/xml'),
-        },
-        timeout: 15000,
-        maxContentLength: 50 * 1024 * 1024,
-        maxBodyLength: 50 * 1024 * 1024,
-        maxRedirects: 0,
-      });
+      let currentTarget = target;
+      let currentMethod = req.method;
+      let currentData = forwardData;
+      let response: AxiosResponse<ArrayBuffer> | null = null;
+
+      for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+        const headersForHop: Record<string, string> = { ...forwardHeaders };
+        if (currentData === undefined) {
+          delete headersForHop['Content-Type'];
+        }
+        const hopResponse = await axios<ArrayBuffer>({
+          method: currentMethod,
+          url: currentTarget.toString(),
+          data: currentData,
+          responseType: 'arraybuffer',
+          headers: headersForHop,
+          timeout: PROXY_TIMEOUT_MS,
+          maxContentLength: 50 * 1024 * 1024,
+          maxBodyLength: 50 * 1024 * 1024,
+          maxRedirects: 0,
+          validateStatus: (status) => status >= 200 && status < 400,
+        });
+        response = hopResponse;
+
+        const isRedirect =
+          hopResponse.status >= 300 &&
+          hopResponse.status < 400 &&
+          typeof hopResponse.headers.location === 'string' &&
+          hopResponse.headers.location.trim() !== '';
+        if (!isRedirect) {
+          break;
+        }
+        if (hop === MAX_REDIRECTS) {
+          throw new Error('Too many redirects');
+        }
+        const resolved = new URL(hopResponse.headers.location, currentTarget);
+        const nextTarget = parseSecureProxyTarget(resolved.toString());
+        authorizeProxyTarget(nextTarget, currentTarget);
+        currentTarget = nextTarget;
+        if (
+          hopResponse.status === 303 ||
+          ((hopResponse.status === 301 || hopResponse.status === 302) &&
+            currentMethod.toUpperCase() === 'POST')
+        ) {
+          currentMethod = 'GET';
+          currentData = undefined;
+        }
+      }
+
+      if (!response) {
+        throw new Error('No response received from upstream target');
+      }
 
       const contentType = response.headers['content-type'];
       if (contentType) {
         res.setHeader('Content-Type', contentType as string);
       }
-      const permit = extractSeedCapability(Buffer.from(response.data).toString('utf8'));
-      const token = permits.issue(permit);
+      const contentRange = response.headers['content-range'];
+      if (contentRange) {
+        res.setHeader('Content-Range', contentRange as string);
+      }
+      const acceptRanges = response.headers['accept-ranges'];
+      if (acceptRanges) {
+        res.setHeader('Accept-Ranges', acceptRanges as string);
+      }
+      const capUrls = extractCapabilityUrls(Buffer.from(response.data).toString('utf8'));
+      const token = permits.issue(capUrls);
       if (token) {
         res.setHeader('X-Linkpoint-Capability-Permit', token);
         res.setHeader('Access-Control-Expose-Headers', 'X-Linkpoint-Capability-Permit');
       }
 
-      res.send(response.data);
+      res.status(response.status).send(response.data);
     } catch (error: any) {
       // An unreachable grid is reported as exactly that. The proxy never invents
       // a login reply, so a failed connection can never look like a successful one.
@@ -408,6 +413,11 @@ export async function createApp(httpServer?: http.Server) {
         message: error.message,
       });
     }
+  });
+
+  // Return 404 JSON for unknown or retired API routes before SPA fallback
+  app.all('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'Not found' });
   });
 
   // Handle payload too large or body-parser errors gracefully
@@ -457,84 +467,13 @@ async function startServer() {
   const app = await createApp(server);
   server.on('request', app);
 
-  // WebSocket to UDP bridging
-  const wss = new WebSocketServer({ noServer: true });
-  server.on('upgrade', (req, socket, head) => {
-    // Leave Vite's socket upgrades for Vite; ws's automatic path rejection
-    // would otherwise close them before its listener can complete the handshake.
+  // Reject retired /api/udp-proxy WebSocket upgrades immediately without disrupting Vite HMR.
+  server.on('upgrade', (req, socket) => {
     const pathname = new URL(req.url || '/', 'http://localhost').pathname;
-    if (pathname !== '/api/udp-proxy') return;
-    wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
-  });
-
-  wss.on('connection', (ws) => {
-    let udpSocket: dgram.Socket | null = null;
-    let targetIp: string | null = null;
-    let targetPort: number | null = null;
-
-    ws.on('message', (message) => {
-      // First message must be a JSON config containing ip and port
-      if (!udpSocket) {
-        try {
-          const config = JSON.parse(message.toString()) as { ip?: unknown; port?: unknown };
-          if (!config.ip || !config.port) {
-            throw new Error('Missing ip or port');
-          }
-          if (
-            typeof config.ip !== 'string' ||
-            typeof config.port !== 'number' ||
-            !Number.isInteger(config.port) ||
-            config.port < 1 ||
-            config.port > 65_535
-          ) {
-            throw new Error('Invalid ip or port');
-          }
-          targetIp = config.ip;
-          targetPort = config.port;
-
-          udpSocket = dgram.createSocket('udp4');
-
-          udpSocket.on('message', (msg, rinfo) => {
-            if (ws.readyState === WebSocket.OPEN) {
-              ws.send(msg);
-            }
-          });
-
-          udpSocket.on('error', (err) => {
-            console.error(`[UDP Error] ${err.message}`);
-            ws.close();
-          });
-
-          ws.send(JSON.stringify({ status: 'connected' }));
-          console.log(`[UDP Proxy] Bridged to ${targetIp}:${targetPort}`);
-        } catch (e) {
-          console.error('[UDP Proxy] Invalid initialization message:', e);
-          ws.close();
-        }
-      } else {
-        // Forward binary WebSocket messages to UDP
-        if (targetIp && targetPort) {
-          let datagram: string | Buffer;
-          if (typeof message === 'string' || Buffer.isBuffer(message)) {
-            datagram = message;
-          } else if (message instanceof ArrayBuffer) {
-            datagram = Buffer.from(new Uint8Array(message));
-          } else {
-            datagram = Buffer.concat(message);
-          }
-          udpSocket.send(datagram, targetPort, targetIp, (err) => {
-            if (err) console.error('[UDP Proxy] Send error:', err);
-          });
-        }
-      }
-    });
-
-    ws.on('close', () => {
-      if (udpSocket) {
-        udpSocket.close();
-      }
-      console.log(`[UDP Proxy] Disconnected from ${targetIp}:${targetPort}`);
-    });
+    if (pathname === '/api/udp-proxy' || process.env.NODE_ENV === 'production') {
+      socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+    }
   });
 
   server.listen(PORT, '0.0.0.0', () => {

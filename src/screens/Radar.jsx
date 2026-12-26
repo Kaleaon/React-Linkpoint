@@ -7,6 +7,8 @@ import { slBridge } from '../linkpoint/sl-bridge.ts';
 import Icon from '../components/Icon.jsx';
 import FormField from '../components/FormField.jsx';
 import SegmentedTabs from '../components/SegmentedTabs.jsx';
+import TabPanel from '../components/TabPanel';
+import { subView } from '../theme/constants.js';
 import TouchTarget from '../components/TouchTarget.tsx';
 import FocusRing from '../components/FocusRing.tsx';
 import { COMPASS } from '../data/content.js';
@@ -421,958 +423,878 @@ export default function Radar() {
     >
       <SegmentedTabs screen="Radar" />
 
-      {/* 2. SUB-FILTERS: WHEN IN ITEM MODE -> IN SIM VS ON-AVATAR DISTINCTION */}
-      {activeMode === 'item' && (
-        <div
-          style={{
-            flex: 'none',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            padding: '6px 12px',
-            background: V.surf,
-            borderBottom: '1px solid ' + V.outv,
-            overflowX: 'auto',
-          }}
-        >
-          <h2
-            style={{
-              font: '700 9.5px/1 ' + t.dfont,
-              letterSpacing: '.12em',
-              color: V.ink2,
-              marginRight: '4px',
-              flex: 'none',
-              margin: 0,
-              padding: 0,
-            }}
-          >
-            DISTINCTION:
-          </h2>
-
-          {/* ALL ITEMS */}
-          <button
-            onClick={() => setItemSubFilter('all')}
-            style={{
-              padding: '4px 10px',
-              borderRadius: '999px',
-              border: '1px solid ' + (itemSubFilter === 'all' ? V.pri : V.outv),
-              background: itemSubFilter === 'all' ? V.priC : 'transparent',
-              color: itemSubFilter === 'all' ? V.onpriC : V.ink,
-              font: '600 10.5px/1 ' + t.font,
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '5px',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            <span>All Items</span>
-            <span style={{ opacity: 0.8, fontSize: '9px' }}>({itemsList.length})</span>
-          </button>
-
-          {/* IN SIM DISTINCTION */}
-          <button
-            onClick={() => setItemSubFilter('in_sim')}
-            style={{
-              padding: '4px 10px',
-              borderRadius: '999px',
-              border: '1px solid ' + (itemSubFilter === 'in_sim' ? V.ok : V.outv),
-              background: itemSubFilter === 'in_sim' ? 'rgba(34, 197, 94, 0.18)' : 'transparent',
-              color: itemSubFilter === 'in_sim' ? V.ok : V.ink,
-              font: '700 10.5px/1 ' + t.font,
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '5px',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            <span
-              style={{
-                width: '7px',
-                height: '7px',
-                borderRadius: '50%',
-                background: V.ok,
-                display: 'inline-block',
-              }}
-            />
-            <span>IN SIM (Rezzed)</span>
-            <span style={{ opacity: 0.8, fontSize: '9px' }}>({inSimCount})</span>
-          </button>
-
-          {/* ON-AVATAR DISTINCTION */}
-          <button
-            onClick={() => setItemSubFilter('on_avatar')}
-            style={{
-              padding: '4px 10px',
-              borderRadius: '999px',
-              border: '1px solid ' + (itemSubFilter === 'on_avatar' ? V.sec2 : V.outv),
-              background:
-                itemSubFilter === 'on_avatar' ? 'rgba(168, 85, 247, 0.18)' : 'transparent',
-              color: itemSubFilter === 'on_avatar' ? V.sec2 : V.ink,
-              font: '700 10.5px/1 ' + t.font,
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '5px',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            <span
-              style={{
-                width: '7px',
-                height: '7px',
-                borderRadius: '50%',
-                background: V.sec2,
-                display: 'inline-block',
-              }}
-            />
-            <span>ON-AVATAR (Worn / HUDs)</span>
-            <span style={{ opacity: 0.8, fontSize: '9px' }}>({onAvatarCount})</span>
-          </button>
-
-          {/* Grouping toggle */}
-          <div
-            style={{
-              marginLeft: 'auto',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '4px',
-              flex: 'none',
-            }}
-          >
-            <button
-              onClick={() => setGroupByType((g) => !g)}
-              title="Toggle Grouped View"
-              style={{
-                padding: '3px 8px',
-                borderRadius: V.rs,
-                border: '1px solid ' + (groupByType ? V.pri : V.outv),
-                background: groupByType ? V.priC : 'transparent',
-                color: groupByType ? V.pri : V.ink2,
-                fontSize: '10px',
-                fontFamily: t.dfont,
-                cursor: 'pointer',
-              }}
-            >
-              {groupByType ? 'GROUPED' : 'FLAT'}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* 3. SEARCH & SORT BAR */}
-      <div
+      <TabPanel
+        screen="Radar"
+        label={subView(state, 'Radar') || 'AVATAR'}
         style={{
-          flex: 'none',
+          flex: 1,
+          minHeight: 0,
           display: 'flex',
-          alignItems: 'center',
-          gap: '8px',
-          padding: '6px 12px',
-          background: V.surf2,
-          borderBottom: '1px solid ' + V.outv,
+          flexDirection: 'column',
+          overflow: 'hidden',
         }}
       >
-        <div style={{ flex: 1 }}>
+        {/* 2. SUB-FILTERS: WHEN IN ITEM MODE -> IN SIM VS ON-AVATAR DISTINCTION */}
+        {activeMode === 'item' && (
           <div
-            className="search-container"
             style={{
+              flex: 'none',
               display: 'flex',
               alignItems: 'center',
               gap: '6px',
+              padding: '6px 12px',
               background: V.surf,
-              border: '1px solid ' + V.outv,
-              borderRadius: V.rs,
-              padding: '0 8px',
-              minHeight: '28px',
+              borderBottom: '1px solid ' + V.outv,
+              overflowX: 'auto',
             }}
           >
-            <Icon name="search" size={13} style={{ color: V.ink2 }} />
-            <FormField
-              error={
-                searchQuery.length === 1 ? 'Filter query must be at least 2 characters.' : null
-              }
-              style={{ flex: 1 }}
+            <h2
+              style={{
+                font: '700 9.5px/1 ' + t.dfont,
+                letterSpacing: '.12em',
+                color: V.ink2,
+                marginRight: '4px',
+                flex: 'none',
+                margin: 0,
+                padding: 0,
+              }}
             >
-              <input
-                ref={searchInputRef}
-                aria-label={
-                  activeMode === 'person'
-                    ? 'Filter residents by name or status'
-                    : 'Filter radar items by name, parcel, or avatar'
-                }
-                type="text"
-                className="search-input"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={
-                  activeMode === 'person'
-                    ? 'Filter residents by name, status...'
-                    : 'Filter items by name, parcel, avatar...'
-                }
+              DISTINCTION:
+            </h2>
+
+            {/* ALL ITEMS */}
+            <button
+              onClick={() => setItemSubFilter('all')}
+              style={{
+                padding: '4px 10px',
+                borderRadius: '999px',
+                border: '1px solid ' + (itemSubFilter === 'all' ? V.pri : V.outv),
+                background: itemSubFilter === 'all' ? V.priC : 'transparent',
+                color: itemSubFilter === 'all' ? V.onpriC : V.ink,
+                font: '600 10.5px/1 ' + t.font,
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '5px',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <span>All Items</span>
+              <span style={{ opacity: 0.8, fontSize: '9px' }}>({itemsList.length})</span>
+            </button>
+
+            {/* IN SIM DISTINCTION */}
+            <button
+              onClick={() => setItemSubFilter('in_sim')}
+              style={{
+                padding: '4px 10px',
+                borderRadius: '999px',
+                border: '1px solid ' + (itemSubFilter === 'in_sim' ? V.ok : V.outv),
+                background: itemSubFilter === 'in_sim' ? 'rgba(34, 197, 94, 0.18)' : 'transparent',
+                color: itemSubFilter === 'in_sim' ? V.ok : V.ink,
+                font: '700 10.5px/1 ' + t.font,
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '5px',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <span
                 style={{
-                  width: '100%',
-                  background: 'transparent',
-                  border: 'none',
-                  color: V.ink,
-                  fontSize: '11px',
-                  fontFamily: t.font,
+                  width: '7px',
+                  height: '7px',
+                  borderRadius: '50%',
+                  background: V.ok,
+                  display: 'inline-block',
                 }}
               />
-            </FormField>
-            {searchQuery ? (
-              <TouchTarget
-                type="button"
-                aria-label="Clear search input"
-                minSize={24}
-                onClick={() => {
-                  setSearchQuery('');
-                  searchInputRef.current?.focus();
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    setSearchQuery('');
-                    searchInputRef.current?.focus();
-                  }
-                }}
+              <span>IN SIM (Rezzed)</span>
+              <span style={{ opacity: 0.8, fontSize: '9px' }}>({inSimCount})</span>
+            </button>
+
+            {/* ON-AVATAR DISTINCTION */}
+            <button
+              onClick={() => setItemSubFilter('on_avatar')}
+              style={{
+                padding: '4px 10px',
+                borderRadius: '999px',
+                border: '1px solid ' + (itemSubFilter === 'on_avatar' ? V.sec2 : V.outv),
+                background:
+                  itemSubFilter === 'on_avatar' ? 'rgba(168, 85, 247, 0.18)' : 'transparent',
+                color: itemSubFilter === 'on_avatar' ? V.sec2 : V.ink,
+                font: '700 10.5px/1 ' + t.font,
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '5px',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <span
                 style={{
-                  background: 'none',
-                  border: 'none',
-                  color: V.ink2,
-                  padding: 0,
+                  width: '7px',
+                  height: '7px',
+                  borderRadius: '50%',
+                  background: V.sec2,
+                  display: 'inline-block',
+                }}
+              />
+              <span>ON-AVATAR (Worn / HUDs)</span>
+              <span style={{ opacity: 0.8, fontSize: '9px' }}>({onAvatarCount})</span>
+            </button>
+
+            {/* Grouping toggle */}
+            <div
+              style={{
+                marginLeft: 'auto',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '4px',
+                flex: 'none',
+              }}
+            >
+              <button
+                onClick={() => setGroupByType((g) => !g)}
+                title="Toggle Grouped View"
+                style={{
+                  padding: '3px 8px',
+                  borderRadius: V.rs,
+                  border: '1px solid ' + (groupByType ? V.pri : V.outv),
+                  background: groupByType ? V.priC : 'transparent',
+                  color: groupByType ? V.pri : V.ink2,
+                  fontSize: '10px',
+                  fontFamily: t.dfont,
+                  cursor: 'pointer',
                 }}
               >
-                <Icon name="x" size={14} aria-hidden="true" />
-              </TouchTarget>
-            ) : null}
+                {groupByType ? 'GROUPED' : 'FLAT'}
+              </button>
+            </div>
           </div>
-        </div>
+        )}
 
-        {/* Sort selector */}
-        <select
-          aria-label="Sort radar entities"
-          value={sortBy}
-          onChange={(e) => setSortBy(e.target.value)}
-          style={{
-            height: '28px',
-            background: V.surf,
-            color: V.ink,
-            border: '1px solid ' + V.outv,
-            borderRadius: V.rs,
-            padding: '0 6px',
-            fontSize: '10px',
-            fontFamily: t.dfont,
-            cursor: 'pointer',
-          }}
-        >
-          <option value="distance">SORT: DISTANCE</option>
-          <option value="name">SORT: NAME</option>
-          {activeMode === 'item' && <option value="impact">SORT: PRIMS / IMPACT</option>}
-        </select>
-
-        {/* Toggle Radar Scope Visibility */}
-        <button
-          onClick={() => setShowScope((s) => !s)}
-          title={showScope ? 'Collapse Radar Scope' : 'Expand Radar Scope'}
-          style={{
-            flex: 'none',
-            width: '28px',
-            height: '28px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            border: '1px solid ' + V.outv,
-            borderRadius: V.rs,
-            background: showScope ? V.surf : 'transparent',
-            color: showScope ? V.pri : V.ink2,
-            cursor: 'pointer',
-          }}
-        >
-          <Icon name="radar" size={15} />
-        </button>
-      </div>
-
-      {/* 4. CIRCULAR RADAR SCOPE (FIRESTORM CONCENTRIC RINGS & BLIPS) */}
-      {showScope && (
+        {/* 3. SEARCH & SORT BAR */}
         <div
           style={{
             flex: 'none',
-            height: '148px',
-            position: 'relative',
-            background: 'radial-gradient(circle, ' + V.surf + ' 0%, ' + V.bg + ' 100%)',
-            borderBottom: '1px solid ' + V.outv,
             display: 'flex',
             alignItems: 'center',
-            justifyContent: 'center',
-            overflow: 'hidden',
+            gap: '8px',
+            padding: '6px 12px',
+            background: V.surf2,
+            borderBottom: '1px solid ' + V.outv,
           }}
         >
-          {/* Subtle Grid Backdrop */}
-          <div
-            style={{
-              position: 'absolute',
-              inset: 0,
-              backgroundImage:
-                'linear-gradient(' +
-                V.outv +
-                ' 1px, transparent 1px), linear-gradient(90deg, ' +
-                V.outv +
-                ' 1px, transparent 1px)',
-              backgroundSize: '20px 20px',
-              opacity: 0.25,
-            }}
-          />
-
-          {/* Compass Axis Lines */}
-          <div
-            style={{
-              position: 'absolute',
-              width: '100%',
-              height: '1px',
-              background: V.outv,
-              opacity: 0.4,
-            }}
-          />
-          <div
-            style={{
-              position: 'absolute',
-              height: '100%',
-              width: '1px',
-              background: V.outv,
-              opacity: 0.4,
-            }}
-          />
-
-          {/* Compass Cardinal Indicators */}
-          <span
-            style={{
-              position: 'absolute',
-              top: '4px',
-              font: '700 8.5px/1 ' + t.dfont,
-              color: V.ink2,
-              letterSpacing: '.1em',
-            }}
-          >
-            N
-          </span>
-          <span
-            style={{
-              position: 'absolute',
-              bottom: '4px',
-              font: '700 8.5px/1 ' + t.dfont,
-              color: V.ink2,
-              letterSpacing: '.1em',
-            }}
-          >
-            S
-          </span>
-          <span
-            style={{
-              position: 'absolute',
-              right: '6px',
-              font: '700 8.5px/1 ' + t.dfont,
-              color: V.ink2,
-              letterSpacing: '.1em',
-            }}
-          >
-            E
-          </span>
-          <span
-            style={{
-              position: 'absolute',
-              left: '6px',
-              font: '700 8.5px/1 ' + t.dfont,
-              color: V.ink2,
-              letterSpacing: '.1em',
-            }}
-          >
-            W
-          </span>
-
-          {/* Concentric Range Rings: Whisper (10m), Chat (20m), Shout (100m) */}
-          {[
-            { dm: 10, label: '10m', color: V.pri, opacity: 0.35 },
-            { dm: 20, label: '20m', color: V.ok, opacity: 0.3 },
-            { dm: 100, label: '100m', color: V.info, opacity: 0.2 },
-          ].map((ring, idx) => {
-            const r = rPix(ring.dm);
-            return (
-              <div
-                key={idx}
-                style={{
-                  position: 'absolute',
-                  left: '50%',
-                  top: '50%',
-                  width: `${r * 2}px`,
-                  height: `${r * 2}px`,
-                  transform: 'translate(-50%, -50%)',
-                  borderRadius: '50%',
-                  border: `1px solid ${ring.color}`,
-                  opacity: ring.opacity,
-                  pointerEvents: 'none',
-                }}
-              />
-            );
-          })}
-
-          {/* Central Ping for "You" */}
-          <div
-            style={{
-              position: 'absolute',
-              left: '50%',
-              top: '50%',
-              width: '12px',
-              height: '12px',
-              transform: 'translate(-50%, -50%)',
-              borderRadius: '50%',
-              background: V.pri,
-              opacity: 0.3,
-              animation: prefersReducedMotion
-                ? 'none'
-                : 'ping 2.5s cubic-bezier(0, 0, 0.2, 1) infinite',
-            }}
-          />
-          <div
-            style={{
-              position: 'absolute',
-              left: '50%',
-              top: '50%',
-              width: '6px',
-              height: '6px',
-              transform: 'translate(-50%, -50%)',
-              borderRadius: '50%',
-              background: V.pri,
-              zIndex: 5,
-            }}
-            title="You (Center)"
-          />
-
-          {/* Interactive Radar Blips */}
-          {scopeBlips.map((blip) => {
-            const isAvatar = blip.kind === 'person';
-            const isInSim = blip.locationType === 'in_sim';
-            const blipColor = isAvatar ? V.pri : isInSim ? V.ok : V.sec2;
-            const blipLabel = `${blip.name} (${Math.round(blip.distance)}m, ${blip.compass})`;
-
-            return (
-              <FocusRing key={blip.id} ringColor={V.pri} ringOffset={0} borderRadius="50%">
+          <div style={{ flex: 1 }}>
+            <div
+              className="search-container"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+                background: V.surf,
+                border: '1px solid ' + V.outv,
+                borderRadius: V.rs,
+                padding: '0 8px',
+                minHeight: '28px',
+              }}
+            >
+              <Icon name="search" size={13} style={{ color: V.ink2 }} />
+              <FormField
+                error={
+                  searchQuery.length === 1 ? 'Filter query must be at least 2 characters.' : null
+                }
+                style={{ flex: 1 }}
+              >
+                <input
+                  ref={searchInputRef}
+                  aria-label={
+                    activeMode === 'person'
+                      ? 'Filter residents by name or status'
+                      : 'Filter radar items by name, parcel, or avatar'
+                  }
+                  type="text"
+                  className="search-input"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={
+                    activeMode === 'person'
+                      ? 'Filter residents by name, status...'
+                      : 'Filter items by name, parcel, avatar...'
+                  }
+                  style={{
+                    width: '100%',
+                    background: 'transparent',
+                    border: 'none',
+                    color: V.ink,
+                    fontSize: '11px',
+                    fontFamily: t.font,
+                  }}
+                />
+              </FormField>
+              {searchQuery ? (
                 <TouchTarget
                   type="button"
+                  aria-label="Clear search input"
                   minSize={24}
-                  padding={0}
-                  aria-label={blipLabel}
-                  aria-pressed={blip.isSelected}
-                  title={blipLabel}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleItemTap(blip.id);
+                  onClick={() => {
+                    setSearchQuery('');
+                    searchInputRef.current?.focus();
                   }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
-                      e.stopPropagation();
-                      handleItemTap(blip.id);
+                      setSearchQuery('');
+                      searchInputRef.current?.focus();
                     }
                   }}
                   style={{
-                    position: 'absolute',
-                    left: `calc(50% + ${blip.x}px)`,
-                    top: `calc(50% + ${blip.y}px)`,
-                    transform: 'translate(-50%, -50%)',
-                    width: '24px',
-                    height: '24px',
-                    background: 'transparent',
+                    background: 'none',
                     border: 'none',
-                    borderRadius: '50%',
+                    color: V.ink2,
                     padding: 0,
-                    zIndex: blip.isSelected ? 8 : 4,
                   }}
                 >
-                  <span
-                    aria-hidden="true"
-                    style={{
-                      width: blip.isSelected ? '11px' : '7px',
-                      height: blip.isSelected ? '11px' : '7px',
-                      borderRadius: isInSim ? '1px' : '50%',
-                      background: blipColor,
-                      border: blip.isSelected ? '2px solid #fff' : '1px solid rgba(0,0,0,0.5)',
-                      boxShadow: blip.isSelected ? `0 0 8px ${blipColor}` : 'none',
-                      transition: 'all .15s ease',
-                      display: 'block',
-                      pointerEvents: 'none',
-                    }}
-                  />
+                  <Icon name="x" size={14} aria-hidden="true" />
                 </TouchTarget>
-              </FocusRing>
-            );
-          })}
+              ) : null}
+            </div>
+          </div>
 
-          {/* Legend Info */}
-          <div
+          {/* Sort selector */}
+          <select
+            aria-label="Sort radar entities"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value)}
             style={{
-              position: 'absolute',
-              bottom: '4px',
-              right: '8px',
-              display: 'flex',
-              gap: '8px',
-              fontSize: '8.5px',
+              height: '28px',
+              background: V.surf,
+              color: V.ink,
+              border: '1px solid ' + V.outv,
+              borderRadius: V.rs,
+              padding: '0 6px',
+              fontSize: '10px',
               fontFamily: t.dfont,
-              color: V.ink2,
+              cursor: 'pointer',
             }}
           >
-            {activeMode === 'item' ? (
-              <>
-                <span style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
-                  <span
-                    style={{
-                      width: '6px',
-                      height: '6px',
-                      background: V.ok,
-                      display: 'inline-block',
-                    }}
-                  />
-                  IN SIM
-                </span>
-                <span style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
-                  <span
-                    style={{
-                      width: '6px',
-                      height: '6px',
-                      borderRadius: '50%',
-                      background: V.sec2,
-                      display: 'inline-block',
-                    }}
-                  />
-                  ON-AVATAR
-                </span>
-              </>
-            ) : (
-              <>
-                <span style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
-                  <span
-                    style={{
-                      width: '6px',
-                      height: '6px',
-                      borderRadius: '50%',
-                      background: V.pri,
-                      display: 'inline-block',
-                    }}
-                  />
-                  WHISPER 10m
-                </span>
-                <span style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
-                  <span
-                    style={{
-                      width: '6px',
-                      height: '6px',
-                      borderRadius: '50%',
-                      background: V.ok,
-                      display: 'inline-block',
-                    }}
-                  />
-                  CHAT 20m
-                </span>
-              </>
-            )}
-          </div>
+            <option value="distance">SORT: DISTANCE</option>
+            <option value="name">SORT: NAME</option>
+            {activeMode === 'item' && <option value="impact">SORT: PRIMS / IMPACT</option>}
+          </select>
+
+          {/* Toggle Radar Scope Visibility */}
+          <button
+            onClick={() => setShowScope((s) => !s)}
+            title={showScope ? 'Collapse Radar Scope' : 'Expand Radar Scope'}
+            style={{
+              flex: 'none',
+              width: '28px',
+              height: '28px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              border: '1px solid ' + V.outv,
+              borderRadius: V.rs,
+              background: showScope ? V.surf : 'transparent',
+              color: showScope ? V.pri : V.ink2,
+              cursor: 'pointer',
+            }}
+          >
+            <Icon name="radar" size={15} />
+          </button>
         </div>
-      )}
 
-      {/* 5. RADAR LIST ENTRIES */}
-      <div
-        style={{
-          flex: 1,
-          minHeight: 0,
-          overflowY: 'auto',
-          padding: '8px 12px',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '6px',
-        }}
-      >
-        {activeEntries.length === 0 ? (
-          <div style={{ padding: '32px 16px', textAlign: 'center', color: V.ink2 }}>
-            <Icon name="radar" size={36} style={{ margin: '0 auto 12px', opacity: 0.6 }} />
-            <h3 style={{ font: '700 14px/1.3 ' + t.dfont, color: V.ink, marginBottom: '4px' }}>
-              {activeMode === 'person' ? 'NO RESIDENTS IN RANGE' : 'NO SIMULATOR ITEMS IN RANGE'}
-            </h3>
-            <p style={{ fontSize: '11px', maxWidth: '300px', margin: '0 auto' }}>
-              {searchQuery
-                ? `No results matching "${searchQuery}". Try clearing search filter.`
-                : activeMode === 'person'
-                  ? 'No other avatars within region draw distance.'
-                  : 'No items matching selected location filter.'}
-            </p>
-          </div>
-        ) : (
-          activeEntries.map((entry) => {
-            const isSelected = selectedId === entry.id;
-            const isLongPressMenu = longPressMenuId === entry.id;
-            const band = getBand(entry.distance);
-            const isAvatar = entry.kind === 'person';
-            const isInSim = entry.locationType === 'in_sim';
-            const isOnAvatar = entry.locationType === 'on_avatar';
-            const rowLabel =
-              entry.distance != null
-                ? `${entry.name} (${Math.round(entry.distance)}m, ${entry.compass})`
-                : `${entry.name} (Nearby, ${entry.compass})`;
+        {/* 4. CIRCULAR RADAR SCOPE (FIRESTORM CONCENTRIC RINGS & BLIPS) */}
+        {showScope && (
+          <div
+            style={{
+              flex: 'none',
+              height: '148px',
+              position: 'relative',
+              background: 'radial-gradient(circle, ' + V.surf + ' 0%, ' + V.bg + ' 100%)',
+              borderBottom: '1px solid ' + V.outv,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              overflow: 'hidden',
+            }}
+          >
+            {/* Subtle Grid Backdrop */}
+            <div
+              style={{
+                position: 'absolute',
+                inset: 0,
+                backgroundImage:
+                  'linear-gradient(' +
+                  V.outv +
+                  ' 1px, transparent 1px), linear-gradient(90deg, ' +
+                  V.outv +
+                  ' 1px, transparent 1px)',
+                backgroundSize: '20px 20px',
+                opacity: 0.25,
+              }}
+            />
 
-            return (
-              <div
-                key={entry.id}
-                style={{
-                  flex: 'none',
-                  border:
-                    isSelected || isLongPressMenu
-                      ? `1px solid ${band.tone}`
-                      : `1px solid ${V.outv}`,
-                  borderRadius: V.rs,
-                  background: isSelected ? V.surf2 : V.surf,
-                  transition: 'all .12s ease',
-                  overflow: 'hidden',
-                }}
-              >
-                {/* Main Row Content */}
-                <FocusRing ringColor={V.pri} ringOffset={-2} borderRadius={V.rs}>
-                  <div
-                    className="radar-list-row"
-                    role="button"
-                    tabIndex={0}
-                    aria-label={rowLabel}
-                    aria-pressed={isSelected}
-                    onClick={() => handleItemTap(entry.id)}
+            {/* Compass Axis Lines */}
+            <div
+              style={{
+                position: 'absolute',
+                width: '100%',
+                height: '1px',
+                background: V.outv,
+                opacity: 0.4,
+              }}
+            />
+            <div
+              style={{
+                position: 'absolute',
+                height: '100%',
+                width: '1px',
+                background: V.outv,
+                opacity: 0.4,
+              }}
+            />
+
+            {/* Compass Cardinal Indicators */}
+            <span
+              style={{
+                position: 'absolute',
+                top: '4px',
+                font: '700 8.5px/1 ' + t.dfont,
+                color: V.ink2,
+                letterSpacing: '.1em',
+              }}
+            >
+              N
+            </span>
+            <span
+              style={{
+                position: 'absolute',
+                bottom: '4px',
+                font: '700 8.5px/1 ' + t.dfont,
+                color: V.ink2,
+                letterSpacing: '.1em',
+              }}
+            >
+              S
+            </span>
+            <span
+              style={{
+                position: 'absolute',
+                right: '6px',
+                font: '700 8.5px/1 ' + t.dfont,
+                color: V.ink2,
+                letterSpacing: '.1em',
+              }}
+            >
+              E
+            </span>
+            <span
+              style={{
+                position: 'absolute',
+                left: '6px',
+                font: '700 8.5px/1 ' + t.dfont,
+                color: V.ink2,
+                letterSpacing: '.1em',
+              }}
+            >
+              W
+            </span>
+
+            {/* Concentric Range Rings: Whisper (10m), Chat (20m), Shout (100m) */}
+            {[
+              { dm: 10, label: '10m', color: V.pri, opacity: 0.35 },
+              { dm: 20, label: '20m', color: V.ok, opacity: 0.3 },
+              { dm: 100, label: '100m', color: V.info, opacity: 0.2 },
+            ].map((ring, idx) => {
+              const r = rPix(ring.dm);
+              return (
+                <div
+                  key={idx}
+                  style={{
+                    position: 'absolute',
+                    left: '50%',
+                    top: '50%',
+                    width: `${r * 2}px`,
+                    height: `${r * 2}px`,
+                    transform: 'translate(-50%, -50%)',
+                    borderRadius: '50%',
+                    border: `1px solid ${ring.color}`,
+                    opacity: ring.opacity,
+                    pointerEvents: 'none',
+                  }}
+                />
+              );
+            })}
+
+            {/* Central Ping for "You" */}
+            <div
+              style={{
+                position: 'absolute',
+                left: '50%',
+                top: '50%',
+                width: '12px',
+                height: '12px',
+                transform: 'translate(-50%, -50%)',
+                borderRadius: '50%',
+                background: V.pri,
+                opacity: 0.3,
+                animation: prefersReducedMotion
+                  ? 'none'
+                  : 'ping 2.5s cubic-bezier(0, 0, 0.2, 1) infinite',
+              }}
+            />
+            <div
+              style={{
+                position: 'absolute',
+                left: '50%',
+                top: '50%',
+                width: '6px',
+                height: '6px',
+                transform: 'translate(-50%, -50%)',
+                borderRadius: '50%',
+                background: V.pri,
+                zIndex: 5,
+              }}
+              title="You (Center)"
+            />
+
+            {/* Interactive Radar Blips */}
+            {scopeBlips.map((blip) => {
+              const isAvatar = blip.kind === 'person';
+              const isInSim = blip.locationType === 'in_sim';
+              const blipColor = isAvatar ? V.pri : isInSim ? V.ok : V.sec2;
+              const blipLabel = `${blip.name} (${Math.round(blip.distance)}m, ${blip.compass})`;
+
+              return (
+                <FocusRing key={blip.id} ringColor={V.pri} ringOffset={0} borderRadius="50%">
+                  <TouchTarget
+                    type="button"
+                    minSize={24}
+                    padding={0}
+                    aria-label={blipLabel}
+                    aria-pressed={blip.isSelected}
+                    title={blipLabel}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleItemTap(blip.id);
+                    }}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
-                        handleItemTap(entry.id);
+                        e.stopPropagation();
+                        handleItemTap(blip.id);
                       }
                     }}
-                    onTouchStart={() => handleTouchStart(entry.id)}
-                    onTouchEnd={handleTouchEnd}
-                    onMouseDown={() => handleTouchStart(entry.id)}
-                    onMouseUp={handleTouchEnd}
-                    onMouseLeave={handleTouchEnd}
                     style={{
-                      display: 'flex',
-                      alignItems: 'flex-start',
-                      gap: '10px',
-                      padding: '9px 12px',
-                      minWidth: '24px',
-                      minHeight: '24px',
-                      cursor: 'pointer',
+                      position: 'absolute',
+                      left: `calc(50% + ${blip.x}px)`,
+                      top: `calc(50% + ${blip.y}px)`,
+                      transform: 'translate(-50%, -50%)',
+                      width: '24px',
+                      height: '24px',
+                      background: 'transparent',
+                      border: 'none',
+                      borderRadius: '50%',
+                      padding: 0,
+                      zIndex: blip.isSelected ? 8 : 4,
                     }}
                   >
-                    {/* Left Icon with Band Tone */}
-                    <div
+                    <span
+                      aria-hidden="true"
                       style={{
-                        width: '32px',
-                        height: '32px',
-                        borderRadius: V.rs,
-                        background: isAvatar
-                          ? V.priC
-                          : isInSim
-                            ? 'rgba(34, 197, 94, 0.14)'
-                            : 'rgba(168, 85, 247, 0.14)',
-                        color: isAvatar ? V.pri : isInSim ? V.ok : V.sec2,
+                        width: blip.isSelected ? '11px' : '7px',
+                        height: blip.isSelected ? '11px' : '7px',
+                        borderRadius: isInSim ? '1px' : '50%',
+                        background: blipColor,
+                        border: blip.isSelected ? '2px solid #fff' : '1px solid rgba(0,0,0,0.5)',
+                        boxShadow: blip.isSelected ? `0 0 8px ${blipColor}` : 'none',
+                        transition: 'all .15s ease',
+                        display: 'block',
+                        pointerEvents: 'none',
+                      }}
+                    />
+                  </TouchTarget>
+                </FocusRing>
+              );
+            })}
+
+            {/* Legend Info */}
+            <div
+              style={{
+                position: 'absolute',
+                bottom: '4px',
+                right: '8px',
+                display: 'flex',
+                gap: '8px',
+                fontSize: '8.5px',
+                fontFamily: t.dfont,
+                color: V.ink2,
+              }}
+            >
+              {activeMode === 'item' ? (
+                <>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
+                    <span
+                      style={{
+                        width: '6px',
+                        height: '6px',
+                        background: V.ok,
+                        display: 'inline-block',
+                      }}
+                    />
+                    IN SIM
+                  </span>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
+                    <span
+                      style={{
+                        width: '6px',
+                        height: '6px',
+                        borderRadius: '50%',
+                        background: V.sec2,
+                        display: 'inline-block',
+                      }}
+                    />
+                    ON-AVATAR
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
+                    <span
+                      style={{
+                        width: '6px',
+                        height: '6px',
+                        borderRadius: '50%',
+                        background: V.pri,
+                        display: 'inline-block',
+                      }}
+                    />
+                    WHISPER 10m
+                  </span>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
+                    <span
+                      style={{
+                        width: '6px',
+                        height: '6px',
+                        borderRadius: '50%',
+                        background: V.ok,
+                        display: 'inline-block',
+                      }}
+                    />
+                    CHAT 20m
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* 5. RADAR LIST ENTRIES */}
+        <div
+          style={{
+            flex: 1,
+            minHeight: 0,
+            overflowY: 'auto',
+            padding: '8px 12px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '6px',
+          }}
+        >
+          {activeEntries.length === 0 ? (
+            <div style={{ padding: '32px 16px', textAlign: 'center', color: V.ink2 }}>
+              <Icon name="radar" size={36} style={{ margin: '0 auto 12px', opacity: 0.6 }} />
+              <h3 style={{ font: '700 14px/1.3 ' + t.dfont, color: V.ink, marginBottom: '4px' }}>
+                {activeMode === 'person' ? 'NO RESIDENTS IN RANGE' : 'NO SIMULATOR ITEMS IN RANGE'}
+              </h3>
+              <p style={{ fontSize: '11px', maxWidth: '300px', margin: '0 auto' }}>
+                {searchQuery
+                  ? `No results matching "${searchQuery}". Try clearing search filter.`
+                  : activeMode === 'person'
+                    ? 'No other avatars within region draw distance.'
+                    : 'No items matching selected location filter.'}
+              </p>
+            </div>
+          ) : (
+            activeEntries.map((entry) => {
+              const isSelected = selectedId === entry.id;
+              const isLongPressMenu = longPressMenuId === entry.id;
+              const band = getBand(entry.distance);
+              const isAvatar = entry.kind === 'person';
+              const isInSim = entry.locationType === 'in_sim';
+              const isOnAvatar = entry.locationType === 'on_avatar';
+              const rowLabel =
+                entry.distance != null
+                  ? `${entry.name} (${Math.round(entry.distance)}m, ${entry.compass})`
+                  : `${entry.name} (Nearby, ${entry.compass})`;
+
+              return (
+                <div
+                  key={entry.id}
+                  style={{
+                    flex: 'none',
+                    border:
+                      isSelected || isLongPressMenu
+                        ? `1px solid ${band.tone}`
+                        : `1px solid ${V.outv}`,
+                    borderRadius: V.rs,
+                    background: isSelected ? V.surf2 : V.surf,
+                    transition: 'all .12s ease',
+                    overflow: 'hidden',
+                  }}
+                >
+                  {/* Main Row Content */}
+                  <FocusRing ringColor={V.pri} ringOffset={-2} borderRadius={V.rs}>
+                    <div
+                      className="radar-list-row"
+                      role="button"
+                      tabIndex={0}
+                      aria-label={rowLabel}
+                      aria-pressed={isSelected}
+                      onClick={() => handleItemTap(entry.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          handleItemTap(entry.id);
+                        }
+                      }}
+                      onTouchStart={() => handleTouchStart(entry.id)}
+                      onTouchEnd={handleTouchEnd}
+                      onMouseDown={() => handleTouchStart(entry.id)}
+                      onMouseUp={handleTouchEnd}
+                      onMouseLeave={handleTouchEnd}
+                      style={{
                         display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        flex: 'none',
-                        marginTop: '2px',
+                        alignItems: 'flex-start',
+                        gap: '10px',
+                        padding: '9px 12px',
+                        minWidth: '24px',
+                        minHeight: '24px',
+                        cursor: 'pointer',
                       }}
                     >
-                      <Icon name={entry.icon} size={16} />
-                    </div>
-
-                    {/* Center Details */}
-                    <div style={{ flex: 1, minWidth: 0 }}>
+                      {/* Left Icon with Band Tone */}
                       <div
                         style={{
+                          width: '32px',
+                          height: '32px',
+                          borderRadius: V.rs,
+                          background: isAvatar
+                            ? V.priC
+                            : isInSim
+                              ? 'rgba(34, 197, 94, 0.14)'
+                              : 'rgba(168, 85, 247, 0.14)',
+                          color: isAvatar ? V.pri : isInSim ? V.ok : V.sec2,
                           display: 'flex',
                           alignItems: 'center',
-                          gap: '6px',
-                          flexWrap: 'wrap',
+                          justifyContent: 'center',
+                          flex: 'none',
+                          marginTop: '2px',
                         }}
                       >
-                        <strong
+                        <Icon name={entry.icon} size={16} />
+                      </div>
+
+                      {/* Center Details */}
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div
                           style={{
-                            font: '700 14px/1.3 ' + t.font,
-                            color: V.ink,
-                            overflowWrap: 'anywhere',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                            flexWrap: 'wrap',
                           }}
                         >
-                          {entry.name}
-                        </strong>
-
-                        {/* ITEM LOCATION DISTINCTION BADGE */}
-                        {!isAvatar && isInSim && (
-                          <span
+                          <strong
                             style={{
-                              padding: '1px 6px',
-                              borderRadius: '4px',
-                              background: 'rgba(34, 197, 94, 0.18)',
-                              color: V.ok,
-                              fontSize: '9px',
-                              fontWeight: 800,
-                              fontFamily: t.dfont,
-                              letterSpacing: '.06em',
-                              border: '1px solid rgba(34, 197, 94, 0.35)',
+                              font: '700 14px/1.3 ' + t.font,
+                              color: V.ink,
+                              overflowWrap: 'anywhere',
                             }}
                           >
-                            IN SIM
-                          </span>
-                        )}
+                            {entry.name}
+                          </strong>
 
-                        {!isAvatar && isOnAvatar && (
-                          <span
-                            style={{
-                              padding: '1px 6px',
-                              borderRadius: '4px',
-                              background: 'rgba(168, 85, 247, 0.18)',
-                              color: V.sec2,
-                              fontSize: '9px',
-                              fontWeight: 800,
-                              fontFamily: t.dfont,
-                              letterSpacing: '.06em',
-                              border: '1px solid rgba(168, 85, 247, 0.35)',
-                            }}
-                          >
-                            ON AVATAR
-                          </span>
-                        )}
+                          {/* ITEM LOCATION DISTINCTION BADGE */}
+                          {!isAvatar && isInSim && (
+                            <span
+                              style={{
+                                padding: '1px 6px',
+                                borderRadius: '4px',
+                                background: 'rgba(34, 197, 94, 0.18)',
+                                color: V.ok,
+                                fontSize: '9px',
+                                fontWeight: 800,
+                                fontFamily: t.dfont,
+                                letterSpacing: '.06em',
+                                border: '1px solid rgba(34, 197, 94, 0.35)',
+                              }}
+                            >
+                              IN SIM
+                            </span>
+                          )}
 
-                        {/* Person Badges */}
-                        {isAvatar && entry.isFriend && (
-                          <span
-                            style={{
-                              padding: '1px 5px',
-                              borderRadius: '4px',
-                              background: V.priC,
-                              color: V.pri,
-                              fontSize: '8.5px',
-                              fontWeight: 700,
-                            }}
-                          >
-                            FRIEND
-                          </span>
-                        )}
+                          {!isAvatar && isOnAvatar && (
+                            <span
+                              style={{
+                                padding: '1px 6px',
+                                borderRadius: '4px',
+                                background: 'rgba(168, 85, 247, 0.18)',
+                                color: V.sec2,
+                                fontSize: '9px',
+                                fontWeight: 800,
+                                fontFamily: t.dfont,
+                                letterSpacing: '.06em',
+                                border: '1px solid rgba(168, 85, 247, 0.35)',
+                              }}
+                            >
+                              ON AVATAR
+                            </span>
+                          )}
 
-                        {isAvatar && entry.typing && (
-                          <span
-                            style={{
-                              padding: '1px 5px',
-                              borderRadius: '4px',
-                              background: 'rgba(59, 130, 246, 0.15)',
-                              color: V.info,
-                              fontSize: '8.5px',
-                              fontWeight: 700,
-                            }}
-                          >
-                            TYPING
-                          </span>
-                        )}
-                      </div>
+                          {/* Person Badges */}
+                          {isAvatar && entry.isFriend && (
+                            <span
+                              style={{
+                                padding: '1px 5px',
+                                borderRadius: '4px',
+                                background: V.priC,
+                                color: V.pri,
+                                fontSize: '8.5px',
+                                fontWeight: 700,
+                              }}
+                            >
+                              FRIEND
+                            </span>
+                          )}
 
-                      {/* Secondary Information Line */}
-                      <div
-                        style={{ font: '400 11px/1.3 ' + t.font, color: V.ink2, marginTop: '2px' }}
-                      >
-                        {!isAvatar && isInSim && (
-                          <span>
-                            {entry.parcel ? `Parcel: ${entry.parcel} · ` : ''}
-                            {entry.prims ? `${entry.prims} prims · ` : ''}
-                            {entry.scriptTime ? `${entry.scriptTime} script` : ''}
-                            {entry.owner ? ` · Owner: ${entry.owner}` : ''}
-                          </span>
-                        )}
+                          {isAvatar && entry.typing && (
+                            <span
+                              style={{
+                                padding: '1px 5px',
+                                borderRadius: '4px',
+                                background: 'rgba(59, 130, 246, 0.15)',
+                                color: V.info,
+                                fontSize: '8.5px',
+                                fontWeight: 700,
+                              }}
+                            >
+                              TYPING
+                            </span>
+                          )}
+                        </div>
 
-                        {!isAvatar && isOnAvatar && (
-                          <span>
-                            <strong style={{ color: V.sec2 }}>
-                              {entry.attachedTo === 'you'
-                                ? 'Worn by you'
-                                : `Worn by ${entry.attachedTo}`}
-                            </strong>
-                            {entry.attachPoint ? ` · ${entry.attachPoint}` : ''}
-                            {entry.scripts
-                              ? ` · ${entry.scripts} scripts${entry.memory ? ` (${entry.memory})` : ''}`
-                              : ''}
-                          </span>
-                        )}
-
-                        {isAvatar && (
-                          <span>
-                            {entry.coords ? `${entry.coords} · ` : ''}
-                            {entry.meta}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Right Distance & Bearing Pill */}
-                    <div style={{ flex: 'none', textAlign: 'right' }}>
-                      <div
-                        style={{
-                          padding: '3px 7px',
-                          borderRadius: V.rs,
-                          border: `1px solid ${band.tone}`,
-                          color: band.tone,
-                          font: '700 11px/1 ' + t.dfont,
-                          background: 'transparent',
-                          display: 'inline-block',
-                        }}
-                      >
-                        {entry.distance != null ? `${Math.round(entry.distance)}m` : 'Nearby'}
-                      </div>
-                      <div
-                        style={{
-                          fontSize: '9px',
-                          fontFamily: t.dfont,
-                          color: V.ink2,
-                          marginTop: '3px',
-                        }}
-                      >
-                        {entry.compass} · {Math.round(entry.bearing || 0)}°
-                      </div>
-                    </div>
-                  </div>
-                </FocusRing>
-
-                {/* 6. EXPANDED ACTIONS ON TAP */}
-                {isSelected && (
-                  <div
-                    style={{
-                      borderTop: '1px solid ' + V.outv,
-                      background: V.surf2,
-                      padding: '8px 12px',
-                      display: 'flex',
-                      flexWrap: 'wrap',
-                      gap: '6px',
-                    }}
-                  >
-                    {isAvatar ? (
-                      <>
-                        <button
-                          onClick={() => handleAction('PROFILE', entry)}
-                          style={actionBtn(false)}
+                        {/* Secondary Information Line */}
+                        <div
+                          style={{
+                            font: '400 11px/1.3 ' + t.font,
+                            color: V.ink2,
+                            marginTop: '2px',
+                          }}
                         >
-                          PROFILE
-                        </button>
-                        {!entry.isFriend && (
+                          {!isAvatar && isInSim && (
+                            <span>
+                              {entry.parcel ? `Parcel: ${entry.parcel} · ` : ''}
+                              {entry.prims ? `${entry.prims} prims · ` : ''}
+                              {entry.scriptTime ? `${entry.scriptTime} script` : ''}
+                              {entry.owner ? ` · Owner: ${entry.owner}` : ''}
+                            </span>
+                          )}
+
+                          {!isAvatar && isOnAvatar && (
+                            <span>
+                              <strong style={{ color: V.sec2 }}>
+                                {entry.attachedTo === 'you'
+                                  ? 'Worn by you'
+                                  : `Worn by ${entry.attachedTo}`}
+                              </strong>
+                              {entry.attachPoint ? ` · ${entry.attachPoint}` : ''}
+                              {entry.scripts
+                                ? ` · ${entry.scripts} scripts${entry.memory ? ` (${entry.memory})` : ''}`
+                                : ''}
+                            </span>
+                          )}
+
+                          {isAvatar && (
+                            <span>
+                              {entry.coords ? `${entry.coords} · ` : ''}
+                              {entry.meta}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Right Distance & Bearing Pill */}
+                      <div style={{ flex: 'none', textAlign: 'right' }}>
+                        <div
+                          style={{
+                            padding: '3px 7px',
+                            borderRadius: V.rs,
+                            border: `1px solid ${band.tone}`,
+                            color: band.tone,
+                            font: '700 11px/1 ' + t.dfont,
+                            background: 'transparent',
+                            display: 'inline-block',
+                          }}
+                        >
+                          {entry.distance != null ? `${Math.round(entry.distance)}m` : 'Nearby'}
+                        </div>
+                        <div
+                          style={{
+                            fontSize: '9px',
+                            fontFamily: t.dfont,
+                            color: V.ink2,
+                            marginTop: '3px',
+                          }}
+                        >
+                          {entry.compass} · {Math.round(entry.bearing || 0)}°
+                        </div>
+                      </div>
+                    </div>
+                  </FocusRing>
+
+                  {/* 6. EXPANDED ACTIONS ON TAP */}
+                  {isSelected && (
+                    <div
+                      style={{
+                        borderTop: '1px solid ' + V.outv,
+                        background: V.surf2,
+                        padding: '8px 12px',
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        gap: '6px',
+                      }}
+                    >
+                      {isAvatar ? (
+                        <>
                           <button
-                            onClick={() => handleAction('FRIEND', entry)}
+                            onClick={() => handleAction('PROFILE', entry)}
                             style={actionBtn(false)}
                           >
-                            ADD FRIEND
+                            PROFILE
                           </button>
-                        )}
-                        <button
-                          onClick={() => handleAction('ZOOM', entry)}
-                          style={actionBtn(false)}
-                        >
-                          ZOOM TO
-                        </button>
-                        <button onClick={() => handleAction('IM', entry)} style={actionBtn(true)}>
-                          MESSAGE
-                        </button>
-                        <button
-                          onClick={() => handleAction('TELEPORT TO', entry)}
-                          style={{
-                            padding: '5px 10px',
-                            borderRadius: V.rs,
-                            border: '1px solid ' + V.outv,
-                            background: V.surf,
-                            color: V.ink,
-                            font: '600 10.5px/1 ' + t.dfont,
-                            cursor: 'pointer',
-                          }}
-                        >
-                          TELEPORT TO
-                        </button>
-                        <button
-                          onClick={() => handleAction('MUTE', entry)}
-                          style={{
-                            padding: '5px 10px',
-                            borderRadius: V.rs,
-                            border: '1px solid ' + V.err,
-                            background: 'transparent',
-                            color: V.err,
-                            font: '600 10.5px/1 ' + t.dfont,
-                            cursor: 'pointer',
-                            marginLeft: 'auto',
-                          }}
-                        >
-                          MUTE
-                        </button>
-                      </>
-                    ) : isInSim ? (
-                      /* IN SIM OBJECT ACTIONS */
-                      <>
-                        <button
-                          onClick={() => handleAction('TOUCH', entry)}
-                          style={{
-                            padding: '5px 10px',
-                            borderRadius: V.rs,
-                            border: '1px solid ' + V.pri,
-                            background: V.pri,
-                            color: V.onpri,
-                            font: '700 10.5px/1 ' + t.dfont,
-                            cursor: 'pointer',
-                          }}
-                        >
-                          TOUCH
-                        </button>
-                        <button
-                          onClick={() => handleAction('CAM TO', entry)}
-                          style={{
-                            padding: '5px 10px',
-                            borderRadius: V.rs,
-                            border: '1px solid ' + V.outv,
-                            background: V.surf,
-                            color: V.ink,
-                            font: '600 10.5px/1 ' + t.dfont,
-                            cursor: 'pointer',
-                          }}
-                        >
-                          CAM TO OBJECT
-                        </button>
-                        <button
-                          onClick={() => handleAction('INSPECT', entry)}
-                          style={{
-                            padding: '5px 10px',
-                            borderRadius: V.rs,
-                            border: '1px solid ' + V.outv,
-                            background: V.surf,
-                            color: V.ink,
-                            font: '600 10.5px/1 ' + t.dfont,
-                            cursor: 'pointer',
-                          }}
-                        >
-                          INSPECT PRIMS
-                        </button>
-                        <button
-                          onClick={() => handleAction('MUTE OBJECT', entry)}
-                          style={{
-                            padding: '5px 10px',
-                            borderRadius: V.rs,
-                            border: '1px solid ' + V.err,
-                            background: 'transparent',
-                            color: V.err,
-                            font: '600 10.5px/1 ' + t.dfont,
-                            cursor: 'pointer',
-                            marginLeft: 'auto',
-                          }}
-                        >
-                          MUTE OBJECT
-                        </button>
-                      </>
-                    ) : (
-                      /* ON-AVATAR ATTACHMENT ACTIONS */
-                      <>
-                        {entry.attachedTo && (
+                          {!entry.isFriend && (
+                            <button
+                              onClick={() => handleAction('FRIEND', entry)}
+                              style={actionBtn(false)}
+                            >
+                              ADD FRIEND
+                            </button>
+                          )}
                           <button
-                            onClick={() => handleAction('VIEW PROFILE', entry)}
+                            onClick={() => handleAction('ZOOM', entry)}
+                            style={actionBtn(false)}
+                          >
+                            ZOOM TO
+                          </button>
+                          <button onClick={() => handleAction('IM', entry)} style={actionBtn(true)}>
+                            MESSAGE
+                          </button>
+                          <button
+                            onClick={() => handleAction('TELEPORT TO', entry)}
                             style={{
                               padding: '5px 10px',
                               borderRadius: V.rs,
@@ -1383,39 +1305,69 @@ export default function Radar() {
                               cursor: 'pointer',
                             }}
                           >
-                            WEARER PROFILE
+                            TELEPORT TO
                           </button>
-                        )}
-                        <button
-                          onClick={() => handleAction('CAM TO', entry)}
-                          style={{
-                            padding: '5px 10px',
-                            borderRadius: V.rs,
-                            border: '1px solid ' + V.outv,
-                            background: V.surf,
-                            color: V.ink,
-                            font: '600 10.5px/1 ' + t.dfont,
-                            cursor: 'pointer',
-                          }}
-                        >
-                          FOCUS ATTACHMENT
-                        </button>
-                        {entry.attachedTo === 'you' ? (
                           <button
-                            onClick={() => handleAction('DETACH', entry)}
+                            onClick={() => handleAction('MUTE', entry)}
                             style={{
                               padding: '5px 10px',
                               borderRadius: V.rs,
                               border: '1px solid ' + V.err,
                               background: 'transparent',
                               color: V.err,
+                              font: '600 10.5px/1 ' + t.dfont,
+                              cursor: 'pointer',
+                              marginLeft: 'auto',
+                            }}
+                          >
+                            MUTE
+                          </button>
+                        </>
+                      ) : isInSim ? (
+                        /* IN SIM OBJECT ACTIONS */
+                        <>
+                          <button
+                            onClick={() => handleAction('TOUCH', entry)}
+                            style={{
+                              padding: '5px 10px',
+                              borderRadius: V.rs,
+                              border: '1px solid ' + V.pri,
+                              background: V.pri,
+                              color: V.onpri,
                               font: '700 10.5px/1 ' + t.dfont,
                               cursor: 'pointer',
                             }}
                           >
-                            DETACH FROM AVATAR
+                            TOUCH
                           </button>
-                        ) : (
+                          <button
+                            onClick={() => handleAction('CAM TO', entry)}
+                            style={{
+                              padding: '5px 10px',
+                              borderRadius: V.rs,
+                              border: '1px solid ' + V.outv,
+                              background: V.surf,
+                              color: V.ink,
+                              font: '600 10.5px/1 ' + t.dfont,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            CAM TO OBJECT
+                          </button>
+                          <button
+                            onClick={() => handleAction('INSPECT', entry)}
+                            style={{
+                              padding: '5px 10px',
+                              borderRadius: V.rs,
+                              border: '1px solid ' + V.outv,
+                              background: V.surf,
+                              color: V.ink,
+                              font: '600 10.5px/1 ' + t.dfont,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            INSPECT PRIMS
+                          </button>
                           <button
                             onClick={() => handleAction('MUTE OBJECT', entry)}
                             style={{
@@ -1429,93 +1381,159 @@ export default function Radar() {
                               marginLeft: 'auto',
                             }}
                           >
-                            MUTE SCRIPTS
+                            MUTE OBJECT
                           </button>
-                        )}
-                      </>
-                    )}
-                  </div>
-                )}
+                        </>
+                      ) : (
+                        /* ON-AVATAR ATTACHMENT ACTIONS */
+                        <>
+                          {entry.attachedTo && (
+                            <button
+                              onClick={() => handleAction('VIEW PROFILE', entry)}
+                              style={{
+                                padding: '5px 10px',
+                                borderRadius: V.rs,
+                                border: '1px solid ' + V.outv,
+                                background: V.surf,
+                                color: V.ink,
+                                font: '600 10.5px/1 ' + t.dfont,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              WEARER PROFILE
+                            </button>
+                          )}
+                          <button
+                            onClick={() => handleAction('CAM TO', entry)}
+                            style={{
+                              padding: '5px 10px',
+                              borderRadius: V.rs,
+                              border: '1px solid ' + V.outv,
+                              background: V.surf,
+                              color: V.ink,
+                              font: '600 10.5px/1 ' + t.dfont,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            FOCUS ATTACHMENT
+                          </button>
+                          {entry.attachedTo === 'you' ? (
+                            <button
+                              onClick={() => handleAction('DETACH', entry)}
+                              style={{
+                                padding: '5px 10px',
+                                borderRadius: V.rs,
+                                border: '1px solid ' + V.err,
+                                background: 'transparent',
+                                color: V.err,
+                                font: '700 10.5px/1 ' + t.dfont,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              DETACH FROM AVATAR
+                            </button>
+                          ) : (
+                            <button
+                              onClick={() => handleAction('MUTE OBJECT', entry)}
+                              style={{
+                                padding: '5px 10px',
+                                borderRadius: V.rs,
+                                border: '1px solid ' + V.err,
+                                background: 'transparent',
+                                color: V.err,
+                                font: '600 10.5px/1 ' + t.dfont,
+                                cursor: 'pointer',
+                                marginLeft: 'auto',
+                              }}
+                            >
+                              MUTE SCRIPTS
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )}
 
-                {/* 7. LONG-PRESS MODERATOR MENU */}
-                {isLongPressMenu && (
-                  <div
-                    style={{
-                      borderTop: '1px solid ' + V.err,
-                      background: 'rgba(239, 68, 68, 0.08)',
-                      padding: '8px 12px',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '6px',
-                    }}
-                  >
-                    <h3
+                  {/* 7. LONG-PRESS MODERATOR MENU */}
+                  {isLongPressMenu && (
+                    <div
                       style={{
-                        font: '700 9px/1 ' + t.dfont,
-                        letterSpacing: '.15em',
-                        color: V.err,
-                        margin: 0,
+                        borderTop: '1px solid ' + V.err,
+                        background: 'rgba(239, 68, 68, 0.08)',
+                        padding: '8px 12px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '6px',
                       }}
                     >
-                      {isAvatar
-                        ? 'MODERATOR / ESTATE ACTIONS (LONG PRESS)'
-                        : 'OBJECT MODERATOR ACTIONS (LONG PRESS)'}
-                    </h3>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                      {(isAvatar
-                        ? ['EJECT', 'FREEZE', 'BAN', 'REPORT ABUSE']
-                        : isInSim
-                          ? ['RETURN TO OWNER', 'DERENDER', 'BLOCK SOUND', 'REPORT PRIM']
-                          : ['DERENDER ATTACHMENT', 'BLOCK SCRIPTS', 'REPORT ATTACHMENT']
-                      ).map((label) => (
-                        <button
-                          key={label}
-                          onClick={() => handleAction(label, entry)}
-                          style={{
-                            padding: '4px 8px',
-                            borderRadius: V.rs,
-                            border: '1px solid ' + V.err,
-                            background: 'transparent',
-                            color: V.err,
-                            font: '700 9.5px/1 ' + t.dfont,
-                            cursor: 'pointer',
-                          }}
-                        >
-                          {label}
-                        </button>
-                      ))}
+                      <h3
+                        style={{
+                          font: '700 9px/1 ' + t.dfont,
+                          letterSpacing: '.15em',
+                          color: V.err,
+                          margin: 0,
+                        }}
+                      >
+                        {isAvatar
+                          ? 'MODERATOR / ESTATE ACTIONS (LONG PRESS)'
+                          : 'OBJECT MODERATOR ACTIONS (LONG PRESS)'}
+                      </h3>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                        {(isAvatar
+                          ? ['EJECT', 'FREEZE', 'BAN', 'REPORT ABUSE']
+                          : isInSim
+                            ? ['RETURN TO OWNER', 'DERENDER', 'BLOCK SOUND', 'REPORT PRIM']
+                            : ['DERENDER ATTACHMENT', 'BLOCK SCRIPTS', 'REPORT ATTACHMENT']
+                        ).map((label) => (
+                          <button
+                            key={label}
+                            onClick={() => handleAction(label, entry)}
+                            style={{
+                              padding: '4px 8px',
+                              borderRadius: V.rs,
+                              border: '1px solid ' + V.err,
+                              background: 'transparent',
+                              color: V.err,
+                              font: '700 9.5px/1 ' + t.dfont,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                )}
-              </div>
-            );
-          })
-        )}
-      </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
 
-      {/* 8. FOOTER SUMMARY STATUS BAR */}
-      <div
-        style={{
-          flex: 'none',
-          padding: '5px 12px',
-          background: V.surf,
-          borderTop: '1px solid ' + V.outv,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          fontSize: '10px',
-          fontFamily: t.dfont,
-          color: V.ink2,
-        }}
-      >
-        <span>
-          RADAR:{' '}
-          {activeMode === 'person'
-            ? `${peopleList.length} RESIDENTS`
-            : `${itemsList.length} ITEMS (${inSimCount} IN SIM, ${onAvatarCount} ON AVATAR)`}
-        </span>
-        <span>DRAW DISTANCE: 128m</span>
-      </div>
+        {/* 8. FOOTER SUMMARY STATUS BAR */}
+        <div
+          style={{
+            flex: 'none',
+            padding: '5px 12px',
+            background: V.surf,
+            borderTop: '1px solid ' + V.outv,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            fontSize: '10px',
+            fontFamily: t.dfont,
+            color: V.ink2,
+          }}
+        >
+          <span>
+            RADAR:{' '}
+            {activeMode === 'person'
+              ? `${peopleList.length} RESIDENTS`
+              : `${itemsList.length} ITEMS (${inSimCount} IN SIM, ${onAvatarCount} ON AVATAR)`}
+          </span>
+          <span>DRAW DISTANCE: 128m</span>
+        </div>
+      </TabPanel>
     </div>
   );
 }

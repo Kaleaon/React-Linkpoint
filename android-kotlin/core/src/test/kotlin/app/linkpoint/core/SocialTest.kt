@@ -140,6 +140,28 @@ class SocialTest {
         }
     }
 
+    @Test fun typingDialogsUpdateTypingStateAndNeverAppendFriendOffer() = runBlocking {
+        FakeSim().use { sim ->
+            val sc = scope(); val s = ViewerSession(noHttp, sc)
+            s.connect(login(sim))
+            val peer = UUID.randomUUID()
+            im(sim, peer, "Typing Peer", 41, "")
+            eventually { s.typingPeers.value.takeIf { peer in it } }
+            assertTrue("Dialog 41 must never append a friendship offer", s.offers.value.isEmpty())
+            assertTrue("Dialog 41 must not emit a friendship offer system chat", s.chat.value.none { it.text.contains("friendship offer") })
+
+            im(sim, peer, "Typing Peer", 42, "")
+            eventually { s.typingPeers.value.takeIf { peer !in it } }
+            assertTrue(s.offers.value.isEmpty())
+
+            im(sim, peer, "Typing Peer", 38, "Let's be friends")
+            val offer = eventually { s.offers.value.filterIsInstance<PendingOffer.Friend>().firstOrNull() }
+            assertEquals("Typing Peer", offer.fromName)
+            assertEquals("Let's be friends", offer.text)
+            s.logout(); sc.cancel()
+        }
+    }
+
     @Test fun socialActionsNeedAConnection() {
         val s = ViewerSession(noHttp, CoroutineScope(Dispatchers.Default))
         assertThrows(IllegalStateException::class.java) { s.sendFriendRequest(UUID.randomUUID()) }

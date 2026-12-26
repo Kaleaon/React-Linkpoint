@@ -1,6 +1,7 @@
 import { Utils } from './utils';
 import { failureFromResponseBody } from './login-failure';
 import { rateLimitedFetch } from './rate-limited-fetch';
+import { XMLRPCClient } from './xmlrpc-client';
 
 const READ_ONLY_CALLS = new Set([
   'fetchAnimation',
@@ -11,6 +12,7 @@ const READ_ONLY_CALLS = new Set([
   'requestPayPrice',
   'getObjectPayQuote',
   'getDiagnostics',
+  'getCapabilities',
   'getFriends',
   'getGroups',
   'getGroupDetails',
@@ -32,6 +34,8 @@ export interface SLBridgeConnectParams {
   start?: string;
   mfaToken?: string;
   mfaHash?: string;
+  mac?: string;
+  id0?: string;
 }
 
 export interface AddObjectParams {
@@ -250,14 +254,20 @@ export class SLBridge extends Utils.EventEmitter {
 
   async connect(params: SLBridgeConnectParams) {
     this.disconnect();
+    const deviceHashes = XMLRPCClient.getDeviceLoginHashes();
+    const connectParams: SLBridgeConnectParams = {
+      ...params,
+      mac: params.mac || deviceHashes.mac,
+      id0: params.id0 || deviceHashes.id0,
+    };
     const native = desktop();
     if (native) {
       // Grid endpoints must be vetted by the main process before it will talk to them.
-      await native.allowLoginEndpoint(params.loginUrl);
+      await native.allowLoginEndpoint(connectParams.loginUrl);
       // Subscribe first: the session streams scene data while the login is still completing.
       this.removeNativeListener = native.onViewerEvent(({ type, data }) => this.emit(type, data));
       try {
-        return this.begin(await native.connectViewer(params));
+        return this.begin(await native.connectViewer(connectParams));
       } catch (error) {
         this.removeNativeListener?.();
         this.removeNativeListener = null;
@@ -268,7 +278,7 @@ export class SLBridge extends Utils.EventEmitter {
     const response = await fetch('/api/sl/connect', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(params),
+      body: JSON.stringify(connectParams),
     });
     if (!response.ok) throw await this.failure(response, 'Second Life connection failed');
     return this.begin(await response.json());
@@ -288,10 +298,11 @@ export class SLBridge extends Utils.EventEmitter {
 
   async autoLogin(start?: string) {
     this.disconnect();
+    const { mac, id0 } = XMLRPCClient.getDeviceLoginHashes();
     const response = await fetch('/api/sl/auto-login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ start }),
+      body: JSON.stringify({ start, mac, id0 }),
     });
     if (!response.ok) throw await this.failure(response, 'Auto-login failed');
     return this.begin(await response.json());
@@ -380,6 +391,13 @@ export class SLBridge extends Utils.EventEmitter {
   fetchShape() {
     return this.call<{ itemId: string; name: string; values: Record<string, number> }>('getShape');
   }
+  fetchCapabilities() {
+    return this.call<{
+      seedCapability: string | null;
+      capabilities: Record<string, string>;
+      regionName?: string | null;
+    }>('getCapabilities');
+  }
   saveShape(params: { values: Record<string, number>; name?: string }) {
     return this.call<{ saved: string; baked: boolean; reason?: string }>('saveShape', params);
   }
@@ -437,6 +455,33 @@ export class SLBridge extends Utils.EventEmitter {
       groupId: string;
       changes: Array<{ roleId: string; memberId: string; change: number }>;
     }>('modifyGroupRole', params);
+  }
+  updateGroupRole(params: {
+    groupId: string;
+    roleId?: string;
+    name?: string;
+    title?: string;
+    description?: string;
+    powers?: string | number | bigint;
+    updateType?: number | string;
+  }) {
+    return this.call<{
+      success: boolean;
+      groupId: string;
+      roleId: string;
+      name: string;
+      title: string;
+      description: string;
+      powers: string;
+      updateType: number;
+      messageId: string;
+    }>('updateGroupRole', {
+      ...params,
+      ...(typeof params.powers === 'bigint' ? { powers: params.powers.toString() } : {}),
+    });
+  }
+  getCapabilities() {
+    return this.call<Record<string, boolean>>('getCapabilities');
   }
   respondScriptDialog(params: { id: string; buttonIndex?: number; text?: string }) {
     return this.call<{ answered: boolean }>('respondScriptDialog', params);

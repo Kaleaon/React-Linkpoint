@@ -388,7 +388,7 @@ export default function Chat() {
                 fontSize: '11px',
                 fontWeight: 700,
                 margin: 0,
-                color: autoReplyEnabled ? '#eab308' : V.ink2,
+                color: autoReplyEnabled ? V.warn : V.ink2,
                 display: 'flex',
                 alignItems: 'center',
                 gap: 4,
@@ -403,9 +403,9 @@ export default function Chat() {
                   fontSize: '10px',
                   padding: '1px 6px',
                   borderRadius: V.rs,
-                  background: 'rgba(234, 179, 8, 0.15)',
-                  color: '#eab308',
-                  border: '1px solid rgba(234, 179, 8, 0.3)',
+                  background: V.surf2,
+                  color: V.warn,
+                  border: `1px solid ${V.warn}`,
                 }}
               >
                 ACTIVE
@@ -420,8 +420,8 @@ export default function Chat() {
                 padding: '3px 8px',
                 fontSize: '10px',
                 fontWeight: 700,
-                background: autoReplyEnabled ? '#eab308' : V.bg,
-                color: autoReplyEnabled ? '#000' : V.ink,
+                background: autoReplyEnabled ? V.warn : V.bg,
+                color: autoReplyEnabled ? V.onwarn : V.ink,
                 border: `1px solid ${V.outv}`,
                 borderRadius: V.rs,
                 cursor: 'pointer',
@@ -675,7 +675,9 @@ export default function Chat() {
                   <button
                     type="button"
                     disabled={!connected}
-                    onClick={() => void app.voice.connect().catch(() => {})}
+                    onClick={() =>
+                      void app.voice.connect({ grid: app.auth.user?.grid }).catch(() => {})
+                    }
                     style={{
                       padding: '2px 8px',
                       fontSize: '10px',

@@ -72,6 +72,16 @@ const {
 } = require('@caspertech/node-metaverse/dist/lib/classes/messages/ParcelBuy');
 const { DirFindFlags } = require('@caspertech/node-metaverse/dist/lib/enums/DirFindFlags');
 
+/**
+ * Appends a query parameter to an opaque Second Life / OpenSim capability URL verbatim
+ * without rewriting its scheme or path (no trailing-slash mutation).
+ */
+function appendCapabilityQuery(capabilityUrl, paramName, paramValue) {
+  const base = String(capabilityUrl);
+  const separator = base.includes('?') ? '&' : '?';
+  return `${base}${separator}${encodeURIComponent(paramName)}=${encodeURIComponent(paramValue)}`;
+}
+
 // Canonical IMG_USE_BAKED_* sentinel UUIDs (Bakes-on-Mesh). These are resolved locally from
 // the wearer avatar's baked texture slots and must never be fetched over HTTP.
 const BAKED_SENTINEL_UUIDS = new Set([
@@ -88,28 +98,49 @@ const BAKED_SENTINEL_UUIDS = new Set([
   'edd51b77-fc10-ce7a-4b3d-011dfc349e4f', // IMG_USE_BAKED_AUX3
 ]);
 
+/**
+ * Second Life events directory search uses DirFindQuery (Low 31 = 0xFFFF001F) with
+ * DirFindFlags.Events (0x00000008) and QueryText formatted as "<date>|<category>|<search>".
+ * (Low 62 = 0xFFFF003E is TeleportRequest and must never be used for directory queries.)
+ */
 class DirEventsQueryMessage {
   constructor() {
-    this.name = 'DirEventsQuery';
-    this.messageFlags = 20; // MessageFlags.FrequencyLow
-    this.id = 4294901822; // 0xFFFF003E
+    this.name = 'DirFindQuery';
+    this.messageFlags = 20; // MessageFlags.Zerocoded | MessageFlags.FrequencyLow
+    this.id = 0xffff001f >>> 0; // 4294901791 (Low 31: DirFindQuery)
     this.AgentData = { AgentID: UUID.zero(), SessionID: UUID.zero() };
     this.QueryData = {
       QueryID: UUID.zero(),
       SearchText: Buffer.allocUnsafe(0),
-      QueryFlags: 0,
+      QueryFlags: 0x00000008, // DirFindFlags.Events
       Category: 0,
       DateText: Buffer.allocUnsafe(0),
       QueryStart: 0,
     };
   }
 
+  _buildQueryTextBuffer() {
+    const stripNull = (buf) => {
+      if (!Buffer.isBuffer(buf)) return String(buf || '').replace(/\0/g, '');
+      const end = buf.indexOf(0);
+      return (end === -1 ? buf : buf.subarray(0, end)).toString('utf8');
+    };
+    const dateStr = stripNull(this.QueryData.DateText) || 'u';
+    const cat = Number(this.QueryData.Category) || 0;
+    const searchStr = stripNull(this.QueryData.SearchText);
+    const formatted = `${dateStr}|${cat}|${searchStr}`;
+    const raw = Buffer.from(formatted, 'utf8').subarray(0, 254);
+    return Buffer.concat([raw, Buffer.from([0])]);
+  }
+
   getSize() {
-    return 62 + this.QueryData.SearchText.length + this.QueryData.DateText.length;
+    const queryText = this._buildQueryTextBuffer();
+    return 56 + 1 + queryText.length;
   }
 
   writeToBuffer(buf, pos) {
     const startPos = pos;
+    const queryText = this._buildQueryTextBuffer();
     this.AgentData.AgentID.writeToBuffer(buf, pos);
     pos += 16;
     this.AgentData.SessionID.writeToBuffer(buf, pos);
@@ -117,43 +148,39 @@ class DirEventsQueryMessage {
     this.QueryData.QueryID.writeToBuffer(buf, pos);
     pos += 16;
 
-    buf.writeUInt8(this.QueryData.SearchText.length, pos++);
-    this.QueryData.SearchText.copy(buf, pos);
-    pos += this.QueryData.SearchText.length;
+    buf.writeUInt8(queryText.length, pos++);
+    queryText.copy(buf, pos);
+    pos += queryText.length;
 
-    buf.writeUInt32LE(this.QueryData.QueryFlags, pos);
+    const flags = ((Number(this.QueryData.QueryFlags) || 0) | 0x00000008) >>> 0;
+    buf.writeUInt32LE(flags, pos);
     pos += 4;
-    buf.writeUInt32LE(this.QueryData.Category, pos);
-    pos += 4;
 
-    buf.writeUInt8(this.QueryData.DateText.length, pos++);
-    this.QueryData.DateText.copy(buf, pos);
-    pos += this.QueryData.DateText.length;
-
-    buf.writeInt32LE(this.QueryData.QueryStart, pos);
+    buf.writeInt32LE(Number(this.QueryData.QueryStart) || 0, pos);
     pos += 4;
 
     return pos - startPos;
   }
 }
 
+/**
+ * Authoritative Second Life ParcelPropertiesUpdate (Low 198 = 0xFFFF00C6) binary layout
+ * per secondlife/master-message-template message_template.msg.
+ */
 class ParcelPropertiesUpdateMessage {
   constructor() {
     this.name = 'ParcelPropertiesUpdate';
     this.messageFlags = 20; // MessageFlags.Zerocoded | MessageFlags.FrequencyLow
-    this.id = 0xffff0100 >>> 0; // 4294902016 (Low-frequency message ID 0xFFFF0100)
+    this.id = 0xffff00c6 >>> 0; // 4294901958 (Low 198: ParcelPropertiesUpdate)
     this.AgentData = {
       AgentID: UUID.zero(),
       SessionID: UUID.zero(),
     };
     this.ParcelData = {
       LocalID: 0,
+      Flags: 0,
       ParcelFlags: 0,
-      AuthBuyerID: UUID.zero(),
-      SnapshotID: UUID.zero(),
-      UserLocation: [0, 0, 0],
-      UserLookAt: [0, 0, 0],
-      Category: 0,
+      SalePrice: 0,
       Name: Buffer.alloc(0),
       Desc: Buffer.alloc(0),
       MusicURL: Buffer.alloc(0),
@@ -163,37 +190,26 @@ class ParcelPropertiesUpdateMessage {
       GroupID: UUID.zero(),
       PassPrice: 0,
       PassHours: 0,
-      DirectoryFee: 0,
+      Category: 0,
+      AuthBuyerID: UUID.zero(),
+      SnapshotID: UUID.zero(),
+      UserLocation: [0, 0, 0],
+      UserLookAt: [0, 0, 0],
       LandingType: 0,
     };
   }
 
   getSize() {
-    return (
-      32 + // AgentData (AgentID: 16, SessionID: 16)
-      4 + // LocalID
-      4 + // ParcelFlags
-      16 + // AuthBuyerID
-      16 + // SnapshotID
-      12 + // UserLocation (3x float)
-      12 + // UserLookAt (3x float)
-      1 + // Category
-      1 +
-      this.ParcelData.Name.length +
-      2 +
-      this.ParcelData.Desc.length +
-      1 +
-      this.ParcelData.MusicURL.length +
-      1 +
-      this.ParcelData.MediaURL.length +
-      16 + // MediaID
-      1 + // MediaAutoScale
-      16 + // GroupID
-      4 + // PassPrice
-      4 + // PassHours
-      4 + // DirectoryFee
-      1 // LandingType
-    );
+    const nameLen = Math.min(255, this.ParcelData.Name?.length || 0);
+    const descLen = Math.min(255, this.ParcelData.Desc?.length || 0);
+    const musicLen = Math.min(255, this.ParcelData.MusicURL?.length || 0);
+    const mediaLen = Math.min(255, this.ParcelData.MediaURL?.length || 0);
+    // 32 (AgentData) + 4 (LocalID) + 4 (Flags) + 4 (ParcelFlags) + 4 (SalePrice)
+    // + (1+name) + (1+desc) + (1+music) + (1+media)
+    // + 16 (MediaID) + 1 (MediaAutoScale) + 16 (GroupID) + 4 (PassPrice) + 4 (PassHours)
+    // + 1 (Category) + 16 (AuthBuyerID) + 16 (SnapshotID) + 12 (UserLocation) + 12 (UserLookAt) + 1 (LandingType)
+    // = 147 fixed bytes + 4 length prefixes + string bytes
+    return 147 + (nameLen + 1) + (descLen + 1) + (musicLen + 1) + (mediaLen + 1);
   }
 
   writeToBuffer(buf, pos) {
@@ -202,16 +218,44 @@ class ParcelPropertiesUpdateMessage {
     pos += 16;
     this.AgentData.SessionID.writeToBuffer(buf, pos);
     pos += 16;
-    buf.writeInt32LE(this.ParcelData.LocalID, pos);
+
+    buf.writeInt32LE(Number(this.ParcelData.LocalID) | 0, pos);
     pos += 4;
-    buf.writeUInt32LE(this.ParcelData.ParcelFlags, pos);
+    buf.writeUInt32LE((Number(this.ParcelData.Flags) || 0) >>> 0, pos);
     pos += 4;
-    this.ParcelData.AuthBuyerID.writeToBuffer(buf, pos);
+    buf.writeUInt32LE((Number(this.ParcelData.ParcelFlags) || 0) >>> 0, pos);
+    pos += 4;
+    buf.writeInt32LE(Number(this.ParcelData.SalePrice) | 0, pos);
+    pos += 4;
+
+    const writeVar1 = (raw) => {
+      const b = Buffer.isBuffer(raw) ? raw.subarray(0, 255) : Buffer.alloc(0);
+      buf.writeUInt8(b.length, pos++);
+      b.copy(buf, pos);
+      pos += b.length;
+    };
+
+    writeVar1(this.ParcelData.Name);
+    writeVar1(this.ParcelData.Desc);
+    writeVar1(this.ParcelData.MusicURL);
+    writeVar1(this.ParcelData.MediaURL);
+
+    (this.ParcelData.MediaID || UUID.zero()).writeToBuffer(buf, pos);
     pos += 16;
-    this.ParcelData.SnapshotID.writeToBuffer(buf, pos);
+    buf.writeUInt8((Number(this.ParcelData.MediaAutoScale) || 0) & 0xff, pos++);
+    (this.ParcelData.GroupID || UUID.zero()).writeToBuffer(buf, pos);
+    pos += 16;
+    buf.writeInt32LE(Number(this.ParcelData.PassPrice) | 0, pos);
+    pos += 4;
+    buf.writeFloatLE(Number(this.ParcelData.PassHours) || 0, pos);
+    pos += 4;
+    buf.writeUInt8((Number(this.ParcelData.Category) || 0) & 0xff, pos++);
+    (this.ParcelData.AuthBuyerID || UUID.zero()).writeToBuffer(buf, pos);
+    pos += 16;
+    (this.ParcelData.SnapshotID || UUID.zero()).writeToBuffer(buf, pos);
     pos += 16;
 
-    const loc = this.ParcelData.UserLocation;
+    const loc = this.ParcelData.UserLocation || [0, 0, 0];
     buf.writeFloatLE(Array.isArray(loc) ? loc[0] || 0 : loc.x || 0, pos);
     pos += 4;
     buf.writeFloatLE(Array.isArray(loc) ? loc[1] || 0 : loc.y || 0, pos);
@@ -219,7 +263,7 @@ class ParcelPropertiesUpdateMessage {
     buf.writeFloatLE(Array.isArray(loc) ? loc[2] || 0 : loc.z || 0, pos);
     pos += 4;
 
-    const look = this.ParcelData.UserLookAt;
+    const look = this.ParcelData.UserLookAt || [0, 0, 0];
     buf.writeFloatLE(Array.isArray(look) ? look[0] || 0 : look.x || 0, pos);
     pos += 4;
     buf.writeFloatLE(Array.isArray(look) ? look[1] || 0 : look.y || 0, pos);
@@ -227,37 +271,7 @@ class ParcelPropertiesUpdateMessage {
     buf.writeFloatLE(Array.isArray(look) ? look[2] || 0 : look.z || 0, pos);
     pos += 4;
 
-    buf.writeUInt8(this.ParcelData.Category, pos++);
-
-    buf.writeUInt8(this.ParcelData.Name.length, pos++);
-    this.ParcelData.Name.copy(buf, pos);
-    pos += this.ParcelData.Name.length;
-
-    buf.writeUInt16LE(this.ParcelData.Desc.length, pos);
-    pos += 2;
-    this.ParcelData.Desc.copy(buf, pos);
-    pos += this.ParcelData.Desc.length;
-
-    buf.writeUInt8(this.ParcelData.MusicURL.length, pos++);
-    this.ParcelData.MusicURL.copy(buf, pos);
-    pos += this.ParcelData.MusicURL.length;
-
-    buf.writeUInt8(this.ParcelData.MediaURL.length, pos++);
-    this.ParcelData.MediaURL.copy(buf, pos);
-    pos += this.ParcelData.MediaURL.length;
-
-    this.ParcelData.MediaID.writeToBuffer(buf, pos);
-    pos += 16;
-    buf.writeUInt8(this.ParcelData.MediaAutoScale, pos++);
-    this.ParcelData.GroupID.writeToBuffer(buf, pos);
-    pos += 16;
-    buf.writeInt32LE(this.ParcelData.PassPrice, pos);
-    pos += 4;
-    buf.writeFloatLE(this.ParcelData.PassHours, pos);
-    pos += 4;
-    buf.writeInt32LE(this.ParcelData.DirectoryFee, pos);
-    pos += 4;
-    buf.writeUInt8(this.ParcelData.LandingType, pos++);
+    buf.writeUInt8((Number(this.ParcelData.LandingType) || 0) & 0xff, pos++);
 
     return pos - startPos;
   }
@@ -416,7 +430,7 @@ function sanitizeParcelProperties(params = {}) {
     .slice(0, 255);
   const desc = String(params.desc ?? params.description ?? params.Desc ?? '')
     .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
-    .slice(0, 65535);
+    .slice(0, 255);
   const musicUrl = String(params.musicUrl ?? params.MusicURL ?? '')
     .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
     .trim()
@@ -510,6 +524,12 @@ const {
 const {
   GroupRoleChangesMessage,
 } = require('@caspertech/node-metaverse/dist/lib/classes/messages/GroupRoleChanges');
+const {
+  GroupRoleUpdateMessage,
+} = require('@caspertech/node-metaverse/dist/lib/classes/messages/GroupRoleUpdate');
+const {
+  RegionEnvironment,
+} = require('@caspertech/node-metaverse/dist/lib/classes/public/RegionEnvironment');
 const {
   RequestPayPriceMessage,
 } = require('@caspertech/node-metaverse/dist/lib/classes/messages/RequestPayPrice');
@@ -751,16 +771,21 @@ class TerminateFriendshipMessage {
   }
 }
 
+/**
+ * Authoritative Second Life GroupTitleUpdate (Low 377 = 0xFFFF0179) message.
+ * Replaces legacy fabricated opcode 0xFFFF01A2 which collided with ScriptMailRegistration.
+ */
 class AgentSetGroupTitleMessage {
   constructor() {
-    this.name = 'AgentSetGroupTitle';
-    this.messageFlags = MessageFlags.Zerocoded | MessageFlags.FrequencyLow;
-    this.id = Message.AgentSetGroupTitle || 4294902178;
+    this.name = 'GroupTitleUpdate';
+    this.messageFlags = MessageFlags.FrequencyLow;
+    this.id = Message.GroupTitleUpdate || 0xffff0179 >>> 0;
     this.AgentData = {
       AgentID: UUID.zero(),
       SessionID: UUID.zero(),
       GroupID: UUID.zero(),
       RoleID: UUID.zero(),
+      TitleRoleID: UUID.zero(),
     };
   }
   getSize() {
@@ -774,17 +799,19 @@ class AgentSetGroupTitleMessage {
     pos += 16;
     this.AgentData.GroupID.writeToBuffer(buf, pos);
     pos += 16;
-    this.AgentData.RoleID.writeToBuffer(buf, pos);
+    const roleUuid = this.AgentData.TitleRoleID || this.AgentData.RoleID || UUID.zero();
+    roleUuid.writeToBuffer(buf, pos);
     pos += 16;
     return pos - startPos;
   }
   readFromBuffer(buf, pos) {
-    const startPos = pos;
+    const roleUuid = new UUID(buf, pos + 48);
     this.AgentData = {
       AgentID: new UUID(buf, pos),
       SessionID: new UUID(buf, pos + 16),
       GroupID: new UUID(buf, pos + 32),
-      RoleID: new UUID(buf, pos + 48),
+      RoleID: roleUuid,
+      TitleRoleID: roleUuid,
     };
     return 64;
   }
@@ -835,6 +862,7 @@ class ViewerSession {
     this.decodedAssets = new Map();
     this.friendPresence = new Map();
     this.voiceSessionCaps = new Map();
+    this.voiceWebrtcSupport = new WeakMap();
     /** Friend names already resolved, by lowercase id, so a later list does not ask the grid again. */
     this.friendNames = new Map();
     this.soundRequests = new Set();
@@ -845,6 +873,8 @@ class ViewerSession {
     this.activeGestures = new Map();
     this.activeGroupId = '00000000-0000-0000-0000-000000000000';
     this.activeRoleId = '00000000-0000-0000-0000-000000000000';
+    this.watchedCaps = null;
+    this.watchedCapsSub = null;
     /** Filled in by connect(): who is logged in and where. */
     this.identity = { agentId: '', firstName: '', lastName: '', simName: '', inventoryRootId: '' };
   }
@@ -858,7 +888,7 @@ class ViewerSession {
         this.decodedAssets.set(`texture:${data.assetId}`, { type, data });
       else if (type === 'material-ready' && data?.assetId)
         this.decodedAssets.set(`material:${data.assetId}`, { type, data });
-      else if (type === 'terrain' || type === 'world-data')
+      else if (type === 'terrain' || type === 'world-data' || type === 'environment')
         this.decodedAssets.set(type, { type, data });
     }
     this.sendEvent(type, data);
@@ -992,7 +1022,7 @@ class ViewerSession {
       const capability = await caps.getCapability('GetTexture');
       if (capability) {
         const response = await caps.requestGet(
-          `${String(capability).replace(/\/?$/, '/')}?texture_id=${encodeURIComponent(assetId)}`,
+          appendCapabilityQuery(capability, 'texture_id', assetId),
         );
         if (response?.body)
           return Buffer.isBuffer(response.body) ? response.body : Buffer.from(response.body);
@@ -1021,7 +1051,7 @@ class ViewerSession {
           const capability = await caps.getCapability(capName);
           if (capability) {
             const response = await caps.requestGet(
-              `${String(capability).replace(/\/?$/, '/')}?mesh_id=${encodeURIComponent(assetId)}`,
+              appendCapabilityQuery(capability, 'mesh_id', assetId),
               { responseType: 'buffer' },
             );
             if (response?.body)
@@ -1051,7 +1081,7 @@ class ViewerSession {
       try {
         const capUrl = await caps.getCapability('ViewerAsset');
         if (capUrl && typeof caps.requestGet === 'function') {
-          const url = `${String(capUrl).replace(/\/?$/, '/')}?notecard_id=${encodeURIComponent(assetId)}`;
+          const url = appendCapabilityQuery(capUrl, 'notecard_id', assetId);
           const response = await caps.requestGet(url, { responseType: 'buffer' });
           if (response?.body) {
             return Buffer.isBuffer(response.body) ? response.body : Buffer.from(response.body);
@@ -1119,7 +1149,7 @@ class ViewerSession {
       try {
         const capUrl = await caps.getCapability('ViewerAsset');
         if (capUrl && typeof caps.requestGet === 'function') {
-          const url = `${String(capUrl).replace(/\/?$/, '/')}?gesture_id=${encodeURIComponent(cleanId)}`;
+          const url = appendCapabilityQuery(capUrl, 'gesture_id', cleanId);
           const response = await caps.requestGet(url, { responseType: 'buffer' });
           if (response?.body) {
             const buf = Buffer.isBuffer(response.body) ? response.body : Buffer.from(response.body);
@@ -2010,8 +2040,12 @@ class ViewerSession {
       onChange: (list) => this.send('voice-neighbors', { neighbors: list }),
     });
     this.subscriptions.push({
-      unsubscribe: observeEventQueue((events) => this.neighbors.handleEvents(events)),
+      unsubscribe: observeEventQueue((events) => {
+        this.neighbors.handleEvents(events);
+        this.handleEventQueueEvents(events);
+      }),
     });
+    this.watchRegionCapabilities(region);
     this.syncNeighborCurrent();
     const neighborTimer = setInterval(() => this.syncNeighborCurrent(), 2000);
     neighborTimer.unref?.();
@@ -2093,7 +2127,217 @@ class ViewerSession {
       inventory_root: inventoryRootId,
       message: reply?.loginMessage || 'Connected to Second Life',
       world_data: worldData,
+      capabilities: this.getCapabilities(),
     };
+  }
+
+  /**
+   * Return a sanitized Record<CapName, boolean> map for the active region.
+   * Secret capability URLs remain strictly inside ViewerSession and are never transmitted.
+   */
+  getCapabilities() {
+    const region = this.currentRegion();
+    const raw =
+      region?.caps &&
+      typeof region.caps.capabilities === 'object' &&
+      region.caps.capabilities !== null
+        ? region.caps.capabilities
+        : !region?.caps &&
+            region?.capabilities &&
+            typeof region.capabilities === 'object' &&
+            region.capabilities !== null
+          ? region.capabilities
+          : null;
+    const sanitized = {};
+    if (!raw) return sanitized;
+    for (const [name, value] of Object.entries(raw)) {
+      if (value === true || (typeof value === 'string' && value.trim().length > 0)) {
+        sanitized[name] = true;
+      }
+    }
+    return sanitized;
+  }
+
+  emitCapabilities() {
+    const caps = this.getCapabilities();
+    this.send('capabilities', caps);
+    return caps;
+  }
+
+  /**
+   * Bind to the active region's Caps lifecycle so capability readiness and EEP environment
+   * updates stream to clients once seed negotiation settles or after region handoffs/teleports.
+   */
+  watchRegionCapabilities(region = this.currentRegion()) {
+    const caps = region?.caps || null;
+    if (!caps) return;
+    if (this.watchedCaps === caps) return;
+    if (this.watchedCapsSub) {
+      try {
+        this.watchedCapsSub.unsubscribe();
+      } catch {
+        /* already unsubscribed */
+      }
+      this.watchedCapsSub = null;
+    }
+    this.watchedCaps = caps;
+
+    const onReady = () => {
+      this.emitCapabilities();
+      void this.refreshEnvironment(this.currentRegion() || region);
+    };
+
+    if (typeof caps.onGotSeedCap?.subscribe === 'function') {
+      this.watchedCapsSub = caps.onGotSeedCap.subscribe(() => onReady());
+    }
+    if (caps.gotSeedCap || Object.keys(this.getCapabilities()).length > 0) {
+      queueMicrotask(() => onReady());
+    }
+  }
+
+  /**
+   * Fetch/serialize EEP environment settings from ExtEnvironment or EnvironmentSettings and emit
+   * a live `environment` event. Never logs raw capability URLs.
+   */
+  async refreshEnvironment(region = this.currentRegion(), options = {}) {
+    if (!region) return null;
+    const force = Boolean(options?.force);
+
+    if (!force && region.environment) {
+      const serialized = serializeEnvironment(region.environment);
+      if (serialized) {
+        this.send('environment', serialized);
+        return serialized;
+      }
+    }
+
+    const caps = region.caps;
+    if (caps) {
+      const candidates = ['ExtEnvironment', 'EnvironmentSettings'];
+      for (const capName of candidates) {
+        const capAvailable =
+          typeof caps.isCapAvailable === 'function'
+            ? await caps.isCapAvailable(capName).catch(() => false)
+            : Boolean(caps.capabilities?.[capName]);
+        if (!capAvailable) continue;
+        try {
+          let rawPayload = null;
+          if (typeof caps.capsGetString === 'function') {
+            rawPayload = await caps.capsGetString(capName);
+          } else if (typeof caps.capsGetXML === 'function') {
+            rawPayload = await caps.capsGetXML(capName);
+          }
+          if (!rawPayload) continue;
+          const parsed =
+            typeof rawPayload === 'string' ? LLSD.LLSD.parseXML(rawPayload) : rawPayload;
+          if (parsed && typeof parsed === 'object') {
+            const isWireLlsd = Boolean(
+              parsed.environment ||
+              parsed.day_cycle ||
+              parsed.day_length !== undefined ||
+              parsed.day_offset !== undefined,
+            );
+            if (isWireLlsd) {
+              try {
+                region.environment = new RegionEnvironment(parsed);
+              } catch {
+                region.environment = parsed;
+              }
+            } else {
+              region.environment = parsed;
+            }
+            const serialized = serializeEnvironment(region.environment);
+            if (serialized) {
+              this.send('environment', serialized);
+              return serialized;
+            }
+          }
+        } catch (error) {
+          const regionLabel = region.regionName || region.name || 'unknown-region';
+          console.warn(
+            `[SL Session] Failed to resolve ${capName} for region ${regionLabel}: ${error?.message || 'unknown error'}`,
+          );
+        }
+      }
+    }
+
+    if (region.environment) {
+      const serialized = serializeEnvironment(region.environment);
+      if (serialized) {
+        this.send('environment', serialized);
+        return serialized;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Observe EventQueueGet batches for region handoffs and asynchronous environment updates.
+   */
+  handleEventQueueEvents(events) {
+    if (!Array.isArray(events) || events.length === 0) return;
+    let needsCapabilityRefresh = false;
+    let needsEnvironmentRefresh = false;
+    let inlineEnvironment = null;
+
+    for (const event of events) {
+      const message = String(event?.message || '');
+      if (!message) continue;
+      if (
+        message === 'EstablishAgentCommunication' ||
+        message === 'TeleportFinish' ||
+        message === 'CrossedRegion' ||
+        message === 'SimulatorFeatures'
+      ) {
+        needsCapabilityRefresh = true;
+        needsEnvironmentRefresh = true;
+      } else if (
+        message === 'ExtEnvironment' ||
+        message === 'EnvironmentSettings' ||
+        message === 'RegionEnvironment' ||
+        message === 'ParcelEnvironment' ||
+        message === 'EnvironmentUpdate'
+      ) {
+        needsEnvironmentRefresh = true;
+        if (event.body && typeof event.body === 'object') {
+          inlineEnvironment = event.body;
+        }
+      }
+    }
+
+    if (needsCapabilityRefresh) {
+      const region = this.currentRegion();
+      this.watchRegionCapabilities(region);
+      this.emitCapabilities();
+    }
+
+    if (inlineEnvironment) {
+      const region = this.currentRegion();
+      let envObj = inlineEnvironment;
+      const isWireLlsd = Boolean(
+        inlineEnvironment.environment ||
+        inlineEnvironment.day_cycle ||
+        inlineEnvironment.day_length !== undefined ||
+        inlineEnvironment.day_offset !== undefined,
+      );
+      if (isWireLlsd) {
+        try {
+          envObj = new RegionEnvironment(inlineEnvironment);
+        } catch {
+          /* use raw serialized shape */
+        }
+      }
+      if (region) region.environment = envObj;
+      const serialized = serializeEnvironment(envObj);
+      if (serialized) {
+        this.send('environment', serialized);
+        return;
+      }
+    }
+
+    if (needsEnvironmentRefresh) {
+      void this.refreshEnvironment(this.currentRegion(), { force: true });
+    }
   }
 
   // ---- communication ----------------------------------------------------------------------------
@@ -2125,15 +2369,24 @@ class ViewerSession {
       return this.sendIMTypingState({ recipientId: params.recipientId, isTyping });
     }
 
+    // Standard Second Life local typing indicator: ChatFromViewer (Type 4 = StartTyping,
+    // Type 5 = StopTyping) on channel 0. Never send fabricated 0xFFFF0016 (SetSimStatusInDatabase).
     const circuit = this.currentRegion()?.circuit;
-    const agentId = this.identity?.agent_id || this.bot?.agent?.agentID;
+    const agentId = this.identity?.agentId || this.identity?.agent_id || this.bot?.agent?.agentID;
 
-    if (circuit?.sendMessage && agentId) {
+    const comms = this.bot?.clientCommands?.comms;
+    if (
+      comms &&
+      (typeof comms.startTypingLocal === 'function' || typeof comms.stopTypingLocal === 'function')
+    ) {
+      if (isTyping) await comms.startTypingLocal?.().catch(() => {});
+      else await comms.stopTypingLocal?.().catch(() => {});
+    } else if (circuit?.sendMessage && agentId) {
       try {
         const {
-          AgentTypingMessage,
-        } = require('@caspertech/node-metaverse/dist/lib/classes/messages/AgentTyping');
-        const msg = new AgentTypingMessage();
+          ChatFromViewerMessage,
+        } = require('@caspertech/node-metaverse/dist/lib/classes/messages/ChatFromViewer');
+        const msg = new ChatFromViewerMessage();
         msg.AgentData = {
           AgentID: typeof agentId === 'string' ? new UUID(agentId) : agentId,
           SessionID: circuit.sessionID
@@ -2142,19 +2395,15 @@ class ViewerSession {
               : circuit.sessionID
             : UUID.zero(),
         };
-        msg.Data = {
-          Typing: isTyping,
+        msg.ChatData = {
+          Message: Buffer.from([0]),
+          Type: isTyping ? 4 : 5,
+          Channel: 0,
         };
         circuit.sendMessage(msg, PacketFlags.Reliable);
       } catch (err) {
-        console.warn('[ViewerSession] AgentTyping packet dispatch warning:', err);
+        console.warn('[ViewerSession] ChatFromViewer typing dispatch warning:', err);
       }
-    }
-
-    const comms = this.bot?.clientCommands?.comms;
-    if (comms) {
-      if (isTyping) comms.startTypingLocal?.().catch(() => {});
-      else comms.stopTypingLocal?.().catch(() => {});
     }
 
     return { sent: true };
@@ -2324,8 +2573,20 @@ class ViewerSession {
 
   // ---- agent actions ----------------------------------------------------------------------------
 
-  teleport(params) {
-    return actions.teleport(this.requireBot(), params);
+  async teleport(params) {
+    const result = await actions.teleport(this.requireBot(), params);
+    const region = this.currentRegion();
+    this.watchRegionCapabilities(region);
+    const capabilities = this.emitCapabilities();
+    void this.refreshEnvironment(region, { force: true });
+    this.send('region-changed', {
+      regionName: region?.regionName || null,
+      capabilities,
+    });
+    return {
+      ...result,
+      capabilities,
+    };
   }
   touchObject(params) {
     return actions.touchObject(this.requireBot(), params);
@@ -2374,6 +2635,10 @@ class ViewerSession {
     const message = new TeleportLandmarkRequestMessage();
     message.Info = { AgentID: agentId, SessionID: circuit.sessionID, LandmarkID: UUID.zero() };
     circuit.sendMessage(message, PacketFlags.Reliable);
+    const region = this.currentRegion();
+    this.watchRegionCapabilities(region);
+    this.emitCapabilities();
+    void this.refreshEnvironment(region, { force: true });
     return { requested: 'home' };
   }
 
@@ -2875,11 +3140,20 @@ class ViewerSession {
   syncNeighborCurrent() {
     const region = this.currentRegion();
     const handle = region?.regionHandle;
+    if (region?.caps) {
+      this.watchRegionCapabilities(region);
+    }
     if (!region?.caps || handle === undefined || handle === null) return;
-    this.neighbors?.setCurrent(
-      BigInt.asUintN(64, BigInt(handle.toString())).toString(),
-      region.caps,
-    );
+    const handleStr = BigInt.asUintN(64, BigInt(handle.toString())).toString();
+    if (this.lastRegionHandle && this.lastRegionHandle !== handleStr) {
+      const capabilities = this.emitCapabilities();
+      this.send('region-changed', {
+        regionName: region?.regionName || null,
+        capabilities,
+      });
+    }
+    this.lastRegionHandle = handleStr;
+    this.neighbors?.setCurrent(handleStr, region.caps);
   }
 
   /**
@@ -2898,11 +3172,41 @@ class ViewerSession {
     return caps;
   }
 
+  /**
+   * Verify via `SimulatorFeatures` that the region advertises `VoiceServerType === 'webrtc'`,
+   * matching `NeighborRegions.resolveWebrtc`. Caches only confirmed WebRTC regions per `Caps`
+   * instance so region teleports re-check and transient HTTP errors can recover.
+   */
+  async ensureWebrtcVoiceSupported(caps) {
+    if (!caps?.getCapability || typeof caps.capsPerformXMLGet !== 'function') {
+      throw new Error('WebRTC voice is not supported in this region');
+    }
+    if (this.voiceWebrtcSupport.get(caps) === true) return;
+    let featuresUrl;
+    try {
+      featuresUrl = await caps.getCapability('SimulatorFeatures');
+    } catch {
+      throw new Error('WebRTC voice is not supported in this region');
+    }
+    if (!featuresUrl) {
+      throw new Error('WebRTC voice is not supported in this region');
+    }
+    const features = await caps.capsPerformXMLGet(featuresUrl);
+    if (features?.VoiceServerType !== 'webrtc') {
+      const serverType = features?.VoiceServerType ? String(features.VoiceServerType) : 'none';
+      throw new Error(
+        `WebRTC voice is not supported in this region (VoiceServerType: ${serverType})`,
+      );
+    }
+    this.voiceWebrtcSupport.set(caps, true);
+  }
+
   async voiceProvision({ body, regionHandle } = {}) {
     const clean = sanitizeVoiceBody(body, VOICE_PROVISION_KEYS);
     if (clean.jsep?.type !== 'offer' || typeof clean.jsep.sdp !== 'string' || !clean.jsep.sdp)
       throw new Error('A WebRTC offer is required');
     const caps = this.voiceCaps(regionHandle);
+    await this.ensureWebrtcVoiceSupported(caps);
     const url = await caps?.getCapability?.('ProvisionVoiceAccountRequest');
     if (!url) throw new Error('Voice is not available in this region');
     const response = await caps.capsPerformXMLPost(url, clean);
@@ -3246,6 +3550,114 @@ class ViewerSession {
       success: true,
       groupId: targetGroupId,
       changes: normalizedChanges,
+    };
+  }
+
+  /**
+   * Create, update, or delete a group role via GroupRoleUpdate UDP (0xFFFF017A, Low 378).
+   */
+  async updateGroupRole({
+    groupId,
+    roleId,
+    name = '',
+    title = '',
+    description = '',
+    powers = '0',
+    updateType = 3,
+  } = {}) {
+    const ZERO_UUID = '00000000-0000-0000-0000-000000000000';
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const targetGroupId = typeof groupId === 'string' ? groupId.trim() : '';
+    if (!uuidRegex.test(targetGroupId)) {
+      throw new Error(`Invalid group ID format: ${targetGroupId}`);
+    }
+
+    const UPDATE_TYPE_MAP = {
+      no_update: 0,
+      update_data: 1,
+      update_powers: 2,
+      update_all: 3,
+      update: 3,
+      create: 4,
+      delete: 5,
+    };
+    let resolvedUpdateType = 3;
+    if (
+      typeof updateType === 'number' &&
+      Number.isInteger(updateType) &&
+      updateType >= 0 &&
+      updateType <= 5
+    ) {
+      resolvedUpdateType = updateType;
+    } else if (
+      typeof updateType === 'string' &&
+      updateType.trim().toLowerCase() in UPDATE_TYPE_MAP
+    ) {
+      resolvedUpdateType = UPDATE_TYPE_MAP[updateType.trim().toLowerCase()];
+    }
+
+    const rawRoleId = typeof roleId === 'string' ? roleId.trim() : '';
+    const targetRoleId = rawRoleId || (resolvedUpdateType === 4 ? crypto.randomUUID() : '');
+    if (!uuidRegex.test(targetRoleId)) {
+      throw new Error(`Invalid role ID format: ${targetRoleId}`);
+    }
+
+    let powersBigInt = 0n;
+    if (typeof powers === 'bigint') {
+      powersBigInt = powers;
+    } else if (typeof powers === 'number' && Number.isFinite(powers)) {
+      powersBigInt = BigInt(Math.max(0, Math.trunc(powers)));
+    } else if (typeof powers === 'string' && powers.trim()) {
+      powersBigInt = BigInt(powers.trim());
+    }
+    const powersLong = Long.fromString(powersBigInt.toString(), true);
+
+    const safeName = truncateUtf8Bytes(typeof name === 'string' ? name : '', 255);
+    const safeDesc = truncateUtf8Bytes(typeof description === 'string' ? description : '', 255);
+    const safeTitle = truncateUtf8Bytes(typeof title === 'string' ? title : '', 255);
+
+    if (this.bot) {
+      const circuit = this.currentRegion()?.circuit;
+      if (circuit) {
+        const agentUUIDStr =
+          this.identity.agentId || this.bot.agent?.agentID?.toString() || ZERO_UUID;
+        const sessionUUIDStr = circuit.sessionID?.toString() || ZERO_UUID;
+
+        const msg = new GroupRoleUpdateMessage();
+        msg.AgentData = {
+          AgentID: new UUID(agentUUIDStr),
+          SessionID: new UUID(sessionUUIDStr),
+          GroupID: new UUID(targetGroupId),
+        };
+        msg.RoleData = [
+          {
+            RoleID: new UUID(targetRoleId),
+            Name: Buffer.from(safeName, 'utf8'),
+            Description: Buffer.from(safeDesc, 'utf8'),
+            Title: Buffer.from(safeTitle, 'utf8'),
+            Powers: powersLong,
+            UpdateType: resolvedUpdateType,
+          },
+        ];
+        circuit.sendMessage(msg, PacketFlags.Reliable);
+      }
+    }
+
+    const payload = {
+      groupId: targetGroupId,
+      roleId: targetRoleId,
+      name: safeName,
+      title: safeTitle,
+      description: safeDesc,
+      powers: powersBigInt.toString(),
+      updateType: resolvedUpdateType,
+    };
+    this.send('group_role_updated', payload);
+
+    return {
+      success: true,
+      ...payload,
+      messageId: '0xFFFF017A',
     };
   }
 
@@ -5022,7 +5434,7 @@ class ViewerSession {
       state: 'CONNECTED',
       latencyMs: typeof circuit?.ping === 'number' ? circuit.ping : null,
       packetLossPct: typeof circuit?.packetLoss === 'number' ? circuit.packetLoss : null,
-      capabilities: Object.keys(region?.caps || region?.capabilities || {}).length,
+      capabilities: Object.keys(this.getCapabilities()).length,
       circuitCode: circuit?.circuitCode || null,
       simAddress: region?.ip || circuit?.ip || '',
       simPort: region?.port || circuit?.port || null,
@@ -5271,6 +5683,15 @@ class ViewerSession {
         /* already gone */
       }
     }
+    if (this.watchedCapsSub) {
+      try {
+        this.watchedCapsSub.unsubscribe();
+      } catch {
+        /* already gone */
+      }
+      this.watchedCapsSub = null;
+    }
+    this.watchedCaps = null;
     this.appearanceWatcher = null;
     this.assetRequests.clear();
     this.resetAssetFailures();
@@ -5458,7 +5879,9 @@ class ViewerSession {
     };
     msg.ParcelData = {
       LocalID: sanitized.localId,
+      Flags: 0,
       ParcelFlags: sanitized.parcelFlags,
+      SalePrice: Number(params.salePrice ?? params.SalePrice ?? 0) | 0,
       AuthBuyerID: new UUID(sanitized.authBuyerId),
       SnapshotID: new UUID(sanitized.snapshotId),
       UserLocation: sanitized.userLocation,
@@ -5473,7 +5896,6 @@ class ViewerSession {
       GroupID: new UUID(sanitized.groupId),
       PassPrice: sanitized.passPrice,
       PassHours: sanitized.passHours,
-      DirectoryFee: sanitized.directoryFee,
       LandingType: sanitized.landingType,
     };
 
@@ -5482,7 +5904,7 @@ class ViewerSession {
     return {
       success: true,
       transport: 'udp',
-      messageId: '0xFFFF0100',
+      messageId: '0xFFFF00C6',
       parcel: sanitized,
     };
   }
@@ -5571,10 +5993,12 @@ module.exports = {
   serializeTerrainMaterials,
   PCode,
   ParcelPropertiesUpdateMessage,
+  GroupRoleUpdateMessage,
   CreateInventoryItemMessage,
   ActivateGesturesMessage,
   DeactivateGesturesMessage,
   TerminateFriendshipMessage,
   sanitizeParcelProperties,
   truncateUtf8Bytes,
+  appendCapabilityQuery,
 };

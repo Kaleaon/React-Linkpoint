@@ -25,17 +25,13 @@ export class XMLRPCClient {
     stringFields.push({ name: 'version', value: params.version || VIEWER_VERSION });
     stringFields.push({ name: 'platform', value: 'Web' });
     stringFields.push({ name: 'platform_version', value: navigator.userAgent });
-    // MD5 hash the MAC address before sending, per TPV_COMPLIANCE.md
+    // MD5 hash the MAC address and id0 before sending, per TPV_COMPLIANCE.md §2
     const rawMac = params.macAddress || this.generateMAC();
-    let hashedMac = '';
-    // We compute the hash synchronously if possible, or assume it's pre-hashed if it's 32 chars
-    if (rawMac.length === 32 && !rawMac.includes(':')) {
-      hashedMac = rawMac;
-    } else {
-      hashedMac = SparkMD5.hash(rawMac);
-    }
+    const hashedMac = /^[0-9a-f]{32}$/i.test(rawMac) ? rawMac.toLowerCase() : SparkMD5.hash(rawMac);
     stringFields.push({ name: 'mac', value: hashedMac });
-    stringFields.push({ name: 'id0', value: params.id0 || this.generateID0() });
+    const rawId0 = params.id0 || this.generateID0();
+    const hashedId0 = /^[0-9a-f]{32}$/i.test(rawId0) ? rawId0.toLowerCase() : SparkMD5.hash(rawId0);
+    stringFields.push({ name: 'id0', value: hashedId0 });
     stringFields.push({
       name: 'viewer_digest',
       value: params.viewerDigest || this.generateViewerDigest(),
@@ -271,26 +267,42 @@ export class XMLRPCClient {
   }
 
   /**
-   * Generate MAC address
+   * Persist one random install identifier in local storage (matching Android Prefs.kt).
+   * Never transmitted raw; always hashed with MD5 before login (TPV_COMPLIANCE.md §2).
    */
-  static generateMAC(): string {
-    let mac = Utils.storage.get('linkpoint_mac', null);
-    if (!mac) {
-      const bytes = new Uint8Array(6);
-      globalThis.crypto.getRandomValues(bytes);
-      mac = Array.from(bytes)
-        .map((b) => b.toString(16).padStart(2, '0').toUpperCase())
-        .join(':');
-      Utils.storage.set('linkpoint_mac', mac);
+  static getOrCreateDeviceId(): string {
+    let deviceId = Utils.storage.get('linkpoint_device_id', null);
+    if (!deviceId || typeof deviceId !== 'string') {
+      deviceId = Utils.generateUUID();
+      Utils.storage.set('linkpoint_device_id', deviceId);
     }
-    return mac;
+    return deviceId;
   }
 
   /**
-   * Generate ID0
+   * Return the persistent 32-character lowercase MD5 hashes for `mac` and `id0`,
+   * matching Android Login.kt (`md5(deviceId + ":mac")` and `md5(deviceId)`).
+   */
+  static getDeviceLoginHashes(): { mac: string; id0: string } {
+    const deviceId = this.getOrCreateDeviceId();
+    return {
+      mac: SparkMD5.hash(`${deviceId}:mac`).toLowerCase(),
+      id0: SparkMD5.hash(deviceId).toLowerCase(),
+    };
+  }
+
+  /**
+   * Return persistent MD5-hashed MAC identifier for this install.
+   */
+  static generateMAC(): string {
+    return this.getDeviceLoginHashes().mac;
+  }
+
+  /**
+   * Return persistent MD5-hashed ID0 identifier for this install.
    */
   static generateID0(): string {
-    return Utils.generateUUID();
+    return this.getDeviceLoginHashes().id0;
   }
 
   /**

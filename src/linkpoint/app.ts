@@ -528,7 +528,12 @@ export class LinkpointApp {
           console.warn('[LinkpointApp] Capabilities parseSeedCapability failed:', err);
         }
       }
-      if (caps?.EventQueueGet && !this.eventQueue.isPolling) {
+      if (
+        !slBridge.connected &&
+        typeof caps?.EventQueueGet === 'string' &&
+        caps.EventQueueGet.trim().length > 0 &&
+        !this.eventQueue.isPolling
+      ) {
         this.eventQueue.startPolling(caps.EventQueueGet).catch((err) => {
           console.warn('[LinkpointApp] EventQueue startPolling failed:', err);
         });
@@ -543,6 +548,10 @@ export class LinkpointApp {
       console.log('User logged out');
       this.gestures.stopAll();
       this.eventQueue.stopPolling();
+      this.capabilities.clearCache();
+      this.capabilities.seedUrl = null;
+      this.protocol.capabilities = {};
+      this.protocol.seedCapability = null;
       this.groupNoticeSyncEngine.stop();
       this.chat.clearHistory();
       this.friends.clear();
@@ -556,6 +565,11 @@ export class LinkpointApp {
 
     // Automated WebRTC voice re-provisioning on region teleports & parcel transitions
     this.world.on('region_changed', (region: any) => {
+      this.capabilities.clearCache();
+      this.capabilities.seedUrl = null;
+      this.protocol.capabilities = {};
+      this.protocol.seedCapability = null;
+      this.protocol.emit('capabilities_ready', this.protocol.capabilities);
       if (region && Number.isFinite(Number(region.x)) && Number.isFinite(Number(region.y))) {
         const origin = CoordinateNormalizer.getRegionOriginMeters(region);
         this.voice.setRegionOrigin(origin);
@@ -570,6 +584,24 @@ export class LinkpointApp {
     // The voice channel follows the avatar's parcel: its own channel, the estate channel, or none (parcel flags).
     this.parcelSound.on('agent_parcel', () => this.updateVoiceChannel());
 
+    const forwardSelfPose = (
+      position = this.world.avatarPosition,
+      rotation = this.world.avatarRotation,
+    ) => {
+      if (!position) return;
+      this.voice.updateSpatial({
+        avatarPosition: position,
+        avatarRotation: rotation ?? [0, 0, 0, 1],
+      });
+    };
+
+    this.world.on('self_pose_changed', (pose?: any) => {
+      forwardSelfPose(
+        pose?.position ?? this.world.avatarPosition,
+        pose?.rotation ?? this.world.avatarRotation,
+      );
+    });
+
     this.world.on('nearby_changed', (users: any[]) => {
       if (Array.isArray(users)) {
         users.forEach((u) => {
@@ -578,24 +610,25 @@ export class LinkpointApp {
           }
         });
       }
-      if (this.world.avatarPosition) {
-        this.voice.updateSpatial({
-          avatarPosition: this.world.avatarPosition,
-          ...(this.world.avatarRotation ? { avatarRotation: this.world.avatarRotation } : {}),
-        });
-      }
+      forwardSelfPose();
     });
   }
 
-  /** The ear follows the camera, the viewer's default (`MediaSoundsEarLocation` 0). */
+  /** The ear follows the camera, the viewer's default (`MediaSoundsEarLocation` / `VoiceEarLocation` 0). */
   private wireSoundListener() {
     this.world.on('camera_changed', () => {
       const camera = this.world.camera3d;
-      if (camera)
+      if (camera) {
+        const position = camera.position as [number, number, number];
         this.audio.setListener({
-          position: camera.position as [number, number, number],
+          position,
           forward: camera.viewDirection(),
         });
+        this.voice.updateSpatial({
+          cameraPosition: position,
+          cameraRotation: camera.slQuaternion(),
+        });
+      }
     });
     // UI sounds the viewer plays for L$ changes, with its threshold (UISndMoneyChangeThreshold).
     let lastBalance: number | null = null;
@@ -815,40 +848,79 @@ export class LinkpointApp {
 
   async modifyGroupRole(
     groupId: string,
-    roleId: string,
-    memberId: string,
+    roleIdOrChanges:
+      string | Array<{ roleId: string; memberId: string; change?: number | 'add' | 'remove' }>,
+    memberId?: string,
     change: number | 'add' | 'remove' = 0,
   ) {
-    const targetGroupId = groupId ? groupId.trim() : '';
-    const targetRoleId = roleId ? roleId.trim() : '';
-    const targetMemberId = memberId ? memberId.trim() : '';
-
+    const targetGroupId = typeof groupId === 'string' ? groupId.trim() : '';
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!uuidRegex.test(targetGroupId)) {
       throw new Error(`Invalid group ID format: ${targetGroupId}`);
     }
-    if (!uuidRegex.test(targetRoleId)) {
-      throw new Error(`Invalid role ID format: ${targetRoleId}`);
-    }
-    if (!uuidRegex.test(targetMemberId)) {
-      throw new Error(`Invalid member ID format: ${targetMemberId}`);
+
+    const isBatched = Array.isArray(roleIdOrChanges);
+    const rawChanges = isBatched
+      ? roleIdOrChanges
+      : [{ roleId: roleIdOrChanges, memberId: memberId ?? '', change }];
+
+    if (rawChanges.length === 0) {
+      throw new Error('At least one role change required');
     }
 
-    if (slBridge.connected) {
-      await slBridge.modifyGroupRole({
-        groupId: targetGroupId,
+    const normalizedChanges = rawChanges.map((entry) => {
+      const targetRoleId = typeof entry?.roleId === 'string' ? entry.roleId.trim() : '';
+      const targetMemberId = typeof entry?.memberId === 'string' ? entry.memberId.trim() : '';
+      if (!uuidRegex.test(targetRoleId)) {
+        throw new Error(`Invalid role ID format: ${targetRoleId}`);
+      }
+      if (!uuidRegex.test(targetMemberId)) {
+        throw new Error(`Invalid member ID format: ${targetMemberId}`);
+      }
+      const entryChange = entry?.change ?? 0;
+      return {
         roleId: targetRoleId,
         memberId: targetMemberId,
-        change,
-      });
+        change: entryChange,
+      };
+    });
+
+    if (slBridge.connected) {
+      if (isBatched) {
+        await slBridge.modifyGroupRole({
+          groupId: targetGroupId,
+          changes: normalizedChanges,
+        });
+      } else {
+        const first = normalizedChanges[0];
+        await slBridge.modifyGroupRole({
+          groupId: targetGroupId,
+          roleId: first.roleId,
+          memberId: first.memberId,
+          change: first.change,
+        });
+      }
     }
-    await this.groups.modifyGroupRole(targetGroupId, targetRoleId, targetMemberId, change);
+
+    for (const entry of normalizedChanges) {
+      await this.groups.modifyGroupRole(targetGroupId, entry.roleId, entry.memberId, entry.change);
+    }
+
+    if (isBatched) {
+      return {
+        success: true,
+        groupId: targetGroupId,
+        changes: normalizedChanges,
+      };
+    }
+
+    const first = normalizedChanges[0];
     return {
       success: true,
       groupId: targetGroupId,
-      roleId: targetRoleId,
-      memberId: targetMemberId,
-      change,
+      roleId: first.roleId,
+      memberId: first.memberId,
+      change: first.change,
     };
   }
 
