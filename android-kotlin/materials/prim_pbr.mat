@@ -1,0 +1,43 @@
+// Second Life glTF 2.0 metallic-roughness PBR faces, lit by Filament's directional light and EEP IndirectLight.
+material {
+    name : prim_pbr,
+    shadingModel : lit,
+    blending : opaque,
+    parameters : [
+        { type : float4, name : uColor },
+        { type : float,  name : uMetallic },
+        { type : float,  name : uRoughness },
+        { type : float3, name : uEmissive },
+        { type : float,  name : uUseBaseColor },
+        { type : float,  name : uUseOrm },
+        { type : float,  name : uUseEmissive },
+        { type : float,  name : uAlphaMask },
+        { type : float,  name : uAlphaCutoff },
+        { type : float4, name : uUvXform },
+        { type : float,  name : uRotation },
+        { type : sampler2d, name : uBaseColorTex },
+        { type : sampler2d, name : uOrmTex },
+        { type : sampler2d, name : uEmissiveTex }
+    ],
+    requires : [ uv0, tangents ]
+}
+
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        vec2 uv = getUV0() * materialParams.uUvXform.xy - vec2(0.5);
+        float cs = cos(materialParams.uRotation);
+        float sn = sin(materialParams.uRotation);
+        uv = vec2(uv.x * cs - uv.y * sn, uv.x * sn + uv.y * cs) + vec2(0.5) + materialParams.uUvXform.zw;
+        vec4 baseTex = materialParams.uUseBaseColor > 0.5 ? texture(materialParams_uBaseColorTex, uv) : vec4(1.0);
+        vec4 c = baseTex * materialParams.uColor;
+        if (materialParams.uAlphaMask > 0.5 && c.a < materialParams.uAlphaCutoff) discard;
+        vec3 orm = materialParams.uUseOrm > 0.5 ? texture(materialParams_uOrmTex, uv).rgb : vec3(1.0);
+        vec3 emTex = materialParams.uUseEmissive > 0.5 ? texture(materialParams_uEmissiveTex, uv).rgb : vec3(1.0);
+        material.baseColor = vec4(c.rgb, 1.0);
+        material.ambientOcclusion = orm.r;
+        material.roughness = clamp(materialParams.uRoughness * orm.g, 0.04, 1.0);
+        material.metallic = clamp(materialParams.uMetallic * orm.b, 0.0, 1.0);
+        material.emissive = vec4(materialParams.uEmissive * emTex, 1.0);
+    }
+}

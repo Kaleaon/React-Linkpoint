@@ -12,6 +12,7 @@ import app.linkpoint.core.net.ErrorRecoveryManager
 import app.linkpoint.core.net.UrlConnectionHttp
 import app.linkpoint.core.image.TextureFetcher
 import app.linkpoint.core.scene.MeshFetcher
+import app.linkpoint.core.scene.RenderMaterialFetcher
 import app.linkpoint.core.scene.SculptFetcher
 import app.linkpoint.core.audio.SoundFetcher
 import app.linkpoint.viewer.audio.AudioSettings
@@ -44,6 +45,8 @@ class ViewerHost(private val app: Application) {
     val textures = TextureFetcher(http, scope, { session.capabilities.value["GetTexture"] })
     val sculpts = SculptFetcher(http, scope, { session.capabilities.value["GetTexture"] })
     val meshes = MeshFetcher(http, scope, { session.capabilities.value.let { it["GetMesh2"] ?: it["GetMesh"] } })
+    /** glTF 2.0 PBR materials referenced by ExtraParams 0x80 (RenderMaterials). */
+    val renderMaterials = RenderMaterialFetcher(http, scope, { session.capabilities.value.let { it["RenderMaterials"] ?: it["ViewerAsset"] } })
     /** Sound assets come from the region's ViewerAsset capability. */
     val sounds = SoundFetcher(http, scope, { session.capabilities.value["ViewerAsset"] })
     val audioSettings = MutableStateFlow(AudioSettings.load(prefs))

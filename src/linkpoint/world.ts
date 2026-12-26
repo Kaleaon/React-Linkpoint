@@ -2944,6 +2944,8 @@ export class WorldViewer extends Utils.EventEmitter {
           ? object.shape
           : 'cube',
       meshes: object.decodedMeshes || this.volumeMeshesFor(object),
+      lodMeshes: (object.decodedMeshes as any)?.lods || null,
+      textureAnim: object.textureAnim || null,
       position,
       rotation: this.quaternionToEuler(rotation),
       scale,

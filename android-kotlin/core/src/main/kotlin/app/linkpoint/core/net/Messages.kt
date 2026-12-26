@@ -247,8 +247,12 @@ object Messages {
                     r.f32(); r.uuid()                       // billable factor, cache id
                     repeat(4) { r.uuid() }                  // terrain base textures (unused)
                     val detail = List(4) { r.uuid() }
-                    val starts = floatArrayOf(r.f32(), r.f32(), r.f32(), r.f32())
-                    val ranges = floatArrayOf(r.f32(), r.f32(), r.f32(), r.f32())
+                    // Wire order is 00, 01, 10, 11 (SW, NW, SE, NE); reorder to (SW, SE, NW, NE)
+                    // to match core/sl-terrain.cjs and TerrainComposition.bilinear.
+                    val s00 = r.f32(); val s01 = r.f32(); val s10 = r.f32(); val s11 = r.f32()
+                    val r00 = r.f32(); val r01 = r.f32(); val r10 = r.f32(); val r11 = r.f32()
+                    val starts = floatArrayOf(s00, s10, s01, s11)
+                    val ranges = floatArrayOf(r00, r10, r01, r11)
                     Incoming.RegionHandshake(name, access, flags, water, null, detail, starts, ranges)
                 } catch (_: IllegalArgumentException) {
                     Incoming.RegionHandshake(name, access, flags, water, null)

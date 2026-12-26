@@ -1,0 +1,50 @@
+// Second Life alpha-masked prim and mesh faces (PRIM_ALPHA_MODE_MASK).
+material {
+    name : prim_mask,
+    shadingModel : unlit,
+    blending : masked,
+    maskThreshold : 0.5,
+    variables : [
+        worldNrm
+    ],
+    parameters : [
+        { type : float4, name : uColor },
+        { type : float3, name : uLightDir },
+        { type : float3, name : uLightColor },
+        { type : float3, name : uAmbientColor },
+        { type : float,  name : uGlow },
+        { type : float,  name : uUseTexture },
+        { type : float,  name : uFullbright },
+        { type : float,  name : uAlphaCutoff },
+        { type : float4, name : uUvXform },
+        { type : float,  name : uRotation },
+        { type : sampler2d, name : uTexture }
+    ],
+    requires : [ uv0, tangents ]
+}
+
+vertex {
+    void materialVertex(inout MaterialVertexInputs material) {
+        material.worldNrm = vec4(normalize(material.worldNormal), 0.0);
+    }
+}
+
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        // Texture-entry transform: repeat first, rotate about the face centre, then offset.
+        vec2 uv = getUV0() * materialParams.uUvXform.xy - vec2(0.5);
+        float cs = cos(materialParams.uRotation);
+        float sn = sin(materialParams.uRotation);
+        uv = vec2(uv.x * cs - uv.y * sn, uv.x * sn + uv.y * cs) + vec2(0.5) + materialParams.uUvXform.zw;
+        vec4 tex = texture(materialParams_uTexture, uv);
+        vec4 base = materialParams.uUseTexture > 0.5 ? tex : vec4(1.0);
+        vec4 c = base * materialParams.uColor;
+        if (c.a < materialParams.uAlphaCutoff) discard;
+        vec3 n = normalize(variable_worldNrm.xyz);
+        float diff = max(dot(n, normalize(materialParams.uLightDir)), 0.0);
+        vec3 light = pow(min(materialParams.uAmbientColor + diff * materialParams.uLightColor, vec3(1.0)), vec3(1.0 / 2.2));
+        light = mix(light, vec3(1.0), materialParams.uFullbright);
+        material.baseColor = vec4(c.rgb * light + c.rgb * materialParams.uGlow, 1.0);
+    }
+}

@@ -23,4 +23,40 @@ object AvatarSkeleton {
     )
 
     fun isKnown(name: String) = name in BONES || name in COLLISION_VOLUMES
+
+    /**
+     * Compute column-major 4x4 bone matrices for Filament GPU skinning (`RenderableManager.setBonesAsMatrices`).
+     * Each bone matrix is `jointWorld * inverseBind * bindShape` (rest pose uses identity jointWorld, yielding
+     * `inverseBind * bindShape` when a joint override is absent, or identity when the bind matrix is identity).
+     * Clamped to 255 bones to respect Filament's UBYTE4 bone index limit.
+     */
+    fun computeSkinningMatrices(skin: LlMesh.MeshSkin, jointOverrides: Map<String, FloatArray> = emptyMap()): FloatArray {
+        val count = skin.jointNames.size.coerceAtMost(255)
+        val out = FloatArray(count * 16)
+        val tmp = FloatArray(16)
+        for (i in 0 until count) {
+            val name = skin.jointNames[i]
+            val world = jointOverrides[name]
+            if (world == null) {
+                // Rest pose: bind-shape-aligned identity so the rigged mesh renders in its authored T/A pose.
+                out[i * 16] = 1f; out[i * 16 + 5] = 1f; out[i * 16 + 10] = 1f; out[i * 16 + 15] = 1f
+            } else {
+                val invBind = skin.inverseBind[i]
+                mulMat4(invBind, skin.bindShape, tmp)
+                mulMat4(world, tmp, out, i * 16)
+            }
+        }
+        return out
+    }
+
+    private fun mulMat4(a: FloatArray, b: FloatArray, dst: FloatArray, dstOffset: Int = 0) {
+        for (col in 0 until 4) {
+            val bo = col * 4
+            val b0 = b[bo]; val b1 = b[bo + 1]; val b2 = b[bo + 2]; val b3 = b[bo + 3]
+            for (row in 0 until 4) {
+                dst[dstOffset + bo + row] =
+                    a[row] * b0 + a[4 + row] * b1 + a[8 + row] * b2 + a[12 + row] * b3
+            }
+        }
+    }
 }
