@@ -41,25 +41,31 @@ button {
 
 button:focus-visible,
 [role='button']:focus-visible,
+[role='switch']:focus-visible,
+[role='log']:focus-visible,
+canvas[tabindex]:focus-visible,
+[tabindex]:not([tabindex='-1']):focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible,
 a:focus-visible,
 .search-input:focus-visible,
 [role='separator']:focus-visible {
-  outline: 2px solid var(--pri, #6cff9a);
+  outline: 2px solid var(--focusRing, var(--priText, #6cff9a));
   outline-offset: 2px;
 }
 
-.radar-list-row:focus-visible {
-  outline: 2px solid var(--pri, #6cff9a);
+.radar-list-row:focus-visible,
+[role='log']:focus-visible,
+canvas:focus-visible {
+  outline: 2px solid var(--focusRing, var(--priText, #6cff9a));
   outline-offset: -2px;
 }
 
 .filter-field:focus-within,
 .desktop-location-form:focus-within,
 .search-container:focus-within {
-  outline: 2px solid var(--pri, #6cff9a);
+  outline: 2px solid var(--focusRing, var(--priText, #6cff9a));
   outline-offset: 2px;
 }
 
@@ -152,10 +158,10 @@ a:focus-visible,
   *,
   *::before,
   *::after {
-    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
-    animation: none !important;
-    transform: none !important;
+    scroll-behavior: auto !important;
   }
 }
 
@@ -333,7 +339,8 @@ a:focus-visible,
 
 @media (prefers-reduced-motion: reduce) {
   .skeleton-box {
-    animation: skeletonPulse 2s infinite ease-in-out;
+    animation: none;
+    background: var(--surf2, rgba(255, 255, 255, 0.08));
   }
 }
 
@@ -882,13 +889,4 @@ dialog {
   border-top: 1px solid var(--settings-border);
   border-radius: 0;
   background: transparent;
-}
-@media (prefers-reduced-motion: reduce) {
-  [data-layout] *,
-  [data-layout] *::before,
-  [data-layout] *::after {
-    animation: none !important;
-    transform: none !important;
-    transition-duration: 0.01ms !important;
-  }
 }

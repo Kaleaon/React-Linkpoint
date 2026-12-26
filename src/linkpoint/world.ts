@@ -71,8 +71,8 @@ export interface ParcelBuyData {
 }
 
 /**
- * Serializes a ParcelBuy UDP packet (Message ID: 0xFFFF0101).
- * Contains 4-byte message header 0xffff0101, agent IDs, group flags, parcel IDs, and pricing metrics.
+ * Serializes a ParcelBuy UDP packet (Message ID: 0xFFFF00D5, Low 213).
+ * Contains 4-byte message header 0xffff00d5, agent IDs, group flags, parcel IDs, and pricing metrics.
  */
 export function serializeParcelBuy(data: ParcelBuyData): Uint8Array {
   const agentId = data.agentId || '00000000-0000-0000-0000-000000000000';
@@ -85,8 +85,8 @@ export function serializeParcelBuy(data: ParcelBuyData): Uint8Array {
   const price = Number(data.price) || 0;
   const area = Number(data.area) || 0;
 
-  // Low-frequency message 257 (0x0101)
-  const header = new Uint8Array([0xff, 0xff, 0x01, 0x01]);
+  // Low-frequency message 213 (0xFFFF00D5) - ParcelBuy
+  const header = new Uint8Array([0xff, 0xff, 0x00, 0xd5]);
   // 4 (header) + 16 (agentId) + 16 (sessionId) + 16 (groupId) + 1 (isGroupOwned) + 1 (removeContribution) + 4 (localId) + 1 (final) + 4 (price) + 4 (area) = 67 bytes
   const buffer = new Uint8Array(67);
   buffer.set(header, 0);
@@ -121,6 +121,7 @@ export interface ParcelPropertiesUpdateData {
   localId: number;
   flags?: number;
   parcelFlags?: number;
+  salePrice?: number;
   authBuyerId?: string;
   snapshotId?: string;
   userLocation?: [number, number, number];
@@ -141,15 +142,15 @@ export interface ParcelPropertiesUpdateData {
 }
 
 /**
- * Serializes a ParcelBuyPass UDP packet.
+ * Serializes a ParcelBuyPass UDP packet (Message ID: 0xFFFF00CE, Low 206).
  */
 export function serializeParcelBuyPass(data: ParcelBuyPassData): Uint8Array {
   const agentId = data.agentId || '00000000-0000-0000-0000-000000000000';
   const sessionId = data.sessionId || '00000000-0000-0000-0000-000000000000';
   const localId = Number(data.localId) || 0;
 
-  // Header for low-frequency message 255 (0x00ff)
-  const header = new Uint8Array([0xff, 0xff, 0x00, 0xff]);
+  // Low-frequency message 206 (0xFFFF00CE) - ParcelBuyPass
+  const header = new Uint8Array([0xff, 0xff, 0x00, 0xce]);
   const buffer = new Uint8Array(4 + 16 + 16 + 4);
   buffer.set(header, 0);
 
@@ -170,13 +171,16 @@ export function serializeParcelBuyPass(data: ParcelBuyPassData): Uint8Array {
 }
 
 /**
- * Serializes a ParcelPropertiesUpdate UDP packet.
+ * Serializes a ParcelPropertiesUpdate UDP packet (Message ID: 0xFFFF00C6, Low 198)
+ * following the exact Second Life message_template.msg field order and types.
  */
 export function serializeParcelPropertiesUpdate(data: ParcelPropertiesUpdateData): Uint8Array {
   const agentId = data.agentId || '00000000-0000-0000-0000-000000000000';
   const sessionId = data.sessionId || '00000000-0000-0000-0000-000000000000';
   const localId = Number(data.localId) || 0;
-  const parcelFlags = Number(data.parcelFlags ?? data.flags ?? 0) >>> 0;
+  const flags = Number(data.flags ?? 0) >>> 0;
+  const parcelFlags = Number(data.parcelFlags ?? 0) >>> 0;
+  const salePrice = Number(data.salePrice ?? 0) | 0;
   const authBuyerId = data.authBuyerId || '00000000-0000-0000-0000-000000000000';
   const snapshotId = data.snapshotId || '00000000-0000-0000-0000-000000000000';
   const userLoc = data.userLocation || [0, 0, 0];
@@ -191,7 +195,6 @@ export function serializeParcelPropertiesUpdate(data: ParcelPropertiesUpdateData
   const groupId = data.groupId || '00000000-0000-0000-0000-000000000000';
   const passPrice = Number(data.passPrice || 0) | 0;
   const passHours = Number(data.passHours || 0);
-  const directoryFee = Number(data.directoryFee || 0) | 0;
   const landingType = Number(data.landingType || 0) & 0xff;
 
   const encoder = new TextEncoder();
@@ -200,39 +203,17 @@ export function serializeParcelPropertiesUpdate(data: ParcelPropertiesUpdateData
   const musicBytes = encoder.encode(musicUrlStr);
   const mediaBytes = encoder.encode(mediaUrlStr);
 
+  // Name, Desc, MusicURL, MediaURL are all Variable 1 (U8 length prefix) in message_template.msg
   const cappedNameLen = Math.min(nameBytes.length, 255);
-  const cappedDescLen = Math.min(descBytes.length, 65535);
+  const cappedDescLen = Math.min(descBytes.length, 255);
   const cappedMusicLen = Math.min(musicBytes.length, 255);
   const cappedMediaLen = Math.min(mediaBytes.length, 255);
 
-  // Low-frequency message 256 (0x0100)
-  const header = new Uint8Array([0xff, 0xff, 0x01, 0x00]);
+  // Low-frequency message 198 (0xFFFF00C6) - ParcelPropertiesUpdate
+  const header = new Uint8Array([0xff, 0xff, 0x00, 0xc6]);
 
-  const totalLength =
-    4 +
-    32 +
-    4 +
-    4 +
-    16 +
-    16 +
-    12 +
-    12 +
-    1 +
-    1 +
-    cappedNameLen +
-    2 +
-    cappedDescLen +
-    1 +
-    cappedMusicLen +
-    1 +
-    cappedMediaLen +
-    16 +
-    1 +
-    16 +
-    4 +
-    4 +
-    4 +
-    1;
+  // 4 (header) + 147 (fixed fields) + 4 * 1 (Var1 lengths) + variable string bytes
+  const totalLength = 4 + 147 + 4 + cappedNameLen + cappedDescLen + cappedMusicLen + cappedMediaLen;
 
   const buffer = new Uint8Array(totalLength);
   buffer.set(header, 0);
@@ -245,6 +226,7 @@ export function serializeParcelPropertiesUpdate(data: ParcelPropertiesUpdateData
   };
 
   let offset = 4;
+  // AgentData
   writeUuid(agentId, offset);
   offset += 16;
   writeUuid(sessionId, offset);
@@ -252,37 +234,21 @@ export function serializeParcelPropertiesUpdate(data: ParcelPropertiesUpdateData
 
   const view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
 
+  // ParcelData (message_template.msg order)
   view.setInt32(offset, localId, true);
+  offset += 4;
+  view.setUint32(offset, flags, true);
   offset += 4;
   view.setUint32(offset, parcelFlags, true);
   offset += 4;
-  writeUuid(authBuyerId, offset);
-  offset += 16;
-  writeUuid(snapshotId, offset);
-  offset += 16;
-
-  view.setFloat32(offset, userLoc[0], true);
+  view.setInt32(offset, salePrice, true);
   offset += 4;
-  view.setFloat32(offset, userLoc[1], true);
-  offset += 4;
-  view.setFloat32(offset, userLoc[2], true);
-  offset += 4;
-
-  view.setFloat32(offset, userLook[0], true);
-  offset += 4;
-  view.setFloat32(offset, userLook[1], true);
-  offset += 4;
-  view.setFloat32(offset, userLook[2], true);
-  offset += 4;
-
-  buffer[offset++] = category;
 
   buffer[offset++] = cappedNameLen;
   buffer.set(nameBytes.subarray(0, cappedNameLen), offset);
   offset += cappedNameLen;
 
-  view.setUint16(offset, cappedDescLen, true);
-  offset += 2;
+  buffer[offset++] = cappedDescLen;
   buffer.set(descBytes.subarray(0, cappedDescLen), offset);
   offset += cappedDescLen;
 
@@ -304,8 +270,27 @@ export function serializeParcelPropertiesUpdate(data: ParcelPropertiesUpdateData
   offset += 4;
   view.setFloat32(offset, passHours, true);
   offset += 4;
-  view.setInt32(offset, directoryFee, true);
+  buffer[offset++] = category;
+
+  writeUuid(authBuyerId, offset);
+  offset += 16;
+  writeUuid(snapshotId, offset);
+  offset += 16;
+
+  view.setFloat32(offset, userLoc[0], true);
   offset += 4;
+  view.setFloat32(offset, userLoc[1], true);
+  offset += 4;
+  view.setFloat32(offset, userLoc[2], true);
+  offset += 4;
+
+  view.setFloat32(offset, userLook[0], true);
+  offset += 4;
+  view.setFloat32(offset, userLook[1], true);
+  offset += 4;
+  view.setFloat32(offset, userLook[2], true);
+  offset += 4;
+
   buffer[offset++] = landingType;
 
   return buffer;

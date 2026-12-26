@@ -112,14 +112,14 @@ describe('Dual-Transport Capability-First Parcel Update with UDP Fallback', () =
       expect(mockCaps.getCapability).toHaveBeenCalled();
       expect(mockCaps.capsPerformXMLPost).not.toHaveBeenCalled();
 
-      // UDP packet must be dispatched with PacketFlags.Reliable on message ID 0xFFFF0100
+      // UDP packet must be dispatched with PacketFlags.Reliable on message ID 0xFFFF00C6 (Low 198)
       expect(mockCircuit.sendMessage).toHaveBeenCalledTimes(1);
       const [dispatchedMsg, dispatchedFlags] = mockCircuit.sendMessage.mock.calls[0];
 
       expect(dispatchedFlags).toBe(PacketFlags.Reliable);
       expect(dispatchedMsg).toBeInstanceOf(ParcelPropertiesUpdateMessage);
       expect(dispatchedMsg.name).toBe('ParcelPropertiesUpdate');
-      expect(dispatchedMsg.id).toBe(0xffff0100 >>> 0); // 4294902016 (low-frequency 0x0100)
+      expect(dispatchedMsg.id).toBe(0xffff00c6 >>> 0); // 4294901958 (low-frequency 0x00C6)
       expect(dispatchedMsg.ParcelData.LocalID).toBe(101);
       expect(dispatchedMsg.ParcelData.ParcelFlags).toBe(7);
       expect(dispatchedMsg.ParcelData.Name.toString('utf8')).toBe('Legacy UDP Parcel');
@@ -127,7 +127,7 @@ describe('Dual-Transport Capability-First Parcel Update with UDP Fallback', () =
       expect(result).toMatchObject({
         success: true,
         transport: 'udp',
-        messageId: '0xFFFF0100',
+        messageId: '0xFFFF00C6',
         parcel: expect.objectContaining({
           localId: 101,
           name: 'Legacy UDP Parcel',
@@ -156,12 +156,12 @@ describe('Dual-Transport Capability-First Parcel Update with UDP Fallback', () =
       const [dispatchedMsg, dispatchedFlags] = mockCircuit.sendMessage.mock.calls[0];
       expect(dispatchedFlags).toBe(PacketFlags.Reliable);
       expect(dispatchedMsg.ParcelData.LocalID).toBe(88);
-      expect(dispatchedMsg.id).toBe(0xffff0100 >>> 0);
+      expect(dispatchedMsg.id).toBe(0xffff00c6 >>> 0);
 
       expect(result).toMatchObject({
         success: true,
         transport: 'udp',
-        messageId: '0xFFFF0100',
+        messageId: '0xFFFF00C6',
       });
     });
 
@@ -202,7 +202,7 @@ describe('Dual-Transport Capability-First Parcel Update with UDP Fallback', () =
 
       expect(sanitized.localId).toBe(55);
       expect(sanitized.name.length).toBe(255);
-      expect(sanitized.desc.length).toBe(65535);
+      expect(sanitized.desc.length).toBe(255);
       expect(sanitized.musicUrl.length).toBe(255);
       expect(sanitized.mediaUrl.length).toBe(255);
       expect(sanitized.parcelFlags).toBe(15);
@@ -214,12 +214,14 @@ describe('Dual-Transport Capability-First Parcel Update with UDP Fallback', () =
   });
 
   describe('ParcelPropertiesUpdateMessage Binary Layout', () => {
-    it('serializes buffer matching low-frequency 0xFFFF0100 message format', () => {
+    it('serializes buffer matching low-frequency 0xFFFF00C6 message_template.msg format', () => {
       const msg = new ParcelPropertiesUpdateMessage();
       msg.AgentData.AgentID = new UUID('11111111-2222-3333-4444-555555555555');
       msg.AgentData.SessionID = new UUID('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee');
       msg.ParcelData.LocalID = 42;
+      msg.ParcelData.Flags = 0x00000001;
       msg.ParcelData.ParcelFlags = 0x00000005;
+      msg.ParcelData.SalePrice = 250;
       msg.ParcelData.Name = Buffer.from('Binary Test Parcel', 'utf8');
       msg.ParcelData.Desc = Buffer.from('Description of Binary Test Parcel', 'utf8');
       msg.ParcelData.MusicURL = Buffer.from('https://stream.example/audio', 'utf8');
@@ -230,15 +232,17 @@ describe('Dual-Transport Capability-First Parcel Update with UDP Fallback', () =
       msg.ParcelData.LandingType = 2;
 
       const size = msg.getSize();
-      expect(size).toBeGreaterThan(100);
+      expect(size).toBeGreaterThan(150);
 
       const buffer = Buffer.alloc(size);
       const written = msg.writeToBuffer(buffer, 0);
       expect(written).toBe(size);
 
-      // Verify little-endian offsets
+      // Verify little-endian offsets per message_template.msg
       expect(buffer.readInt32LE(32)).toBe(42); // LocalID
-      expect(buffer.readUInt32LE(36)).toBe(5); // ParcelFlags
+      expect(buffer.readUInt32LE(36)).toBe(1); // Flags
+      expect(buffer.readUInt32LE(40)).toBe(5); // ParcelFlags
+      expect(buffer.readInt32LE(44)).toBe(250); // SalePrice
     });
   });
 

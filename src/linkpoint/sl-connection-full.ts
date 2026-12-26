@@ -195,11 +195,52 @@ export class SLConnectionFull extends Utils.EventEmitter {
     ]) {
       forward(type, `scene:${type}`);
     }
+    slBridge.on('region-changed', (data: any) => {
+      this.clearRegionCapabilities(data);
+    });
+    slBridge.on('capabilities-updated', (data: any) => {
+      if (data?.seed_capability !== undefined || data?.seedCapability !== undefined) {
+        this.seedCapability = data.seed_capability || data.seedCapability || null;
+      }
+      if (data?.capabilities && typeof data.capabilities === 'object') {
+        this.capabilities = { ...data.capabilities };
+        this.emit('capabilities_ready', this.capabilities);
+      }
+    });
     slBridge.on('disconnected', (data: any) => {
       this.connected = false;
       this.setState('IDLE');
       this.emit('disconnected', data);
     });
+  }
+
+  /**
+   * Clears region-scoped capability caches on teleport or region crossing, optionally
+   * populating the new region's seed capability and capability map when provided.
+   */
+  public clearRegionCapabilities(regionInfo?: {
+    seed_capability?: string | null;
+    seedCapability?: string | null;
+    capabilities?: Record<string, string | boolean> | null;
+    regionName?: string | null;
+  }) {
+    this.capabilities =
+      regionInfo?.capabilities && typeof regionInfo.capabilities === 'object'
+        ? { ...regionInfo.capabilities }
+        : {};
+    this.seedCapability = regionInfo?.seed_capability ?? regionInfo?.seedCapability ?? null;
+    this.circuitContext.updateCircuit({
+      seedCapability: this.seedCapability,
+      ...(regionInfo?.regionName ? { regionName: regionInfo.regionName } : {}),
+    });
+    this.emit('capabilities_cleared', {
+      seedCapability: this.seedCapability,
+      capabilities: this.capabilities,
+      regionName: regionInfo?.regionName ?? null,
+    });
+    if (Object.keys(this.capabilities).length > 0) {
+      this.emit('capabilities_ready', this.capabilities);
+    }
   }
 
   private async finishLogin(loginResult: any) {
@@ -209,6 +250,7 @@ export class SLConnectionFull extends Utils.EventEmitter {
     this.sessionId = String(loginResult.sessionId ?? loginResult.session_id);
     this.circuitCode = Number(loginResult.circuit_code) || null;
     this.seedCapability = loginResult.seed_capability || loginResult.seedCapability || null;
+    this.capabilities = {};
     this.circuitContext.updateCircuit({
       agentId: this.agentId,
       sessionId: this.sessionId,
@@ -221,7 +263,11 @@ export class SLConnectionFull extends Utils.EventEmitter {
     this.setState('CONNECTED');
     this.connected = true;
 
-    if (loginResult?.capabilities && typeof loginResult.capabilities === 'object') {
+    if (
+      loginResult?.capabilities &&
+      typeof loginResult.capabilities === 'object' &&
+      Object.keys(loginResult.capabilities).length > 0
+    ) {
       this.applyCapabilitiesMap(loginResult.capabilities, true);
     } else if (slBridge.connected) {
       void slBridge
@@ -299,14 +345,32 @@ export class SLConnectionFull extends Utils.EventEmitter {
 
   async fetchCapabilities() {
     try {
+      if (slBridge.connected && !this.seedCapability) {
+        const bridged: any = await slBridge.fetchCapabilities();
+        if (bridged && typeof bridged === 'object') {
+          if (bridged.seedCapability) {
+            this.seedCapability = bridged.seedCapability;
+          }
+          const capMap =
+            bridged.capabilities && typeof bridged.capabilities === 'object'
+              ? bridged.capabilities
+              : bridged;
+          this.applyCapabilitiesMap(capMap, false);
+          return;
+        }
+      }
+      if (!this.seedCapability) return;
       const capsToRequest = [
         'EventQueueGet',
+        'ExtEnvironment',
         'FetchInventoryDescendents2',
         'UpdateInventoryItem',
         'ChatSessionRequest',
         'GetDisplayNames',
+        'ViewerAsset',
+        'ParcelPropertiesUpdate',
       ];
-      const response = await corsHandler.makeRequest(this.seedCapability!, {
+      const response = await corsHandler.makeRequest(this.seedCapability, {
         method: 'POST',
         headers: { 'Content-Type': 'application/llsd+xml' },
         body: LLSD.buildXML(capsToRequest),
@@ -514,6 +578,12 @@ export class SLConnectionFull extends Utils.EventEmitter {
         Number.isFinite(Number(requested.z))
           ? [Number(requested.x), Number(requested.y), Number(requested.z)]
           : (options.position ?? null);
+      this.clearRegionCapabilities({
+        seed_capability:
+          (result as any)?.seed_capability ?? (result as any)?.seedCapability ?? null,
+        capabilities: (result as any)?.capabilities ?? null,
+        regionName,
+      });
       this.emit('teleport_completed', {
         regionName,
         destination,

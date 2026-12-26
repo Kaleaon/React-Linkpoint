@@ -545,7 +545,7 @@ describe('desktop session texture downloads', () => {
     vi.useRealTimers();
   });
 
-  it('uses the correctly slashed legacy capability URL only for OpenSim fallback', async () => {
+  it('preserves opaque legacy capability URL verbatim without injecting a trailing slash for OpenSim fallback', async () => {
     const session = new ViewerSession(() => undefined);
     const requestGet = vi.fn().mockResolvedValue({ body: Buffer.from('texture') });
     session.bot = {
@@ -562,7 +562,7 @@ describe('desktop session texture downloads', () => {
     };
 
     await expect(session.downloadTexture('texture id')).resolves.toEqual(Buffer.from('texture'));
-    expect(requestGet).toHaveBeenCalledWith('https://asset.example/get/?texture_id=texture%20id');
+    expect(requestGet).toHaveBeenCalledWith('https://asset.example/get?texture_id=texture%20id');
   });
 
   it('allows transiently failed assets to retry instead of leaving their proxy forever', async () => {

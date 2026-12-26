@@ -110,13 +110,19 @@ describe('Theme Token Contrast Engine (WCAG 2.2 SC 1.4.3 & SC 1.4.11)', () => {
 });
 
 describe('Universal Focus Rings & Outline Suppression Audit', () => {
-  it('index.css implements 2px focus-visible outline and offset', () => {
+  it('index.css implements 2px focus-visible outline using --focusRing with interactive roles and inset log/canvas rules', () => {
     const cssPath = path.resolve(__dirname, '../../index.css');
     const cssContent = fs.readFileSync(cssPath, 'utf-8');
 
     expect(cssContent).toContain(':focus-visible');
-    expect(cssContent).toContain('outline: 2px solid');
+    expect(cssContent).toContain("[role='switch']:focus-visible");
+    expect(cssContent).toContain("[role='log']:focus-visible");
+    expect(cssContent).toContain('canvas[tabindex]:focus-visible');
+    expect(cssContent).toContain("[tabindex]:not([tabindex='-1']):focus-visible");
+    expect(cssContent).toContain('canvas:focus-visible');
+    expect(cssContent).toContain('outline: 2px solid var(--focusRing, var(--priText, #6cff9a))');
     expect(cssContent).toContain('outline-offset: 2px');
+    expect(cssContent).toContain('outline-offset: -2px');
   });
 
   it('index.css implements focus-within styling for container search fields', () => {
@@ -127,10 +133,24 @@ describe('Universal Focus Rings & Outline Suppression Audit', () => {
     expect(cssContent).toContain('.search-container:focus-within');
   });
 
-  it('zero inline outline suppression rules remain in Radar.jsx, Search.jsx, and index.css', () => {
+  it('index.css reduced-motion rules preserve static transforms and disable skeleton animation', () => {
+    const cssPath = path.resolve(__dirname, '../../index.css');
+    const cssContent = fs.readFileSync(cssPath, 'utf-8');
+
+    expect(cssContent).toContain('animation-duration: 0.01ms !important');
+    expect(cssContent).toContain('animation-iteration-count: 1 !important');
+    expect(cssContent).toContain('transition-duration: 0.01ms !important');
+    expect(cssContent).toContain('scroll-behavior: auto !important');
+    expect(cssContent).not.toContain('transform: none !important');
+    expect(cssContent).not.toContain('animation: skeletonPulse');
+  });
+
+  it('zero inline outline suppression rules remain in Radar.jsx, Search.jsx, WindowLayoutDialog.jsx, OutfitViewer.jsx, and index.css', () => {
     const filesToAudit = [
       path.resolve(__dirname, '../../screens/Radar.jsx'),
       path.resolve(__dirname, '../../screens/Search.jsx'),
+      path.resolve(__dirname, '../../components/WindowLayoutDialog.jsx'),
+      path.resolve(__dirname, '../../screens/OutfitViewer.jsx'),
       path.resolve(__dirname, '../../index.css'),
     ];
 

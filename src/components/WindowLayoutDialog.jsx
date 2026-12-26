@@ -120,7 +120,6 @@ export default function WindowLayoutDialog({
     borderRadius: V.rs,
     font: `500 13px/1.4 ${t.font}`,
     boxSizing: 'border-box',
-    outline: 'none',
   };
 
   const labelStyle = {

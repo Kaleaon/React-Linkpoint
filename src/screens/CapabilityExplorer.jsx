@@ -355,10 +355,11 @@ export default function CapabilityExplorer() {
                       fontSize: 10,
                       fontWeight: 700,
                       letterSpacing: '.06em',
-                      color: isActive ? V.ok || V.pri : V.ink2,
+                      color: isActive ? V.ok || V.priText : V.ink2,
                       padding: '2px 6px',
                       borderRadius: 3,
-                      background: V.sec2,
+                      background: V.surf2,
+                      border: `1px solid ${V.outv}`,
                       flexShrink: 0,
                     }}
                   >

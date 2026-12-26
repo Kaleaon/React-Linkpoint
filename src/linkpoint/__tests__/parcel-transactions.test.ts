@@ -18,11 +18,11 @@ describe('Parcel Land Transaction Controls & Serialization', () => {
 
       const bytes = serializeParcelBuyPass(payload);
 
-      // Low frequency header: 0xff, 0xff, 0x00, 0xff (255)
+      // Low frequency header: 0xff, 0xff, 0x00, 0xce (Low 206 - ParcelBuyPass)
       expect(bytes[0]).toBe(0xff);
       expect(bytes[1]).toBe(0xff);
       expect(bytes[2]).toBe(0x00);
-      expect(bytes[3]).toBe(0xff);
+      expect(bytes[3]).toBe(0xce);
 
       // Total length = 4 + 16 (AgentID) + 16 (SessionID) + 4 (LocalID) = 40
       expect(bytes.length).toBe(40);
@@ -34,7 +34,7 @@ describe('Parcel Land Transaction Controls & Serialization', () => {
   });
 
   describe('serializeParcelBuy', () => {
-    it('serializes ParcelBuy UDP binary packet correctly with 0xffff0101 header and 67-byte length', () => {
+    it('serializes ParcelBuy UDP binary packet correctly with 0xffff00d5 header and 67-byte length', () => {
       const payload = {
         agentId: '11111111-2222-3333-4444-555555555555',
         sessionId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
@@ -49,11 +49,11 @@ describe('Parcel Land Transaction Controls & Serialization', () => {
 
       const bytes = serializeParcelBuy(payload);
 
-      // Low frequency message 257 (0x0101): 0xff, 0xff, 0x01, 0x01
+      // Low frequency message 213 (0xFFFF00D5) - ParcelBuy
       expect(bytes[0]).toBe(0xff);
       expect(bytes[1]).toBe(0xff);
-      expect(bytes[2]).toBe(0x01);
-      expect(bytes[3]).toBe(0x01);
+      expect(bytes[2]).toBe(0x00);
+      expect(bytes[3]).toBe(0xd5);
 
       // Total length: 4 (header) + 16 (AgentID) + 16 (SessionID) + 16 (GroupID) + 1 (IsGroupOwned) + 1 (RemoveContribution) + 4 (LocalID) + 1 (Final) + 4 (Price) + 4 (Area) = 67
       expect(bytes.length).toBe(67);
@@ -100,7 +100,9 @@ describe('Parcel Land Transaction Controls & Serialization', () => {
         agentId: '11111111-2222-3333-4444-555555555555',
         sessionId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
         localId: 101,
+        flags: 0x00000001,
         parcelFlags: 0x00000001 | 0x00000002, // Fly + Scripts
+        salePrice: 500,
         category: 11, // Park
         name: 'Test Park',
         desc: 'A nice community space',
@@ -113,61 +115,37 @@ describe('Parcel Land Transaction Controls & Serialization', () => {
 
       const bytes = serializeParcelPropertiesUpdate(payload);
 
-      // Low frequency header: 0xff, 0xff, 0x01, 0x00 (256)
+      // Low frequency header: 0xff, 0xff, 0x00, 0xc6 (Low 198 - ParcelPropertiesUpdate)
       expect(bytes[0]).toBe(0xff);
       expect(bytes[1]).toBe(0xff);
-      expect(bytes[2]).toBe(0x01);
-      expect(bytes[3]).toBe(0x00);
+      expect(bytes[2]).toBe(0x00);
+      expect(bytes[3]).toBe(0xc6);
 
-      expect(bytes.length).toBeGreaterThan(100);
+      expect(bytes.length).toBeGreaterThan(150);
 
-      // Check LocalID at offset 36
+      // Check LocalID (36), Flags (40), ParcelFlags (44), SalePrice (48)
       const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
       expect(view.getInt32(36, true)).toBe(101);
-      expect(view.getUint32(40, true)).toBe(0x00000003);
+      expect(view.getUint32(40, true)).toBe(0x00000001);
+      expect(view.getUint32(44, true)).toBe(0x00000003);
+      expect(view.getInt32(48, true)).toBe(500);
     });
 
-    it('clamps strings and allocates exact buffer size without trailing nulls', () => {
+    it('clamps strings to Var1 (255 bytes) and allocates exact message_template.msg buffer size', () => {
       const payload = {
         agentId: '11111111-2222-3333-4444-555555555555',
         sessionId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
         localId: 1,
         name: 'a'.repeat(300), // Exceeds 255
-        desc: 'b'.repeat(70000), // Exceeds 65535
+        desc: 'b'.repeat(70000), // Exceeds 255 (Var1 in message_template.msg)
         musicUrl: 'c'.repeat(300), // Exceeds 255
         mediaUrl: 'd'.repeat(300), // Exceeds 255
       };
 
       const bytes = serializeParcelPropertiesUpdate(payload);
 
-      // Header(4) + Uuids(32) + LocalID(4) + Flags(4) + Buyer(16) + Snap(16) + Loc(12) + Look(12) +
-      // Cat(1) + NameLen(1) + Name(255) + DescLen(2) + Desc(65535) + MusicLen(1) + Music(255) +
-      // MediaLen(1) + Media(255) + MediaId(16) + AutoScale(1) + GroupId(16) + Price(4) + Hours(4) + Fee(4) + Landing(1)
-      const expectedTotal =
-        4 +
-        32 +
-        4 +
-        4 +
-        16 +
-        16 +
-        12 +
-        12 +
-        1 +
-        1 +
-        255 +
-        2 +
-        65535 +
-        1 +
-        255 +
-        1 +
-        255 +
-        16 +
-        1 +
-        16 +
-        4 +
-        4 +
-        4 +
-        1;
+      // Header(4) + Fixed(147) + 4 * Var1Len(1) + 4 * 255 = 1175
+      const expectedTotal = 4 + 147 + 4 + 255 * 4;
       expect(bytes.length).toBe(expectedTotal);
     });
   });
