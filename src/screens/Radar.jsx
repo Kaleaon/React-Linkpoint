@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, useRef } from 'react';
 import { useTheme } from '../context/ThemeContext.jsx';
 import { useApp } from '../context/AppContext.jsx';
 import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion.js';
+import { useRlvState, maskRlvName, RLV_STRINGS } from '../hooks/useRlvState.ts';
 import { app } from '../linkpoint/app.ts';
 import { slBridge } from '../linkpoint/sl-bridge.ts';
 import Icon from '../components/Icon.jsx';
@@ -14,6 +15,7 @@ import { COMPASS } from '../data/content.js';
 export default function Radar() {
   const { V, t } = useTheme();
   const { state, actions } = useApp();
+  const rlv = useRlvState();
   const prefersReducedMotion = usePrefersReducedMotion();
 
   // Mode: "person" (Avatars) vs "item" (Objects & Attachments)
@@ -91,6 +93,7 @@ export default function Radar() {
 
   // 1. Process People (Avatars)
   const peopleList = useMemo(() => {
+    if (!rlv.canShowNearbyAgents) return [];
     const seen = new Set();
     const result = [];
 
@@ -103,14 +106,16 @@ export default function Radar() {
       const isSpeaking = Boolean(
         activeSpeakers[u.id]?.speaking || activeSpeakers[u.name]?.speaking || u.speaking,
       );
+      const rawName = u.name || `Resident ${String(u.id).slice(0, 8)}`;
+      const displayName = maskRlvName(u.id, rawName);
       result.push({
         id: u.id,
-        name: u.name || `Resident ${String(u.id).slice(0, 8)}`,
+        name: displayName,
         kind: 'person',
         distance: dist,
         bearing: brg,
         compass: getCompass(brg),
-        meta: u.meta || '',
+        meta: rlv.canShowLocation ? u.meta || '' : '',
         icon: 'user',
         isFriend: Boolean(app.friends?.isFriend?.(u.id) || app.friends?.isFriend?.(u.name)),
         typing: Boolean(u.typing),
@@ -118,16 +123,24 @@ export default function Radar() {
         speaking: isSpeaking,
         payment: u.payment || null,
         age: u.age || null,
-        position: Array.isArray(u.position) ? u.position : null,
-        altitude: u.position?.[2] ? `${Math.round(u.position[2])}m` : null,
-        coords: u.position
-          ? `<${Math.round(u.position[0])}, ${Math.round(u.position[1])}, ${Math.round(u.position[2])}>`
-          : null,
+        position: rlv.canShowLocation && Array.isArray(u.position) ? u.position : null,
+        altitude: rlv.canShowLocation && u.position?.[2] ? `${Math.round(u.position[2])}m` : null,
+        coords:
+          rlv.canShowLocation && u.position
+            ? `<${Math.round(u.position[0])}, ${Math.round(u.position[1])}, ${Math.round(u.position[2])}>`
+            : null,
       });
     });
 
     return result;
-  }, [liveNearby, activeSpeakers]);
+  }, [
+    liveNearby,
+    activeSpeakers,
+    rlv.canShowNearbyAgents,
+    rlv.canShowNames,
+    rlv.canShowLocation,
+    rlv.revision,
+  ]);
 
   // 2. Process Items (Objects with IN SIM vs ON-AVATAR distinction)
   const itemsList = useMemo(() => {
@@ -995,14 +1008,20 @@ export default function Radar() {
           <div style={{ padding: '32px 16px', textAlign: 'center', color: V.ink2 }}>
             <Icon name="radar" size={36} style={{ margin: '0 auto 12px', opacity: 0.6 }} />
             <h3 style={{ font: '700 14px/1.3 ' + t.dfont, color: V.ink, marginBottom: '4px' }}>
-              {activeMode === 'person' ? 'NO RESIDENTS IN RANGE' : 'NO SIMULATOR ITEMS IN RANGE'}
+              {activeMode === 'person' && !rlv.canShowNearbyAgents
+                ? 'NEARBY RESIDENTS RESTRICTED'
+                : activeMode === 'person'
+                  ? 'NO RESIDENTS IN RANGE'
+                  : 'NO SIMULATOR ITEMS IN RANGE'}
             </h3>
             <p style={{ fontSize: '11px', maxWidth: '300px', margin: '0 auto' }}>
-              {searchQuery
-                ? `No results matching "${searchQuery}". Try clearing search filter.`
-                : activeMode === 'person'
-                  ? 'No other avatars within region draw distance.'
-                  : 'No items matching selected location filter.'}
+              {activeMode === 'person' && !rlv.canShowNearbyAgents
+                ? RLV_STRINGS.blockedNearby
+                : searchQuery
+                  ? `No results matching "${searchQuery}". Try clearing search filter.`
+                  : activeMode === 'person'
+                    ? 'No other avatars within region draw distance.'
+                    : 'No items matching selected location filter.'}
             </p>
           </div>
         ) : (

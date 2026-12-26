@@ -355,7 +355,8 @@ export class ChatManager extends Utils.EventEmitter {
       channel === 0 &&
       (type === ChatType.WHISPER || type === ChatType.NORMAL || type === ChatType.SHOUT) &&
       this.gestureEngine &&
-      this.chatCommandsEnabled
+      this.chatCommandsEnabled &&
+      (!this.rlv?.isEnabled() || this.rlv.canPlayGestures())
     ) {
       const triggerResult = this.gestureEngine.processOutboundChat(message, { channel, type });
       if (triggerResult.triggered) {
@@ -696,6 +697,9 @@ export class ChatManager extends Utils.EventEmitter {
 
   async triggerAutoReply(recipientId: string, recipientName: string) {
     if (!recipientId || this.autoReplyRecipients.has(recipientId)) {
+      return;
+    }
+    if (this.rlv?.isEnabled() && !this.rlv.canSendIM(recipientId)) {
       return;
     }
 

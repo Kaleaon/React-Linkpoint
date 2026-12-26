@@ -315,8 +315,26 @@ export class SLBridge extends Utils.EventEmitter {
     };
   }
 
+  private policyInterceptor:
+    ((method: string, params?: Record<string, unknown>) => string | null | undefined) | null = null;
+
+  /**
+   * Install or clear a synchronous outbound RPC policy interceptor (e.g. RLVa).
+   * Cleared to null when disabled so normal RPC calls incur zero overhead.
+   */
+  setPolicyInterceptor(
+    interceptor:
+      ((method: string, params?: Record<string, unknown>) => string | null | undefined) | null,
+  ) {
+    this.policyInterceptor = interceptor;
+  }
+
   /** Run one viewer-session method (see core/viewer-api.cjs) and return its result, or throw its message. */
   async call<T = any>(method: string, params?: Record<string, unknown>): Promise<T> {
+    if (this.policyInterceptor) {
+      const blockedReason = this.policyInterceptor(method, params);
+      if (blockedReason) throw new Error(blockedReason);
+    }
     if (!this.connected) throw new Error('Not connected to Second Life');
     const native = desktop();
     if (native) return native.call(method, params) as Promise<T>;

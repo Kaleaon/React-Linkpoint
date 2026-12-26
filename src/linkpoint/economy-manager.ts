@@ -11,6 +11,8 @@ import { localCache } from './local-cache';
 import { slBridge } from './sl-bridge';
 import { EconomySyncEngine, SyncProgressEvent } from './phase2/economy-sync-engine';
 import { economyService } from '../services/EconomyService';
+import type { RlvHandler } from './rlv-handler';
+import { RLV_STRINGS } from './rlv-data';
 
 export interface TransactionRecord {
   id: string;
@@ -150,6 +152,11 @@ export class EconomyManager extends Utils.EventEmitter {
   public transactions: TransactionRecord[] = [];
   public activeAgentId: string = 'current';
   public syncEngine: EconomySyncEngine;
+  private rlv: RlvHandler | null = null;
+
+  public setRlv(rlv: RlvHandler | null): void {
+    this.rlv = rlv;
+  }
 
   constructor(syncEngine?: EconomySyncEngine) {
     super();
@@ -308,6 +315,9 @@ export class EconomyManager extends Utils.EventEmitter {
    * Send payment to an in-world Object (tip jar, vendor, rental box, etc.)
    */
   public async payObject(params: PaymentParams): Promise<TransactionRecord> {
+    if (this.rlv?.isEnabled() && !this.rlv.canPayObject()) {
+      throw new Error(RLV_STRINGS.blockedGeneric);
+    }
     if (this.isZeroCurrency) {
       throw new Error('Payments are disabled on zero-currency grids');
     }
@@ -405,6 +415,9 @@ export class EconomyManager extends Utils.EventEmitter {
    * Send payment/tip to another Resident/Avatar.
    */
   public async payAvatar(params: PaymentParams): Promise<TransactionRecord> {
+    if (this.rlv?.isEnabled() && !this.rlv.canPayAvatar()) {
+      throw new Error(RLV_STRINGS.blockedGeneric);
+    }
     if (this.isZeroCurrency) {
       throw new Error('Payments are disabled on zero-currency grids');
     }
