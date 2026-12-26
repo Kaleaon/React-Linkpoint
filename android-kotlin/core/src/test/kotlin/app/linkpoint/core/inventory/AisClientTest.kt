@@ -265,4 +265,54 @@ class AisClientTest {
             server.close()
         }
     }
+
+    @Test
+    fun testCreateFolderSendsLlsdXmlPayloadAndContentType() = runBlocking {
+        var capturedContentType: String? = null
+        var capturedAccept: String? = null
+        var capturedBody: String? = null
+        val parentUuid = "11111111-2222-3333-4444-555555555555"
+        val createdUuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        val llsdResponse = app.linkpoint.core.llsd.Llsd.toXml(
+            mapOf("category_id" to java.util.UUID.fromString(createdUuid))
+        )
+
+        val transport = OkHttpAisTransport { method, url, body, headers ->
+            assertEquals("POST", method)
+            assertEquals("http://grid.example/ais/category/$parentUuid", url)
+            capturedContentType = headers["Content-Type"]
+            capturedAccept = headers["Accept"]
+            capturedBody = body
+            AisHttpResponse(200, llsdResponse)
+        }
+        val aisClient = AisClient(transport, "http://grid.example/ais")
+
+        val resultId = aisClient.createFolder(parentUuid, "Outfits", 46)
+        assertEquals(createdUuid, resultId)
+        assertEquals("application/llsd+xml", capturedContentType)
+        assertEquals("application/llsd+xml", capturedAccept)
+        val parsed = app.linkpoint.core.llsd.Llsd.parseXml(capturedBody!!) as Map<*, *>
+        val categories = parsed["categories"] as List<*>
+        val cat = categories.single() as Map<*, *>
+        assertEquals("Outfits", cat["name"])
+        assertEquals(46, cat["type_default"])
+        assertEquals(java.util.UUID.fromString(parentUuid), cat["parent_id"])
+    }
+
+    @Test
+    fun testPostInventoryUsesLlsdXmlContentType() = runBlocking {
+        var capturedContentType: String? = null
+        var capturedAccept: String? = null
+        val transport = OkHttpAisTransport { _, _, _, headers ->
+            capturedContentType = headers["Content-Type"]
+            capturedAccept = headers["Accept"]
+            AisHttpResponse(200, Llsd.toXml(mapOf("item_id" to "item-123")))
+        }
+        val aisClient = AisClient(transport, "http://grid.example/ais")
+
+        val resultId = aisClient.postInventory("folder-1", "<llsd><map /></llsd>")
+        assertEquals("item-123", resultId)
+        assertEquals("application/llsd+xml", capturedContentType)
+        assertEquals("application/llsd+xml", capturedAccept)
+    }
 }

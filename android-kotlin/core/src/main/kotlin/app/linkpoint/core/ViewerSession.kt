@@ -422,6 +422,7 @@ class ViewerSession(
             circuitJobs = if (previous != null) mutableListOf(scope.launch(start = CoroutineStart.UNDISPATCHED) { previous.messages.collect { onMessage(it) } }) else mutableListOf()
             throw java.io.IOException("The simulator did not complete the handshake in ${timeoutMs / 1000.0} seconds".replace(".0 ", " "))
         }
+        previous?.send(Messages.closeCircuit())
         previous?.close()
         teleportAskedAt = 0
         arrivedAt = clock()
