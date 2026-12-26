@@ -72,6 +72,16 @@ const {
 } = require('@caspertech/node-metaverse/dist/lib/classes/messages/ParcelBuy');
 const { DirFindFlags } = require('@caspertech/node-metaverse/dist/lib/enums/DirFindFlags');
 
+/**
+ * Appends a query parameter to an opaque Second Life / OpenSim capability URL verbatim
+ * without rewriting its scheme or path (no trailing-slash mutation).
+ */
+function appendCapabilityQuery(capabilityUrl, paramName, paramValue) {
+  const base = String(capabilityUrl);
+  const separator = base.includes('?') ? '&' : '?';
+  return `${base}${separator}${encodeURIComponent(paramName)}=${encodeURIComponent(paramValue)}`;
+}
+
 // Canonical IMG_USE_BAKED_* sentinel UUIDs (Bakes-on-Mesh). These are resolved locally from
 // the wearer avatar's baked texture slots and must never be fetched over HTTP.
 const BAKED_SENTINEL_UUIDS = new Set([
@@ -88,28 +98,49 @@ const BAKED_SENTINEL_UUIDS = new Set([
   'edd51b77-fc10-ce7a-4b3d-011dfc349e4f', // IMG_USE_BAKED_AUX3
 ]);
 
+/**
+ * Second Life events directory search uses DirFindQuery (Low 31 = 0xFFFF001F) with
+ * DirFindFlags.Events (0x00000008) and QueryText formatted as "<date>|<category>|<search>".
+ * (Low 62 = 0xFFFF003E is TeleportRequest and must never be used for directory queries.)
+ */
 class DirEventsQueryMessage {
   constructor() {
-    this.name = 'DirEventsQuery';
-    this.messageFlags = 20; // MessageFlags.FrequencyLow
-    this.id = 4294901822; // 0xFFFF003E
+    this.name = 'DirFindQuery';
+    this.messageFlags = 20; // MessageFlags.Zerocoded | MessageFlags.FrequencyLow
+    this.id = 0xffff001f >>> 0; // 4294901791 (Low 31: DirFindQuery)
     this.AgentData = { AgentID: UUID.zero(), SessionID: UUID.zero() };
     this.QueryData = {
       QueryID: UUID.zero(),
       SearchText: Buffer.allocUnsafe(0),
-      QueryFlags: 0,
+      QueryFlags: 0x00000008, // DirFindFlags.Events
       Category: 0,
       DateText: Buffer.allocUnsafe(0),
       QueryStart: 0,
     };
   }
 
+  _buildQueryTextBuffer() {
+    const stripNull = (buf) => {
+      if (!Buffer.isBuffer(buf)) return String(buf || '').replace(/\0/g, '');
+      const end = buf.indexOf(0);
+      return (end === -1 ? buf : buf.subarray(0, end)).toString('utf8');
+    };
+    const dateStr = stripNull(this.QueryData.DateText) || 'u';
+    const cat = Number(this.QueryData.Category) || 0;
+    const searchStr = stripNull(this.QueryData.SearchText);
+    const formatted = `${dateStr}|${cat}|${searchStr}`;
+    const raw = Buffer.from(formatted, 'utf8').subarray(0, 254);
+    return Buffer.concat([raw, Buffer.from([0])]);
+  }
+
   getSize() {
-    return 62 + this.QueryData.SearchText.length + this.QueryData.DateText.length;
+    const queryText = this._buildQueryTextBuffer();
+    return 56 + 1 + queryText.length;
   }
 
   writeToBuffer(buf, pos) {
     const startPos = pos;
+    const queryText = this._buildQueryTextBuffer();
     this.AgentData.AgentID.writeToBuffer(buf, pos);
     pos += 16;
     this.AgentData.SessionID.writeToBuffer(buf, pos);
@@ -117,43 +148,39 @@ class DirEventsQueryMessage {
     this.QueryData.QueryID.writeToBuffer(buf, pos);
     pos += 16;
 
-    buf.writeUInt8(this.QueryData.SearchText.length, pos++);
-    this.QueryData.SearchText.copy(buf, pos);
-    pos += this.QueryData.SearchText.length;
+    buf.writeUInt8(queryText.length, pos++);
+    queryText.copy(buf, pos);
+    pos += queryText.length;
 
-    buf.writeUInt32LE(this.QueryData.QueryFlags, pos);
+    const flags = ((Number(this.QueryData.QueryFlags) || 0) | 0x00000008) >>> 0;
+    buf.writeUInt32LE(flags, pos);
     pos += 4;
-    buf.writeUInt32LE(this.QueryData.Category, pos);
-    pos += 4;
 
-    buf.writeUInt8(this.QueryData.DateText.length, pos++);
-    this.QueryData.DateText.copy(buf, pos);
-    pos += this.QueryData.DateText.length;
-
-    buf.writeInt32LE(this.QueryData.QueryStart, pos);
+    buf.writeInt32LE(Number(this.QueryData.QueryStart) || 0, pos);
     pos += 4;
 
     return pos - startPos;
   }
 }
 
+/**
+ * Authoritative Second Life ParcelPropertiesUpdate (Low 198 = 0xFFFF00C6) binary layout
+ * per secondlife/master-message-template message_template.msg.
+ */
 class ParcelPropertiesUpdateMessage {
   constructor() {
     this.name = 'ParcelPropertiesUpdate';
     this.messageFlags = 20; // MessageFlags.Zerocoded | MessageFlags.FrequencyLow
-    this.id = 0xffff0100 >>> 0; // 4294902016 (Low-frequency message ID 0xFFFF0100)
+    this.id = 0xffff00c6 >>> 0; // 4294901958 (Low 198: ParcelPropertiesUpdate)
     this.AgentData = {
       AgentID: UUID.zero(),
       SessionID: UUID.zero(),
     };
     this.ParcelData = {
       LocalID: 0,
+      Flags: 0,
       ParcelFlags: 0,
-      AuthBuyerID: UUID.zero(),
-      SnapshotID: UUID.zero(),
-      UserLocation: [0, 0, 0],
-      UserLookAt: [0, 0, 0],
-      Category: 0,
+      SalePrice: 0,
       Name: Buffer.alloc(0),
       Desc: Buffer.alloc(0),
       MusicURL: Buffer.alloc(0),
@@ -163,37 +190,26 @@ class ParcelPropertiesUpdateMessage {
       GroupID: UUID.zero(),
       PassPrice: 0,
       PassHours: 0,
-      DirectoryFee: 0,
+      Category: 0,
+      AuthBuyerID: UUID.zero(),
+      SnapshotID: UUID.zero(),
+      UserLocation: [0, 0, 0],
+      UserLookAt: [0, 0, 0],
       LandingType: 0,
     };
   }
 
   getSize() {
-    return (
-      32 + // AgentData (AgentID: 16, SessionID: 16)
-      4 + // LocalID
-      4 + // ParcelFlags
-      16 + // AuthBuyerID
-      16 + // SnapshotID
-      12 + // UserLocation (3x float)
-      12 + // UserLookAt (3x float)
-      1 + // Category
-      1 +
-      this.ParcelData.Name.length +
-      2 +
-      this.ParcelData.Desc.length +
-      1 +
-      this.ParcelData.MusicURL.length +
-      1 +
-      this.ParcelData.MediaURL.length +
-      16 + // MediaID
-      1 + // MediaAutoScale
-      16 + // GroupID
-      4 + // PassPrice
-      4 + // PassHours
-      4 + // DirectoryFee
-      1 // LandingType
-    );
+    const nameLen = Math.min(255, this.ParcelData.Name?.length || 0);
+    const descLen = Math.min(255, this.ParcelData.Desc?.length || 0);
+    const musicLen = Math.min(255, this.ParcelData.MusicURL?.length || 0);
+    const mediaLen = Math.min(255, this.ParcelData.MediaURL?.length || 0);
+    // 32 (AgentData) + 4 (LocalID) + 4 (Flags) + 4 (ParcelFlags) + 4 (SalePrice)
+    // + (1+name) + (1+desc) + (1+music) + (1+media)
+    // + 16 (MediaID) + 1 (MediaAutoScale) + 16 (GroupID) + 4 (PassPrice) + 4 (PassHours)
+    // + 1 (Category) + 16 (AuthBuyerID) + 16 (SnapshotID) + 12 (UserLocation) + 12 (UserLookAt) + 1 (LandingType)
+    // = 147 fixed bytes + 4 length prefixes + string bytes
+    return 147 + (nameLen + 1) + (descLen + 1) + (musicLen + 1) + (mediaLen + 1);
   }
 
   writeToBuffer(buf, pos) {
@@ -202,16 +218,44 @@ class ParcelPropertiesUpdateMessage {
     pos += 16;
     this.AgentData.SessionID.writeToBuffer(buf, pos);
     pos += 16;
-    buf.writeInt32LE(this.ParcelData.LocalID, pos);
+
+    buf.writeInt32LE(Number(this.ParcelData.LocalID) | 0, pos);
     pos += 4;
-    buf.writeUInt32LE(this.ParcelData.ParcelFlags, pos);
+    buf.writeUInt32LE((Number(this.ParcelData.Flags) || 0) >>> 0, pos);
     pos += 4;
-    this.ParcelData.AuthBuyerID.writeToBuffer(buf, pos);
+    buf.writeUInt32LE((Number(this.ParcelData.ParcelFlags) || 0) >>> 0, pos);
+    pos += 4;
+    buf.writeInt32LE(Number(this.ParcelData.SalePrice) | 0, pos);
+    pos += 4;
+
+    const writeVar1 = (raw) => {
+      const b = Buffer.isBuffer(raw) ? raw.subarray(0, 255) : Buffer.alloc(0);
+      buf.writeUInt8(b.length, pos++);
+      b.copy(buf, pos);
+      pos += b.length;
+    };
+
+    writeVar1(this.ParcelData.Name);
+    writeVar1(this.ParcelData.Desc);
+    writeVar1(this.ParcelData.MusicURL);
+    writeVar1(this.ParcelData.MediaURL);
+
+    (this.ParcelData.MediaID || UUID.zero()).writeToBuffer(buf, pos);
     pos += 16;
-    this.ParcelData.SnapshotID.writeToBuffer(buf, pos);
+    buf.writeUInt8((Number(this.ParcelData.MediaAutoScale) || 0) & 0xff, pos++);
+    (this.ParcelData.GroupID || UUID.zero()).writeToBuffer(buf, pos);
+    pos += 16;
+    buf.writeInt32LE(Number(this.ParcelData.PassPrice) | 0, pos);
+    pos += 4;
+    buf.writeFloatLE(Number(this.ParcelData.PassHours) || 0, pos);
+    pos += 4;
+    buf.writeUInt8((Number(this.ParcelData.Category) || 0) & 0xff, pos++);
+    (this.ParcelData.AuthBuyerID || UUID.zero()).writeToBuffer(buf, pos);
+    pos += 16;
+    (this.ParcelData.SnapshotID || UUID.zero()).writeToBuffer(buf, pos);
     pos += 16;
 
-    const loc = this.ParcelData.UserLocation;
+    const loc = this.ParcelData.UserLocation || [0, 0, 0];
     buf.writeFloatLE(Array.isArray(loc) ? loc[0] || 0 : loc.x || 0, pos);
     pos += 4;
     buf.writeFloatLE(Array.isArray(loc) ? loc[1] || 0 : loc.y || 0, pos);
@@ -219,7 +263,7 @@ class ParcelPropertiesUpdateMessage {
     buf.writeFloatLE(Array.isArray(loc) ? loc[2] || 0 : loc.z || 0, pos);
     pos += 4;
 
-    const look = this.ParcelData.UserLookAt;
+    const look = this.ParcelData.UserLookAt || [0, 0, 0];
     buf.writeFloatLE(Array.isArray(look) ? look[0] || 0 : look.x || 0, pos);
     pos += 4;
     buf.writeFloatLE(Array.isArray(look) ? look[1] || 0 : look.y || 0, pos);
@@ -227,37 +271,7 @@ class ParcelPropertiesUpdateMessage {
     buf.writeFloatLE(Array.isArray(look) ? look[2] || 0 : look.z || 0, pos);
     pos += 4;
 
-    buf.writeUInt8(this.ParcelData.Category, pos++);
-
-    buf.writeUInt8(this.ParcelData.Name.length, pos++);
-    this.ParcelData.Name.copy(buf, pos);
-    pos += this.ParcelData.Name.length;
-
-    buf.writeUInt16LE(this.ParcelData.Desc.length, pos);
-    pos += 2;
-    this.ParcelData.Desc.copy(buf, pos);
-    pos += this.ParcelData.Desc.length;
-
-    buf.writeUInt8(this.ParcelData.MusicURL.length, pos++);
-    this.ParcelData.MusicURL.copy(buf, pos);
-    pos += this.ParcelData.MusicURL.length;
-
-    buf.writeUInt8(this.ParcelData.MediaURL.length, pos++);
-    this.ParcelData.MediaURL.copy(buf, pos);
-    pos += this.ParcelData.MediaURL.length;
-
-    this.ParcelData.MediaID.writeToBuffer(buf, pos);
-    pos += 16;
-    buf.writeUInt8(this.ParcelData.MediaAutoScale, pos++);
-    this.ParcelData.GroupID.writeToBuffer(buf, pos);
-    pos += 16;
-    buf.writeInt32LE(this.ParcelData.PassPrice, pos);
-    pos += 4;
-    buf.writeFloatLE(this.ParcelData.PassHours, pos);
-    pos += 4;
-    buf.writeInt32LE(this.ParcelData.DirectoryFee, pos);
-    pos += 4;
-    buf.writeUInt8(this.ParcelData.LandingType, pos++);
+    buf.writeUInt8((Number(this.ParcelData.LandingType) || 0) & 0xff, pos++);
 
     return pos - startPos;
   }
@@ -416,7 +430,7 @@ function sanitizeParcelProperties(params = {}) {
     .slice(0, 255);
   const desc = String(params.desc ?? params.description ?? params.Desc ?? '')
     .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
-    .slice(0, 65535);
+    .slice(0, 255);
   const musicUrl = String(params.musicUrl ?? params.MusicURL ?? '')
     .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
     .trim()
@@ -753,16 +767,21 @@ class TerminateFriendshipMessage {
   }
 }
 
+/**
+ * Authoritative Second Life GroupTitleUpdate (Low 377 = 0xFFFF0179) message.
+ * Replaces legacy fabricated opcode 0xFFFF01A2 which collided with ScriptMailRegistration.
+ */
 class AgentSetGroupTitleMessage {
   constructor() {
-    this.name = 'AgentSetGroupTitle';
-    this.messageFlags = MessageFlags.Zerocoded | MessageFlags.FrequencyLow;
-    this.id = Message.AgentSetGroupTitle || 4294902178;
+    this.name = 'GroupTitleUpdate';
+    this.messageFlags = MessageFlags.FrequencyLow;
+    this.id = Message.GroupTitleUpdate || 0xffff0179 >>> 0;
     this.AgentData = {
       AgentID: UUID.zero(),
       SessionID: UUID.zero(),
       GroupID: UUID.zero(),
       RoleID: UUID.zero(),
+      TitleRoleID: UUID.zero(),
     };
   }
   getSize() {
@@ -776,17 +795,19 @@ class AgentSetGroupTitleMessage {
     pos += 16;
     this.AgentData.GroupID.writeToBuffer(buf, pos);
     pos += 16;
-    this.AgentData.RoleID.writeToBuffer(buf, pos);
+    const roleUuid = this.AgentData.TitleRoleID || this.AgentData.RoleID || UUID.zero();
+    roleUuid.writeToBuffer(buf, pos);
     pos += 16;
     return pos - startPos;
   }
   readFromBuffer(buf, pos) {
-    const startPos = pos;
+    const roleUuid = new UUID(buf, pos + 48);
     this.AgentData = {
       AgentID: new UUID(buf, pos),
       SessionID: new UUID(buf, pos + 16),
       GroupID: new UUID(buf, pos + 32),
-      RoleID: new UUID(buf, pos + 48),
+      RoleID: roleUuid,
+      TitleRoleID: roleUuid,
     };
     return 64;
   }
@@ -999,7 +1020,7 @@ class ViewerSession {
       const capability = await caps.getCapability('GetTexture');
       if (capability) {
         const response = await caps.requestGet(
-          `${String(capability).replace(/\/?$/, '/')}?texture_id=${encodeURIComponent(assetId)}`,
+          appendCapabilityQuery(capability, 'texture_id', assetId),
         );
         if (response?.body)
           return Buffer.isBuffer(response.body) ? response.body : Buffer.from(response.body);
@@ -1028,7 +1049,7 @@ class ViewerSession {
           const capability = await caps.getCapability(capName);
           if (capability) {
             const response = await caps.requestGet(
-              `${String(capability).replace(/\/?$/, '/')}?mesh_id=${encodeURIComponent(assetId)}`,
+              appendCapabilityQuery(capability, 'mesh_id', assetId),
               { responseType: 'buffer' },
             );
             if (response?.body)
@@ -1058,7 +1079,7 @@ class ViewerSession {
       try {
         const capUrl = await caps.getCapability('ViewerAsset');
         if (capUrl && typeof caps.requestGet === 'function') {
-          const url = `${String(capUrl).replace(/\/?$/, '/')}?notecard_id=${encodeURIComponent(assetId)}`;
+          const url = appendCapabilityQuery(capUrl, 'notecard_id', assetId);
           const response = await caps.requestGet(url, { responseType: 'buffer' });
           if (response?.body) {
             return Buffer.isBuffer(response.body) ? response.body : Buffer.from(response.body);
@@ -1126,7 +1147,7 @@ class ViewerSession {
       try {
         const capUrl = await caps.getCapability('ViewerAsset');
         if (capUrl && typeof caps.requestGet === 'function') {
-          const url = `${String(capUrl).replace(/\/?$/, '/')}?gesture_id=${encodeURIComponent(cleanId)}`;
+          const url = appendCapabilityQuery(capUrl, 'gesture_id', cleanId);
           const response = await caps.requestGet(url, { responseType: 'buffer' });
           if (response?.body) {
             const buf = Buffer.isBuffer(response.body) ? response.body : Buffer.from(response.body);
@@ -2376,6 +2397,8 @@ class ViewerSession {
       .then(() => this.send('terrain', serializeTerrain(region)))
       .catch(() => {});
 
+    const capsSnapshot = this.snapshotRegionCapabilities(region, reply);
+
     return {
       login: true,
       // Returned after a successful multi-factor login so this device is not asked again.
@@ -2385,6 +2408,8 @@ class ViewerSession {
       last_name: lastName,
       session_id: region?.circuit?.sessionID?.toString?.() || null,
       circuit_code: region?.circuit?.circuitCode ?? null,
+      seed_capability: capsSnapshot.seedCapability,
+      capabilities: capsSnapshot.capabilities,
       sim_name: region?.regionName || 'Unknown region',
       region_x: finite(region?.xCoordinate),
       region_y: finite(region?.yCoordinate),
@@ -2392,6 +2417,34 @@ class ViewerSession {
       message: reply?.loginMessage || 'Connected to Second Life',
       world_data: worldData,
     };
+  }
+
+  /** Snapshot current region seed_capability and capabilities (including ExtEnvironment) verbatim. */
+  snapshotRegionCapabilities(region = this.currentRegion(), loginReply = null) {
+    const caps = region?.caps;
+    const rawMap =
+      caps?.capabilities && typeof caps.capabilities === 'object' ? caps.capabilities : {};
+    const capabilities = {};
+    for (const [key, value] of Object.entries(rawMap)) {
+      if (typeof value === 'string' && value.trim()) {
+        capabilities[key] = value;
+      }
+    }
+    const seedCapability =
+      loginReply?.seed_capability ||
+      loginReply?.seedCapability ||
+      caps?.seedURL ||
+      region?.seedCapability ||
+      null;
+    return {
+      seedCapability: seedCapability ? String(seedCapability) : null,
+      capabilities,
+      regionName: region?.regionName || null,
+    };
+  }
+
+  getCapabilities() {
+    return this.snapshotRegionCapabilities(this.currentRegion());
   }
 
   // ---- communication ----------------------------------------------------------------------------
@@ -2423,15 +2476,24 @@ class ViewerSession {
       return this.sendIMTypingState({ recipientId: params.recipientId, isTyping });
     }
 
+    // Standard Second Life local typing indicator: ChatFromViewer (Type 4 = StartTyping,
+    // Type 5 = StopTyping) on channel 0. Never send fabricated 0xFFFF0016 (SetSimStatusInDatabase).
     const circuit = this.currentRegion()?.circuit;
-    const agentId = this.identity?.agent_id || this.bot?.agent?.agentID;
+    const agentId = this.identity?.agentId || this.identity?.agent_id || this.bot?.agent?.agentID;
 
-    if (circuit?.sendMessage && agentId) {
+    const comms = this.bot?.clientCommands?.comms;
+    if (
+      comms &&
+      (typeof comms.startTypingLocal === 'function' || typeof comms.stopTypingLocal === 'function')
+    ) {
+      if (isTyping) await comms.startTypingLocal?.().catch(() => {});
+      else await comms.stopTypingLocal?.().catch(() => {});
+    } else if (circuit?.sendMessage && agentId) {
       try {
         const {
-          AgentTypingMessage,
-        } = require('@caspertech/node-metaverse/dist/lib/classes/messages/AgentTyping');
-        const msg = new AgentTypingMessage();
+          ChatFromViewerMessage,
+        } = require('@caspertech/node-metaverse/dist/lib/classes/messages/ChatFromViewer');
+        const msg = new ChatFromViewerMessage();
         msg.AgentData = {
           AgentID: typeof agentId === 'string' ? new UUID(agentId) : agentId,
           SessionID: circuit.sessionID
@@ -2440,19 +2502,15 @@ class ViewerSession {
               : circuit.sessionID
             : UUID.zero(),
         };
-        msg.Data = {
-          Typing: isTyping,
+        msg.ChatData = {
+          Message: Buffer.from([0]),
+          Type: isTyping ? 4 : 5,
+          Channel: 0,
         };
         circuit.sendMessage(msg, PacketFlags.Reliable);
       } catch (err) {
-        console.warn('[ViewerSession] AgentTyping packet dispatch warning:', err);
+        console.warn('[ViewerSession] ChatFromViewer typing dispatch warning:', err);
       }
-    }
-
-    const comms = this.bot?.clientCommands?.comms;
-    if (comms) {
-      if (isTyping) comms.startTypingLocal?.().catch(() => {});
-      else comms.stopTypingLocal?.().catch(() => {});
     }
 
     return { sent: true };
@@ -2622,9 +2680,20 @@ class ViewerSession {
 
   // ---- agent actions ----------------------------------------------------------------------------
 
-  teleport(params) {
+  async teleport(params) {
     this.beginTeleportAttempt();
-    return actions.teleport(this.requireBot(), params);
+    const result = await actions.teleport(this.requireBot(), params);
+    const capsSnapshot = this.snapshotRegionCapabilities(this.currentRegion());
+    this.send('region-changed', {
+      regionName: capsSnapshot.regionName,
+      seed_capability: capsSnapshot.seedCapability,
+      capabilities: capsSnapshot.capabilities,
+    });
+    return {
+      ...result,
+      seed_capability: capsSnapshot.seedCapability,
+      capabilities: capsSnapshot.capabilities,
+    };
   }
   touchObject(params) {
     return actions.touchObject(this.requireBot(), params);
@@ -3228,10 +3297,17 @@ class ViewerSession {
     const region = this.currentRegion();
     const handle = region?.regionHandle;
     if (!region?.caps || handle === undefined || handle === null) return;
-    this.neighbors?.setCurrent(
-      BigInt.asUintN(64, BigInt(handle.toString())).toString(),
-      region.caps,
-    );
+    const handleStr = BigInt.asUintN(64, BigInt(handle.toString())).toString();
+    if (this.lastRegionHandle && this.lastRegionHandle !== handleStr) {
+      const capsSnapshot = this.snapshotRegionCapabilities(region);
+      this.send('region-changed', {
+        regionName: capsSnapshot.regionName,
+        seed_capability: capsSnapshot.seedCapability,
+        capabilities: capsSnapshot.capabilities,
+      });
+    }
+    this.lastRegionHandle = handleStr;
+    this.neighbors?.setCurrent(handleStr, region.caps);
   }
 
   /**
@@ -5907,7 +5983,9 @@ class ViewerSession {
     };
     msg.ParcelData = {
       LocalID: sanitized.localId,
+      Flags: 0,
       ParcelFlags: sanitized.parcelFlags,
+      SalePrice: Number(params.salePrice ?? params.SalePrice ?? 0) | 0,
       AuthBuyerID: new UUID(sanitized.authBuyerId),
       SnapshotID: new UUID(sanitized.snapshotId),
       UserLocation: sanitized.userLocation,
@@ -5922,7 +6000,6 @@ class ViewerSession {
       GroupID: new UUID(sanitized.groupId),
       PassPrice: sanitized.passPrice,
       PassHours: sanitized.passHours,
-      DirectoryFee: sanitized.directoryFee,
       LandingType: sanitized.landingType,
     };
 
@@ -5931,7 +6008,7 @@ class ViewerSession {
     return {
       success: true,
       transport: 'udp',
-      messageId: '0xFFFF0100',
+      messageId: '0xFFFF00C6',
       parcel: sanitized,
     };
   }
@@ -6026,4 +6103,5 @@ module.exports = {
   TerminateFriendshipMessage,
   sanitizeParcelProperties,
   truncateUtf8Bytes,
+  appendCapabilityQuery,
 };

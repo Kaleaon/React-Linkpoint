@@ -44,7 +44,7 @@ describe('FocusRing and useFocusRing Accessibility Primitive', () => {
     await act(async () => {
       button.focus();
     });
-    expect(button.style.outline).toBe('2px solid var(--pri, #6cff9a)');
+    expect(button.style.outline).toBe('2px solid var(--focusRing, var(--priText, #6cff9a))');
     expect(button.style.outlineOffset).toBe('2px');
     expect(button.getAttribute('data-focused')).toBe('true');
 

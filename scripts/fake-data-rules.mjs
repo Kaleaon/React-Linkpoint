@@ -24,7 +24,7 @@ export const RULES = [
   {
     id: 'placeholder-id',
     pattern:
-      /['"`](nyx|kit|sable|ruth)-uuid['"`]|f496d6bf-8235-4ebf-bd56-4f7f0464a27a|216\.82\.52\.24/,
+      /['"`](nyx|kit|sable|ruth)-uuid['"`]|['"`]udp-(copy|folder)-|f496d6bf-8235-4ebf-bd56-4f7f0464a27a|216\.82\.52\.24/,
     message: 'Placeholder agent id or address. Use the session value, or show "—".',
   },
   {
@@ -102,15 +102,18 @@ export const RULES = [
   },
 ];
 
-export const DEFAULT_ROOTS = ['src', 'server.ts', 'electron'];
+export const DEFAULT_ROOTS = ['src', 'server.ts', 'electron', 'android-kotlin'];
 
 // Paths that are not shipped application code.
 export const EXCLUDED = [
   /(^|\/)node_modules\//,
   /(^|\/)dist\//,
+  /(^|\/)build\//,
   /(^|\/)__tests__\//,
   /\.test\.[cm]?[jt]sx?$/,
   /^src\/design\//, // synced design prototype, not the app
+  /^android-kotlin\/[^/]+\/src\/(test|testFixtures|androidTest)\//,
+  /^android-kotlin\/mockgrid\//,
   /\.(png|jpg|jpeg|gif|webp|svg|ico|woff2?|ttf|lock)$/,
 ];
 
