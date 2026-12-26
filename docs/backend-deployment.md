@@ -38,9 +38,7 @@ only line that knows where the backend is.
 
 ## Notes
 
-- The WebSocket UDP bridge at `/api/udp-proxy` also rides the rewrite, but
-  nothing in the app uses it yet — all SL traffic goes through the backend
-  `ViewerSession` over HTTP/SSE. It's there if a future client needs raw UDP
-  from the browser.
+- All Second Life traffic goes through the backend `ViewerSession` over
+  HTTP/SSE; raw UDP relay endpoints are intentionally not exposed.
 - `server.ts` serves `dist/` itself too, so the same Docker image works as a
   standalone full-stack deployment (frontend + backend on one origin).

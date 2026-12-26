@@ -295,7 +295,7 @@ export class SLConnectionFull extends Utils.EventEmitter {
           'Synthetic grid sessions have been removed; select a live Second Life or OpenSim endpoint',
         );
       }
-      const loginUrl = SLProtocol.getLoginUrl(gridId) || gridId;
+      const loginUrl = SLProtocol.getLoginUrl(gridId);
       if (!loginUrl) throw new Error('Invalid or insecure grid selected');
       this.attachBridge();
       const loginResult = await slBridge.connect({
