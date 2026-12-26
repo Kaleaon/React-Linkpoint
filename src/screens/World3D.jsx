@@ -357,7 +357,7 @@ export default function World3D({ desktopBackdrop = false }) {
         <div
           style={{ position: 'absolute', top: 14, right: 14, zIndex: 40, display: 'flex', gap: 8 }}
         >
-          <FocusRing ringColor={V.pri} borderRadius={V.rs}>
+          <FocusRing ringColor={V.focusRing} borderRadius={V.rs}>
             <TouchTarget
               minSize={44}
               aria-label="Reset Camera View"
@@ -368,8 +368,8 @@ export default function World3D({ desktopBackdrop = false }) {
                 alignItems: 'center',
                 gap: 5,
                 padding: '6px 10px',
-                background: 'rgba(0, 0, 0, 0.75)',
-                color: V.ink,
+                background: V.scrimBg,
+                color: V.scrimInk,
                 border: `1px solid ${V.outv}`,
                 borderRadius: V.rs,
                 fontSize: 11,
@@ -382,7 +382,7 @@ export default function World3D({ desktopBackdrop = false }) {
               <span>RESET</span>
             </TouchTarget>
           </FocusRing>
-          <FocusRing ringColor={V.pri} borderRadius={V.rs}>
+          <FocusRing ringColor={V.focusRing} borderRadius={V.rs}>
             <TouchTarget
               minSize={44}
               aria-label="Show 3D overlays"
@@ -393,9 +393,9 @@ export default function World3D({ desktopBackdrop = false }) {
                 alignItems: 'center',
                 gap: 6,
                 padding: '6px 12px',
-                background: 'rgba(0, 0, 0, 0.75)',
-                color: V.pri,
-                border: `1px solid ${V.pri}`,
+                background: V.scrimBg,
+                color: V.scrimPri,
+                border: `1px solid ${V.scrimPri}`,
                 borderRadius: V.rs,
                 fontSize: 11,
                 fontWeight: 700,
@@ -426,9 +426,9 @@ export default function World3D({ desktopBackdrop = false }) {
                 left: '50%',
                 transform: 'translateX(-50%)',
                 zIndex: 30,
-                background: 'rgba(0, 0, 0, 0.8)',
-                color: V.info,
-                border: `1px solid ${V.info}`,
+                background: V.scrimBg,
+                color: V.scrimInfo,
+                border: `1px solid ${V.scrimInfo}`,
                 borderRadius: V.rs || 6,
                 padding: '4px 12px',
                 fontSize: '11px',
@@ -446,7 +446,7 @@ export default function World3D({ desktopBackdrop = false }) {
                   width: 8,
                   height: 8,
                   borderRadius: '50%',
-                  background: V.info,
+                  background: V.scrimInfo,
                 }}
               />
               <span>
@@ -479,8 +479,8 @@ export default function World3D({ desktopBackdrop = false }) {
                   alignItems: 'center',
                   gap: 4,
                   padding: '4px 8px',
-                  background: 'rgba(0, 0, 0, 0.7)',
-                  color: V.ink,
+                  background: V.scrimBg,
+                  color: V.scrimInk,
                   border: `1px solid ${V.outv}`,
                   borderRadius: V.rs,
                   fontSize: 10,
@@ -493,7 +493,7 @@ export default function World3D({ desktopBackdrop = false }) {
                 <span>RESET</span>
               </TouchTarget>
             </FocusRing>
-            <FocusRing ringColor={V.pri} borderRadius={V.rs}>
+            <FocusRing ringColor={V.focusRing} borderRadius={V.rs}>
               <TouchTarget
                 minSize={44}
                 aria-label="Hide 3D overlays"
@@ -504,8 +504,8 @@ export default function World3D({ desktopBackdrop = false }) {
                   alignItems: 'center',
                   gap: 5,
                   padding: '4px 8px',
-                  background: 'rgba(0, 0, 0, 0.7)',
-                  color: V.pri,
+                  background: V.scrimBg,
+                  color: V.scrimPri,
                   border: `1px solid ${V.outv}`,
                   borderRadius: V.rs,
                   fontSize: 10,
@@ -694,8 +694,8 @@ export default function World3D({ desktopBackdrop = false }) {
                   minHeight: 44,
                   boxSizing: 'border-box',
                   padding: '4px 8px',
-                  background: 'rgba(0, 0, 0, 0.7)',
-                  color: V.ink,
+                  background: V.scrimBg,
+                  color: V.scrimInk,
                   font: `400 10px/1.4 ${t.font}`,
                   borderRadius: V.rs,
                   border: `1px solid ${V.outv}`,
@@ -726,7 +726,7 @@ export default function World3D({ desktopBackdrop = false }) {
                     style={{ padding: 0, gap: 4, fontSize: 10 }}
                   />
                 ) : null}
-                <FocusRing ringColor={V.pri} borderRadius={V.rs}>
+                <FocusRing ringColor={V.focusRing} borderRadius={V.rs}>
                   <TouchTarget
                     minSize={24}
                     padding="2px 4px"
@@ -736,7 +736,7 @@ export default function World3D({ desktopBackdrop = false }) {
                     style={{
                       background: 'transparent',
                       border: 0,
-                      color: V.pri,
+                      color: V.scrimPri,
                       borderRadius: V.rs,
                       fontSize: 10,
                       fontWeight: 700,
@@ -745,7 +745,7 @@ export default function World3D({ desktopBackdrop = false }) {
                     [+]
                   </TouchTarget>
                 </FocusRing>
-                <FocusRing ringColor={V.pri} borderRadius={V.rs}>
+                <FocusRing ringColor={V.focusRing} borderRadius={V.rs}>
                   <TouchTarget
                     minSize={24}
                     padding="2px 4px"
@@ -755,7 +755,7 @@ export default function World3D({ desktopBackdrop = false }) {
                     style={{
                       background: 'transparent',
                       border: 0,
-                      color: V.ink2,
+                      color: V.scrimInk2,
                       borderRadius: V.rs,
                       fontSize: 10,
                     }}
@@ -766,7 +766,7 @@ export default function World3D({ desktopBackdrop = false }) {
               </output>
             )
           ) : (
-            <FocusRing ringColor={V.pri} borderRadius={V.rs}>
+            <FocusRing ringColor={V.focusRing} borderRadius={V.rs}>
               <TouchTarget
                 minSize={44}
                 aria-label="Show scene information"
@@ -777,8 +777,8 @@ export default function World3D({ desktopBackdrop = false }) {
                   left: 12,
                   top: isCompactViewport ? 66 : 12,
                   zIndex: 22,
-                  background: 'rgba(0, 0, 0, 0.65)',
-                  color: V.pri,
+                  background: V.scrimBg,
+                  color: V.scrimPri,
                   border: `1px solid ${V.outv}`,
                   borderRadius: V.rs,
                   padding: '4px 6px',
@@ -810,7 +810,7 @@ export default function World3D({ desktopBackdrop = false }) {
               justifyContent: 'center',
               alignItems: 'center',
               gap: 4,
-              background: 'rgba(0, 0, 0, 0.7)',
+              background: V.scrimBg,
               border: `1px solid ${V.outv}`,
               borderRadius: V.rs,
               padding: 3,
@@ -818,7 +818,7 @@ export default function World3D({ desktopBackdrop = false }) {
               zIndex: 24,
             }}
           >
-            <FocusRing ringColor={V.pri} borderRadius={V.rs}>
+            <FocusRing ringColor={V.focusRing} borderRadius={V.rs}>
               <TouchTarget
                 minSize={24}
                 padding="4px 8px"
@@ -829,7 +829,7 @@ export default function World3D({ desktopBackdrop = false }) {
                   ...button,
                   minWidth: 24,
                   background: interactionMode === 'navigate' ? V.pri : 'transparent',
-                  color: interactionMode === 'navigate' ? V.onpri : V.ink,
+                  color: interactionMode === 'navigate' ? V.onpri : V.scrimInk,
                   fontSize: 10,
                   fontWeight: 700,
                   borderRadius: V.rs,
@@ -839,7 +839,7 @@ export default function World3D({ desktopBackdrop = false }) {
                 NAVIGATE
               </TouchTarget>
             </FocusRing>
-            <FocusRing ringColor={V.pri} borderRadius={V.rs}>
+            <FocusRing ringColor={V.focusRing} borderRadius={V.rs}>
               <TouchTarget
                 minSize={24}
                 padding="4px 8px"
@@ -850,7 +850,7 @@ export default function World3D({ desktopBackdrop = false }) {
                   ...button,
                   minWidth: 24,
                   background: interactionMode === 'interact' ? V.pri : 'transparent',
-                  color: interactionMode === 'interact' ? V.onpri : V.ink,
+                  color: interactionMode === 'interact' ? V.onpri : V.scrimInk,
                   fontSize: 10,
                   fontWeight: 700,
                   borderRadius: V.rs,
@@ -861,7 +861,7 @@ export default function World3D({ desktopBackdrop = false }) {
               </TouchTarget>
             </FocusRing>
             <div style={{ width: 1, height: 16, background: V.outv, margin: '0 2px' }} />
-            <FocusRing ringColor={V.pri} borderRadius={V.rs}>
+            <FocusRing ringColor={V.focusRing} borderRadius={V.rs}>
               <TouchTarget
                 minSize={24}
                 padding="4px 6px"
@@ -873,7 +873,7 @@ export default function World3D({ desktopBackdrop = false }) {
                   ...button,
                   minWidth: 24,
                   background: !panMode ? V.pri : 'transparent',
-                  color: !panMode ? V.onpri : V.ink,
+                  color: !panMode ? V.onpri : V.scrimInk,
                   fontSize: 10,
                   fontWeight: 700,
                   borderRadius: V.rs,
@@ -883,7 +883,7 @@ export default function World3D({ desktopBackdrop = false }) {
                 ORBIT
               </TouchTarget>
             </FocusRing>
-            <FocusRing ringColor={V.pri} borderRadius={V.rs}>
+            <FocusRing ringColor={V.focusRing} borderRadius={V.rs}>
               <TouchTarget
                 minSize={24}
                 padding="4px 6px"
@@ -895,7 +895,7 @@ export default function World3D({ desktopBackdrop = false }) {
                   ...button,
                   minWidth: 24,
                   background: panMode ? V.pri : 'transparent',
-                  color: panMode ? V.onpri : V.ink,
+                  color: panMode ? V.onpri : V.scrimInk,
                   fontSize: 10,
                   fontWeight: 700,
                   borderRadius: V.rs,
@@ -1060,18 +1060,19 @@ export default function World3D({ desktopBackdrop = false }) {
               alignItems: 'center',
               gap: 8,
               padding: '5px 10px',
-              background: 'rgba(0, 0, 0, 0.75)',
+              background: V.scrimBg,
               border: `1px solid ${V.outv}`,
               borderRadius: V.rs,
               backdropFilter: 'blur(6px)',
-              color: V.ink,
+              color: V.scrimInk,
             }}
           >
             <Icon
               name={voice.muted ? 'mic-off' : 'mic'}
               size={14}
               style={{
-                color: voice.state === 'connected' ? (voice.muted ? V.err : V.pri) : V.ink2,
+                color:
+                  voice.state === 'connected' ? (voice.muted ? V.err : V.scrimPri) : V.scrimInk2,
               }}
             />
             <span style={{ fontSize: '10px', fontWeight: 700 }}>
@@ -1080,7 +1081,7 @@ export default function World3D({ desktopBackdrop = false }) {
             </span>
             {voice.state === 'connected' ? (
               <>
-                <FocusRing ringColor={V.pri} borderRadius={V.rs}>
+                <FocusRing ringColor={V.focusRing} borderRadius={V.rs}>
                   <TouchTarget
                     minSize={24}
                     padding="2px 8px"
@@ -1089,7 +1090,7 @@ export default function World3D({ desktopBackdrop = false }) {
                       fontSize: '10px',
                       fontWeight: 700,
                       background: voice.muted ? V.pri : 'rgba(255, 255, 255, 0.12)',
-                      color: voice.muted ? V.onpri : V.ink,
+                      color: voice.muted ? V.onpri : V.scrimInk,
                       border: `1px solid ${V.outv}`,
                       borderRadius: V.rs,
                     }}
@@ -1104,8 +1105,8 @@ export default function World3D({ desktopBackdrop = false }) {
                     onClick={() => void app.voice.disconnect()}
                     style={{
                       fontSize: '10px',
-                      background: 'transparent',
-                      color: V.err,
+                      background: V.err,
+                      color: V.onerr,
                       border: `1px solid ${V.err}`,
                       borderRadius: V.rs,
                     }}
@@ -1115,7 +1116,7 @@ export default function World3D({ desktopBackdrop = false }) {
                 </FocusRing>
               </>
             ) : (
-              <FocusRing ringColor={V.pri} borderRadius={V.rs}>
+              <FocusRing ringColor={V.focusRing} borderRadius={V.rs}>
                 <TouchTarget
                   minSize={24}
                   padding="2px 8px"
@@ -1149,7 +1150,7 @@ export default function World3D({ desktopBackdrop = false }) {
                 zIndex: 26,
                 display: 'flex',
                 flexDirection: 'column',
-                background: 'rgba(0, 0, 0, 0.75)',
+                background: V.scrimBg,
                 borderRadius: V.rs,
                 border: `1px solid ${V.outv}`,
                 backdropFilter: 'blur(6px)',

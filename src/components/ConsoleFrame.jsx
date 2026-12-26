@@ -13,6 +13,7 @@ import { navActive } from '../theme/look.js';
 import { formatHeading, formatLiveStats, useCameraState } from './cameraReadout.js';
 import { app } from '../linkpoint/app';
 import { holdControl } from './holdControl.js';
+import SplitActionChip from './SplitActionChip.jsx';
 
 // Shared opposing split frame follows CleverFerret’s LCARS correction.
 // Every screen stays inside the frame; labels/readouts stay off its bars.
@@ -185,26 +186,25 @@ export default function ConsoleFrame() {
                 dis = !!b.off;
               const bg = dis ? V.surf : lit ? V.pri : V.surf2;
               return (
-                <div
+                <SplitActionChip
                   key={k}
-                  onClick={() => {
+                  onPrimaryClick={() => {
                     if (!dis) actions.cPress(k);
                   }}
-                  role="button"
-                  tabIndex={dis ? -1 : 0}
-                  aria-label={k}
-                  aria-disabled={dis || undefined}
-                  onKeyDown={(e) => {
-                    if (dis) return;
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      actions.cPress(k);
-                    }
-                  }}
+                  primaryLabel={k}
+                  pressed={lit}
+                  disabled={dis}
                   style={{
                     position: 'relative',
                     flex: '1 0 48px',
                     minWidth: 48,
+                    display: 'flex',
+                    height: '100%',
+                  }}
+                  primaryStyle={{
+                    flex: 1,
+                    width: '100%',
+                    height: '100%',
                     display: 'flex',
                     flexDirection: 'column',
                     alignItems: 'center',
@@ -226,6 +226,45 @@ export default function ConsoleFrame() {
                         : 'none',
                     animationDelay: (i % 4) * 0.07 + 's',
                   }}
+                  onSecondaryClick={
+                    state.cEdit
+                      ? (e) => {
+                          e.stopPropagation();
+                          actions.removeDockSlot(k);
+                        }
+                      : undefined
+                  }
+                  secondaryLabel={state.cEdit ? 'Remove ' + k : undefined}
+                  secondaryMinSize={24}
+                  secondaryPadding={3}
+                  secondaryStyle={{
+                    position: 'absolute',
+                    right: 0,
+                    top: 0,
+                    zIndex: 1,
+                    background: 'transparent',
+                    border: 0,
+                  }}
+                  secondaryContent={
+                    state.cEdit ? (
+                      <span
+                        aria-hidden="true"
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          width: '18px',
+                          height: '18px',
+                          borderRadius: '9px',
+                          background: V.err,
+                          color: ink(V.err, [V.bg, V.ink]),
+                          font: '700 13px/1 ' + t.dfont,
+                        }}
+                      >
+                        &minus;
+                      </span>
+                    ) : null
+                  }
                 >
                   <Icon name={b.icon} size={19} />
                   {C.wide ? (
@@ -233,40 +272,7 @@ export default function ConsoleFrame() {
                       {b.label}
                     </span>
                   ) : null}
-                  {state.cEdit ? (
-                    <span
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        actions.removeDockSlot(k);
-                      }}
-                      role="button"
-                      tabIndex={0}
-                      aria-label={'Remove ' + k}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          actions.removeDockSlot(k);
-                        }
-                      }}
-                      style={{
-                        position: 'absolute',
-                        right: '3px',
-                        top: '3px',
-                        width: '18px',
-                        height: '18px',
-                        borderRadius: '9px',
-                        background: V.err,
-                        color: ink(V.err, [V.bg, V.ink]),
-                        font: '700 13px/18px ' + t.dfont,
-                        textAlign: 'center',
-                        cursor: 'pointer',
-                      }}
-                    >
-                      &minus;
-                    </span>
-                  ) : null}
-                </div>
+                </SplitActionChip>
               );
             })}
             {state.cEdit ? (

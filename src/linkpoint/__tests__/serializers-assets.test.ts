@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 import { describe, expect, it } from 'vitest';
 
 const { primAppearance } = createRequire(import.meta.url)('../../../core/serializers.cjs');
+const { PCode } = createRequire(import.meta.url)('@caspertech/node-metaverse');
 const ZERO = '00000000-0000-0000-0000-000000000000';
 const ID = '11111111-2222-3333-4444-555555555555';
 const uuid = (value: string) => ({ toString: () => value });
@@ -88,5 +89,26 @@ describe('inherited prim face appearance', () => {
         rotation: 0.4,
         fullBright: true,
       });
+  });
+
+  it('emits 44 AvatarTextureIndex face entries for PCode.Avatar objects and preserves sparse slots 21 through 43', () => {
+    const slot21 = '21212121-2222-3333-4444-555555555555';
+    const slot39 = '39393939-2222-3333-4444-555555555555';
+    const slot43 = '43434343-2222-3333-4444-555555555555';
+    const faces: any[] = [];
+    faces[21] = { textureID: uuid(slot21) };
+    faces[39] = { textureID: uuid(slot39) };
+    faces[43] = { textureID: uuid(slot43) };
+    const appearance = primAppearance({
+      PCode: PCode.Avatar,
+      TextureEntry: {
+        defaultTexture: { textureID: uuid(ZERO) },
+        faces,
+      },
+    });
+    expect(appearance.faceTextures).toHaveLength(44);
+    expect(appearance.faceTextures[21].textureId).toBe(slot21);
+    expect(appearance.faceTextures[39].textureId).toBe(slot39);
+    expect(appearance.faceTextures[43].textureId).toBe(slot43);
   });
 });

@@ -673,4 +673,47 @@ describe('AudioManager', () => {
     await asset(SOUND);
     expect(sources).toHaveLength(1);
   });
+
+  it('initializes cleanly when window is undefined (non-browser or torn-down jsdom)', async () => {
+    vi.stubGlobal('window', undefined);
+    const localBus = new EventEmitter();
+    const localFetch = vi.fn<(id: string) => Promise<void>>(async () => {});
+    const headlessAudio = new AudioManager({
+      on: (e, l) => localBus.on(e, l as (...a: unknown[]) => void),
+      fetchSound: localFetch,
+    });
+
+    expect(() => headlessAudio.init()).not.toThrow();
+    localBus.emit('scene:sound-event', {
+      action: 'trigger',
+      soundId: SOUND,
+      objectId: 'o',
+      ownerId: 'w',
+      position: [1, 2, 3],
+    });
+    expect(localFetch).toHaveBeenCalledWith(SOUND);
+    expect(() => headlessAudio.dispose()).not.toThrow();
+  });
+
+  it('removes window unlock listeners on dispose', () => {
+    const addSpy = vi.fn();
+    const removeSpy = vi.fn();
+    vi.stubGlobal('window', {
+      addEventListener: addSpy,
+      removeEventListener: removeSpy,
+    });
+    const localBus = new EventEmitter();
+    const localAudio = new AudioManager({
+      on: (e, l) => localBus.on(e, l as (...a: unknown[]) => void),
+    });
+
+    localAudio.init();
+    expect(addSpy).toHaveBeenCalledWith('pointerdown', expect.any(Function), { passive: true });
+    expect(addSpy).toHaveBeenCalledWith('keydown', expect.any(Function));
+
+    const handler = addSpy.mock.calls[0][1];
+    localAudio.dispose();
+    expect(removeSpy).toHaveBeenCalledWith('pointerdown', handler);
+    expect(removeSpy).toHaveBeenCalledWith('keydown', handler);
+  });
 });

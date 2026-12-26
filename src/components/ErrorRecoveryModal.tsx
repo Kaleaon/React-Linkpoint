@@ -3,6 +3,7 @@ import { useErrorRecovery } from '../context/ErrorRecoveryContext';
 import CrystalLoader from './CrystalLoader';
 import { useTheme } from '../context/ThemeContext.jsx';
 import { getErrorTranslation } from '../linkpoint/errorCatalog';
+import { liveRegionAnnouncer } from '../services/LiveRegionAnnouncer';
 
 interface ErrorRecoveryModalProps {
   onNavigateFallback?: (route: 'Chat' | 'Login') => void;
@@ -43,7 +44,7 @@ export const ErrorRecoveryModal: React.FC<ErrorRecoveryModalProps> = ({ onNaviga
 
   const translation = getErrorTranslation(activeError.code, activeError.message);
 
-  const handleCopyTelemetry = () => {
+  const handleCopyTelemetry = async () => {
     const payload = JSON.stringify(
       {
         error: activeError,
@@ -52,9 +53,16 @@ export const ErrorRecoveryModal: React.FC<ErrorRecoveryModalProps> = ({ onNaviga
       null,
       2,
     );
-    void navigator.clipboard.writeText(payload);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    try {
+      if (navigator.clipboard?.writeText) {
+        await Promise.resolve(navigator.clipboard.writeText(payload));
+      }
+      setCopied(true);
+      liveRegionAnnouncer.announce('Diagnostic telemetry copied to clipboard.', 'polite', 'status');
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      liveRegionAnnouncer.announce('Failed to copy diagnostic telemetry.', 'assertive', 'alert');
+    }
   };
 
   const handleFallback = (route: 'Chat' | 'Login') => {

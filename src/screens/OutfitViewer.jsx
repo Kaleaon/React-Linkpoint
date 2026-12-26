@@ -1403,7 +1403,6 @@ export default function OutfitViewer() {
                   color: V.ink,
                   border: `1px solid ${validationError ? V.err || '#ef4444' : V.outv}`,
                   borderRadius: V.rs,
-                  outline: 'none',
                 }}
               />
               <div

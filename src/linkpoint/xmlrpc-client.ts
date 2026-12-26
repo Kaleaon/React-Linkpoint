@@ -287,10 +287,15 @@ export class XMLRPCClient {
   }
 
   /**
-   * Generate ID0
+   * Generate persistent hashed ID0 (TPV Policy §2: deterministic per-installation MD5 hash)
    */
   static generateID0(): string {
-    return Utils.generateUUID();
+    let seed = Utils.storage.get('linkpoint_id0', null);
+    if (!seed || typeof seed !== 'string') {
+      seed = Utils.generateUUID();
+      Utils.storage.set('linkpoint_id0', seed);
+    }
+    return SparkMD5.hash(seed).toLowerCase();
   }
 
   /**

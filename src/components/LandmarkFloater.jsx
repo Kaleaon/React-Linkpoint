@@ -4,8 +4,8 @@ import { useTheme } from '../context/ThemeContext.jsx';
 import { useRlvState, RLV_STRINGS } from '../hooks/useRlvState.ts';
 import { app } from '../linkpoint/app';
 import Icon from './Icon.jsx';
-import FocusRing from './FocusRing.tsx';
-import { deskKind, deskGeometry, floaterStyle } from '../theme/deskStyle.js';
+import FloaterChrome from './FloaterChrome.tsx';
+import { deskKind, deskGeometry } from '../theme/deskStyle.js';
 import {
   MAX_LANDMARK_DESC_BYTES,
   MAX_LANDMARK_NAME_BYTES,
@@ -21,12 +21,14 @@ import {
  *   embedded?: boolean,
  *   onClose?: (() => void) | null,
  *   onCreate?: ((params: any) => Promise<any>) | null,
+ *   onOpenLayoutDialog?: ((floaterId: string, section?: string, triggerEl?: HTMLElement | null) => void) | null,
  * }} props
  */
 export default function LandmarkFloater({
   embedded = false,
   onClose: customClose = null,
   onCreate: customCreate = null,
+  onOpenLayoutDialog = null,
 }) {
   const { state, actions } = useApp();
   const { V, t, ink } = useTheme();
@@ -35,16 +37,10 @@ export default function LandmarkFloater({
 
   const kind = deskKind(t);
   const G = deskGeometry(kind);
-  const DESKTOP_TOP = G.top;
-  const DESKTOP_RAIL = G.rail;
-  const btnRadius = kind === 'default' ? V.rs : 0;
-  const btnSize = kind === 'metro' ? 24 : kind === 'sweep' ? 18 : 17;
-  const btnFont = kind === 'metro' ? '700 13px/1 ' + t.dfont : '700 11px/1 ' + t.dfont;
 
   const r = actions?.flR ? actions.flR('CreateLandmark') : { x: 340, y: 96, w: 420, h: 420 };
   const isMaximized = Boolean(state?.flMax?.CreateLandmark);
   const act = state?.screen === 'CreateLandmark';
-  const fs = floaterStyle(kind, { V, t, act, ink });
 
   const [viewport, setViewport] = useState(() => ({
     w: typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1440,
@@ -607,299 +603,33 @@ export default function LandmarkFloater({
   }
 
   return (
-    <div
+    <FloaterChrome
+      floaterId="CreateLandmark"
+      title="Create Landmark"
+      icon="map-pin"
+      active={act}
+      isMaximized={isMaximized}
+      rect={{ x: frameX, y: frameY, w: frameW, h: frameH }}
+      availW={availW}
+      minWidth={216}
+      zIndex={act ? 70 : 10 + Math.max(0, (state?.flZ || []).indexOf('CreateLandmark'))}
       role="dialog"
-      aria-modal="false"
-      aria-label="Create Landmark"
-      data-testid="landmark-floater"
-      onMouseDown={() => actions?.flFocus?.('CreateLandmark')}
-      style={{
-        position: 'absolute',
-        left: `${frameX + DESKTOP_RAIL}px`,
-        top: `${frameY + DESKTOP_TOP}px`,
-        width: `${frameW}px`,
-        height: `${frameH}px`,
-        zIndex: act ? 70 : 10 + Math.max(0, (state?.flZ || []).indexOf('CreateLandmark')),
-        display: 'flex',
-        flexDirection: 'column',
-        background: V.surf,
-        overflow: 'hidden',
-        boxSizing: 'border-box',
-        ...fs.frame,
-      }}
+      ariaModal="false"
+      ariaLabel="Create Landmark"
+      dataTestId="landmark-floater"
+      dragHandleTestId="landmark-floater-drag-handle"
+      sweepBadge={act ? 'MARK' : 'SYS'}
+      onFocus={() => actions?.flFocus?.('CreateLandmark')}
+      onStartDrag={(e) => actions?.flDrag?.('CreateLandmark', e, 'move')}
+      onMove={(dx, dy) => actions?.flMove?.('CreateLandmark', dx, dy)}
+      onSnap={(mode) => actions?.flSnap?.('CreateLandmark', mode)}
+      onMinimize={() => actions?.flToggle?.('CreateLandmark')}
+      onClose={handleClose}
+      onStartResize={(e) => actions?.flDrag?.('CreateLandmark', e, 'size')}
+      onResize={(dw, dh) => actions?.flResize?.('CreateLandmark', dw, dh)}
+      onOpenLayoutDialog={onOpenLayoutDialog}
     >
-      {/* Window Chrome Title Bar with Drag Handle */}
-      <div
-        data-testid="landmark-floater-drag-handle"
-        onMouseDown={(e) => actions?.flDrag?.('CreateLandmark', e, 'move')}
-        style={{
-          flex: 'none',
-          height: `${G.bar}px`,
-          display: 'flex',
-          alignItems: 'center',
-          gap: '7px',
-          cursor: 'move',
-          userSelect: 'none',
-          ...fs.bar,
-        }}
-      >
-        {kind === 'sweep' && (
-          <span
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              height: '100%',
-              padding: '0 8px',
-              background: act ? V.sec : V.sec2,
-              color: act ? V.bg : V.onsec,
-              borderRadius: 0,
-              font: '700 9.5px/1 ' + t.dfont,
-              letterSpacing: '.1em',
-              flex: 'none',
-              marginRight: '4px',
-            }}
-          >
-            {act ? 'MARK' : 'SYS'}
-          </span>
-        )}
-        {kind !== 'metro' && <Icon name="map-pin" size={13} />}
-
-        {/* Keyboard-accessible Move Handle */}
-        <span
-          role="separator"
-          tabIndex={0}
-          aria-roledescription="window move handle"
-          aria-label="Create Landmark move handle"
-          aria-valuenow={frameX}
-          aria-valuemin={0}
-          aria-valuemax={Math.max(0, availW - frameW)}
-          aria-orientation="horizontal"
-          onFocus={() => {
-            if (!act && actions?.flFocus) actions.flFocus('CreateLandmark');
-          }}
-          onKeyDown={(e) => {
-            const step = e.shiftKey ? 50 : 10;
-            let handled = false;
-            if (e.key === 'ArrowLeft') {
-              actions?.flMove?.('CreateLandmark', -step, 0);
-              handled = true;
-            } else if (e.key === 'ArrowRight') {
-              actions?.flMove?.('CreateLandmark', step, 0);
-              handled = true;
-            } else if (e.key === 'ArrowUp') {
-              actions?.flMove?.('CreateLandmark', 0, -step);
-              handled = true;
-            } else if (e.key === 'ArrowDown') {
-              actions?.flMove?.('CreateLandmark', 0, step);
-              handled = true;
-            }
-            if (handled) {
-              e.preventDefault();
-              e.stopPropagation();
-            }
-          }}
-          style={{
-            flex: 1,
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-            outline: 'none',
-          }}
-        >
-          Create Landmark
-        </span>
-
-        {/* Snap Left */}
-        <FocusRing ringColor={V.pri} borderRadius={btnRadius}>
-          <button
-            type="button"
-            aria-label="Snap Left"
-            title="Snap Left"
-            onClick={(e) => {
-              e.stopPropagation();
-              actions?.flSnap?.('CreateLandmark', 'left');
-            }}
-            style={{
-              width: `${btnSize}px`,
-              height: `${btnSize}px`,
-              flex: 'none',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: 0,
-              margin: 0,
-              ...fs.control,
-              font: btnFont,
-              cursor: 'pointer',
-              opacity: 0.85,
-            }}
-          >
-            &#x25E7;
-          </button>
-        </FocusRing>
-
-        {/* Snap Right */}
-        <FocusRing ringColor={V.pri} borderRadius={btnRadius}>
-          <button
-            type="button"
-            aria-label="Snap Right"
-            title="Snap Right"
-            onClick={(e) => {
-              e.stopPropagation();
-              actions?.flSnap?.('CreateLandmark', 'right');
-            }}
-            style={{
-              width: `${btnSize}px`,
-              height: `${btnSize}px`,
-              flex: 'none',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: 0,
-              margin: 0,
-              ...fs.control,
-              font: btnFont,
-              cursor: 'pointer',
-              opacity: 0.85,
-            }}
-          >
-            &#x25E8;
-          </button>
-        </FocusRing>
-
-        {/* Maximize / Restore */}
-        <FocusRing ringColor={V.pri} borderRadius={btnRadius}>
-          <button
-            type="button"
-            aria-label={isMaximized ? 'Restore' : 'Maximize'}
-            title={isMaximized ? 'Restore' : 'Maximize'}
-            onClick={(e) => {
-              e.stopPropagation();
-              actions?.flSnap?.('CreateLandmark', isMaximized ? 'restore' : 'maximize');
-            }}
-            style={{
-              width: `${btnSize}px`,
-              height: `${btnSize}px`,
-              flex: 'none',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: 0,
-              margin: 0,
-              ...fs.control,
-              font: btnFont,
-              cursor: 'pointer',
-              opacity: 0.85,
-            }}
-          >
-            {isMaximized ? '\u274F' : '\u25A1'}
-          </button>
-        </FocusRing>
-
-        {/* Minimize */}
-        <FocusRing ringColor={V.pri} borderRadius={btnRadius}>
-          <button
-            type="button"
-            aria-label="Minimize"
-            title="Minimize"
-            onClick={(e) => {
-              e.stopPropagation();
-              actions?.flToggle?.('CreateLandmark');
-            }}
-            style={{
-              width: `${btnSize}px`,
-              height: `${btnSize}px`,
-              flex: 'none',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: 0,
-              margin: 0,
-              ...fs.control,
-              font: btnFont,
-              cursor: 'pointer',
-              opacity: 0.85,
-            }}
-          >
-            &ndash;
-          </button>
-        </FocusRing>
-
-        {/* Close */}
-        <FocusRing ringColor={V.pri} borderRadius={btnRadius}>
-          <button
-            type="button"
-            aria-label="Close"
-            title="Close"
-            onClick={(e) => {
-              e.stopPropagation();
-              handleClose();
-            }}
-            style={{
-              width: `${btnSize}px`,
-              height: `${btnSize}px`,
-              flex: 'none',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: 0,
-              margin: 0,
-              ...fs.control,
-              font: btnFont,
-              cursor: 'pointer',
-              opacity: 0.85,
-            }}
-          >
-            &times;
-          </button>
-        </FocusRing>
-      </div>
-
       {bodyContent}
-
-      {/* Resize Grip */}
-      <div
-        role="separator"
-        tabIndex={0}
-        aria-roledescription="window resize grip"
-        aria-label="Create Landmark resize grip"
-        aria-valuenow={frameW}
-        aria-valuemin={216}
-        aria-valuemax={availW}
-        aria-orientation="horizontal"
-        onMouseDown={(e) => actions?.flDrag?.('CreateLandmark', e, 'size')}
-        onKeyDown={(e) => {
-          const step = e.shiftKey ? 50 : 10;
-          let handled = false;
-          if (e.key === 'ArrowRight') {
-            actions?.flResize?.('CreateLandmark', step, 0);
-            handled = true;
-          } else if (e.key === 'ArrowLeft') {
-            actions?.flResize?.('CreateLandmark', -step, 0);
-            handled = true;
-          } else if (e.key === 'ArrowDown') {
-            actions?.flResize?.('CreateLandmark', 0, step);
-            handled = true;
-          } else if (e.key === 'ArrowUp') {
-            actions?.flResize?.('CreateLandmark', 0, -step);
-            handled = true;
-          }
-          if (handled) {
-            e.preventDefault();
-            e.stopPropagation();
-          }
-        }}
-        style={{
-          position: 'absolute',
-          right: 0,
-          bottom: 0,
-          width: '14px',
-          height: '14px',
-          cursor: 'nwse-resize',
-          background: `linear-gradient(135deg, transparent 50%, ${V.outv} 50%)`,
-          opacity: 0.7,
-        }}
-      />
-    </div>
+    </FloaterChrome>
   );
 }

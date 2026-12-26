@@ -162,7 +162,6 @@ export default function ViewModeSwitcher({ compact = false, style = {} }) {
           fontWeight: 600,
           letterSpacing: '.06em',
           cursor: 'pointer',
-          opacity: isAutoActive ? 1 : 0.6,
         }}
         title="Auto-responsive (Switches layout automatically based on viewport size)"
       >

@@ -912,7 +912,7 @@ function ContactDetail({
                         ...button(false),
                         borderColor: V.err,
                         background: V.err,
-                        color: '#ffffff',
+                        color: V.onerr,
                         justifySelf: 'start',
                       }}
                       onClick={() => {
