@@ -28,7 +28,7 @@ import kotlin.math.roundToInt
 @Composable
 fun WorldScreen(host: ViewerHost) {
     val ctx = LocalContext.current.applicationContext
-    val renderer = remember { WorldRenderer(ctx, host.session, host.meshes, host.textures, host.sculpts) }
+    val renderer = remember { WorldRenderer(ctx, host.session, host.meshes, host.textures, host.sculpts, host.renderMaterials) }
     val owner = LocalLifecycleOwner.current
 
     DisposableEffect(owner) {

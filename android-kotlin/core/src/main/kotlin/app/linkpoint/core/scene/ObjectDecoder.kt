@@ -62,7 +62,7 @@ object ObjectDecoder {
             val taperX = r.u8().toByte().toInt(); val taperY = r.u8().toByte().toInt()
             val revolutions = r.u8(); val skew = r.u8().toByte().toInt()
             val profileBegin = r.u16(); val profileEnd = r.u16(); val hollow = r.u16()
-            val te = r.bin2(); r.bin1() // texture entry, texture animation
+            val te = r.bin2(); val texAnimBytes = r.bin1() // texture entry, texture animation
             r.bin2(); r.bin2()          // name values, data
             val text = r.str1(); r.bytes(4); r.str1() // text, text colour, media url
             val ps = r.bin1()
@@ -88,6 +88,8 @@ object ObjectDecoder {
                     text = text.ifEmpty { null }, particles = if (ps.isNotEmpty()) ParticleParams.parse(ps) else null,
                     updateFlags = flags,
                     sound = sound(soundId, soundGain, soundFlags, soundRadius, soundOwner),
+                    renderMaterials = ex.renderMaterials,
+                    textureAnim = if (texAnimBytes.isNotEmpty()) TextureAnim.parse(texAnimBytes) else null,
                 ),
             )
         }
@@ -166,7 +168,14 @@ object ObjectDecoder {
             val profileCurve = c.u8()
             val pb = c.u16(); val pe = c.u16(); val ph = c.u16()
             val teLen = c.u32().toInt()
-            val te = TextureEntry.parse(d, c.pos, minOf(teLen, d.size - c.pos))
+            val availTe = minOf(teLen, d.size - c.pos).coerceAtLeast(0)
+            val te = TextureEntry.parse(d, c.pos, availTe)
+            c.skip(availTe)
+            val textureAnim = if (flags and 0x40L != 0L && c.pos + TextureAnim.BLOCK_SIZE <= d.size) {
+                val ta = TextureAnim.parse(d, c.pos, TextureAnim.BLOCK_SIZE)
+                c.skip(TextureAnim.BLOCK_SIZE)
+                ta
+            } else null
             return SimObject(
                 localId = localId, fullId = fullId, parentId = parent, pcode = pcode, scale = scale, position = pos, rotation = rot,
                 params = PrimParams(
@@ -176,6 +185,7 @@ object ObjectDecoder {
                 ),
                 textures = te, sculpt = ex.sculpt, hasFlexible = ex.flexible, text = text?.ifEmpty { null },
                 particles = particles, updateFlags = updateFlags, sound = sound,
+                renderMaterials = ex.renderMaterials, textureAnim = textureAnim,
             )
         } catch (_: IndexOutOfBoundsException) {
             return null
@@ -187,24 +197,40 @@ object ObjectDecoder {
         if (id.mostSignificantBits == 0L && id.leastSignificantBits == 0L) null
         else ObjectSound(id, gain.coerceIn(0f, 1f), flags, radius.coerceAtLeast(0f), owner)
 
-    private class Extra(val sculpt: SculptInfo?, val flexible: Boolean)
+    private class Extra(val sculpt: SculptInfo?, val flexible: Boolean, val renderMaterials: Map<Int, UUID> = emptyMap())
 
     private fun parseExtra(b: ByteArray): Extra = if (b.isEmpty()) Extra(null, false) else parseExtraAt(Bytes(b))
 
     private fun parseExtraAt(c: Bytes): Extra {
         var sculpt: SculptInfo? = null
         var flexible = false
+        val renderMaterials = HashMap<Int, UUID>()
         val count = c.u8()
         repeat(count) {
             val type = c.u16()
             val len = c.u32().toInt()
+            val start = c.pos
             when (type) {
                 0x10 -> flexible = true
-                0x30, 0x60 -> if (len >= 17) { val at = c.pos; sculpt = SculptInfo(c.uuidAt(at), c.byteAt(at + 16)) }
+                0x30, 0x60 -> if (len >= 17) { sculpt = SculptInfo(c.uuidAt(start), c.byteAt(start + 16)) }
+                0x80 -> {
+                    // LLNetworkData::PARAMS_RENDER_MATERIAL: u8 count, then (u8 faceIndex, UUID materialId) pairs.
+                    if (len >= 1) {
+                        val matCount = c.byteAt(start)
+                        var p = start + 1
+                        for (i in 0 until matCount) {
+                            if (p + 17 > start + len) break
+                            val faceIdx = c.byteAt(p)
+                            val matId = c.uuidAt(p + 1)
+                            if (matId != FaceAppearance.NULL_ID) renderMaterials[faceIdx] = matId
+                            p += 17
+                        }
+                    }
+                }
             }
             c.skip(len)
         }
-        return Extra(sculpt, flexible)
+        return Extra(sculpt, flexible, renderMaterials)
     }
 
     private fun motionBlock(m: ByteArray): Pair<Vec3?, Quat?> {

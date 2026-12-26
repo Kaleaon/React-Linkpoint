@@ -10,14 +10,22 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /** GPU buffers for one face. Positions are in unit space; the entity transform scales and places them. */
-class GpuFace(val vb: VertexBuffer, val ib: IndexBuffer, val indexCount: Int, val bounds: Box, val faceIndex: Int) {
+class GpuFace(
+    val vb: VertexBuffer,
+    val ib: IndexBuffer,
+    val indexCount: Int,
+    val bounds: Box,
+    val faceIndex: Int,
+    val isRigged: Boolean = false,
+) {
     fun destroy(engine: Engine) { engine.destroyVertexBuffer(vb); engine.destroyIndexBuffer(ib) }
 }
 
 object Geometry {
     private const val STRIDE = 12 + 8 + 8 // position, tangent frame quaternion (4 x int16), uv
+    private const val SKIN_STRIDE = 4 + 16 // 4 x ubyte bone indices + 4 x float bone weights
 
-    /** Upload a face with an interleaved vertex layout of position, tangent-frame quaternion and UV. */
+    /** Upload a face with an interleaved vertex layout of position, tangent-frame quaternion and UV (plus bone indices/weights when rigged). */
     fun upload(engine: Engine, f: MeshFace): GpuFace {
         val n = f.vertexCount
         val quats = ByteBuffer.allocateDirect(n * 4 * 2).order(ByteOrder.nativeOrder())
@@ -39,14 +47,32 @@ object Geometry {
         }
         data.flip()
 
-        val vb = VertexBuffer.Builder()
-            .bufferCount(1).vertexCount(n)
+        val rigged = f.isRigged
+        val vbBuilder = VertexBuffer.Builder()
+            .bufferCount(if (rigged) 2 else 1).vertexCount(n)
             .attribute(VertexBuffer.VertexAttribute.POSITION, 0, VertexBuffer.AttributeType.FLOAT3, 0, STRIDE)
             .attribute(VertexBuffer.VertexAttribute.TANGENTS, 0, VertexBuffer.AttributeType.SHORT4, 12, STRIDE)
             .normalized(VertexBuffer.VertexAttribute.TANGENTS)
             .attribute(VertexBuffer.VertexAttribute.UV0, 0, VertexBuffer.AttributeType.FLOAT2, 20, STRIDE)
-            .build(engine)
+        if (rigged) {
+            vbBuilder
+                .attribute(VertexBuffer.VertexAttribute.BONE_INDICES, 1, VertexBuffer.AttributeType.UBYTE4, 0, SKIN_STRIDE)
+                .attribute(VertexBuffer.VertexAttribute.BONE_WEIGHTS, 1, VertexBuffer.AttributeType.FLOAT4, 4, SKIN_STRIDE)
+        }
+        val vb = vbBuilder.build(engine)
         vb.setBufferAt(engine, 0, data)
+        if (rigged) {
+            val joints = f.skinJoints!!
+            val weights = f.skinWeights!!
+            val skinBuf = ByteBuffer.allocateDirect(n * SKIN_STRIDE).order(ByteOrder.nativeOrder())
+            for (i in 0 until n) {
+                val base = i * 4
+                for (k in 0 until 4) skinBuf.put((joints[base + k].coerceIn(0, 255)).toByte())
+                for (k in 0 until 4) skinBuf.putFloat(weights[base + k])
+            }
+            skinBuf.flip()
+            vb.setBufferAt(engine, 1, skinBuf)
+        }
 
         val big = n > 65535
         val ibData = ByteBuffer.allocateDirect(f.indices.size * if (big) 4 else 2).order(ByteOrder.nativeOrder())
@@ -58,7 +84,7 @@ object Geometry {
 
         val c = floatArrayOf((minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2)
         val h = floatArrayOf(((maxX - minX) / 2).coerceAtLeast(1e-4f), ((maxY - minY) / 2).coerceAtLeast(1e-4f), ((maxZ - minZ) / 2).coerceAtLeast(1e-4f))
-        return GpuFace(vb, ib, f.indices.size, Box(c[0], c[1], c[2], h[0], h[1], h[2]), f.faceIndex)
+        return GpuFace(vb, ib, f.indices.size, Box(c[0], c[1], c[2], h[0], h[1], h[2]), f.faceIndex, rigged)
     }
 
     /** Column-major 4x4 for translate * rotate(quaternion) * scale. */

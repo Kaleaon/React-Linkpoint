@@ -118,17 +118,45 @@ class PrimVolumeTest {
     @Test fun hollowBoxHasAnInnerFace() {
         val m = PrimVolume.build(PrimParams(profileHollow = 0.5f))
         val idx = m.faces.map { it.faceIndex }
-        assertTrue(6 in idx) // inner side = m + 2
-        assertTrue(0 in idx && 5 in idx)
+        // Canonical SL face order: 0 = top, 1..4 = outer sides, 5 = inner hollow (m + 1), 6 = bottom (m + 2).
+        assertTrue(5 in idx)
+        assertTrue(0 in idx && 6 in idx)
         // Inner walls sit inside the outer ones.
-        val inner = m.faces.first { it.faceIndex == 6 }
+        val inner = m.faces.first { it.faceIndex == 5 }
         for (i in 0 until inner.vertexCount) assertTrue(abs(inner.positions[i * 3]) <= 0.25f + 1e-3f)
     }
 
     @Test fun profileCutLeavesFlatCutFaces() {
         val m = PrimVolume.build(PrimParams(profileBegin = 0f, profileEnd = 0.5f, profileCurve = 0))
         val idx = m.faces.map { it.faceIndex }
-        assertTrue(4 in idx && 5 in idx) // cut faces are numbered m + 3 and m + 4; a circle has m = 1
+        // Solid circle (m = 1): 0 = top, 1 = side, 2 = bottom, 3..4 = cut faces (m + 2, m + 3).
+        assertTrue(3 in idx && 4 in idx)
+    }
+
+    @Test fun linearPathScaleAboveOneUsesTwoMinusPathScale() {
+        val m = PrimVolume.build(PrimParams(pathScaleX = 1.5f, pathScaleY = 1.5f))
+        val bottom = m.faces.first { it.faceIndex == 5 }
+        // pathScale > 1 tapers the bottom to (2 - pathScale) = 0.5 => bottom face fits inside [-0.25, 0.25].
+        for (i in 0 until bottom.vertexCount) {
+            assertTrue(abs(bottom.positions[i * 3]) <= 0.25f + 1e-3f)
+            assertTrue(abs(bottom.positions[i * 3 + 1]) <= 0.25f + 1e-3f)
+        }
+    }
+
+    @Test fun torusUsesHoleYForTubeRadius() {
+        val thin = PrimVolume.build(PrimParams(pathCurve = 0x20, profileCurve = 0, pathScaleX = 1f, pathScaleY = 0.2f))
+        val thick = PrimVolume.build(PrimParams(pathCurve = 0x20, profileCurve = 0, pathScaleX = 1f, pathScaleY = 0.5f))
+        assertTrue("thin torus Z extent (${thin.bounds()!![5]}) should be smaller than thick (${thick.bounds()!![5]})", thin.bounds()!![5] < thick.bounds()!![5])
+    }
+
+    @Test fun hollowSphereBuildsInnerShell() {
+        val m = PrimVolume.build(PrimParams(pathCurve = 0x20, profileCurve = 5, profileHollow = 0.5f))
+        assertTrue("hollow sphere should have outer + inner faces", m.faces.size >= 2)
+        val inner = m.faces[1]
+        for (i in 0 until inner.vertexCount) {
+            val x = inner.positions[i * 3]; val y = inner.positions[i * 3 + 1]; val z = inner.positions[i * 3 + 2]
+            near(sqrt(x * x + y * y + z * z), 0.25f, 0.02f)
+        }
     }
 
     @Test fun everyProfileAndPathBuildsFiniteGeometry() {

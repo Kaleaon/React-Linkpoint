@@ -27,14 +27,24 @@ object LlMesh {
         val unknownJoints: List<String> get() = jointNames.filterNot { AvatarSkeleton.isKnown(it) }
     }
 
-    class Decoded(val lod: String, val faces: List<MeshFace>, val hasSkin: Boolean, val skin: MeshSkin? = null)
+    class Decoded(
+        val lod: String,
+        val faces: List<MeshFace>,
+        val hasSkin: Boolean,
+        val skin: MeshSkin? = null,
+        val lods: Map<String, List<MeshFace>> = mapOf(lod to faces),
+    ) {
+        fun facesForLod(requested: String): List<MeshFace> = lods[requested] ?: faces
+    }
 
-    /** Decode the best available level of detail, or the one named by [preferred]. Throws on malformed assets. */
+    /** Decode all available levels of detail (high, medium, low, lowest), selecting [preferred] or the highest available. */
     fun decode(asset: ByteArray, preferred: String? = null): Decoded {
         val header = LlsdBinary.parse(asset)
         val map = header.value.asLlsdMap() ?: throw IllegalArgumentException("Mesh header is not a map")
-        val order = if (preferred != null) listOf(preferred) + LODS else LODS
-        // A level whose block is cut off or corrupt (seen in real archives) is skipped in favour of the next one.
+        val skin = decodeSkin(asset, header.end, map["skin"].asLlsdMap())
+        val declared = map["skin"].asLlsdMap()?.let { (it["size"] as? Number)?.toInt() ?: 0 }?.let { it > 0 } ?: false
+        val order = if (preferred != null && preferred !in LODS) listOf(preferred) + LODS else LODS
+        val decodedLods = LinkedHashMap<String, List<MeshFace>>()
         var failure: Exception? = null
         for (lod in order) {
             val entry = map[lod].asLlsdMap() ?: continue
@@ -45,11 +55,13 @@ object LlMesh {
             if (offset < 0 || from + size > asset.size) { failure = failure ?: IllegalArgumentException("Mesh block is outside the asset"); continue }
             try {
                 val block = LlsdBinary.parse(inflate(asset, from, size))
-                val skin = decodeSkin(asset, header.end, map["skin"].asLlsdMap())
                 val faces = faces(block.value.asLlsdList() ?: throw IllegalArgumentException("Mesh block is not an array"), skin?.jointNames?.size ?: 0)
-                val declared = map["skin"].asLlsdMap()?.let { (it["size"] as? Number)?.toInt() ?: 0 }?.let { it > 0 } ?: false
-                return Decoded(lod, faces, declared, skin)
+                decodedLods[lod] = faces
             } catch (e: Exception) { failure = failure ?: e }
+        }
+        val selectedLod = if (preferred != null && decodedLods.containsKey(preferred)) preferred else decodedLods.keys.firstOrNull()
+        if (selectedLod != null) {
+            return Decoded(selectedLod, decodedLods.getValue(selectedLod), declared, skin, decodedLods)
         }
         failure?.let { throw it }
         throw IllegalArgumentException("Mesh has no geometry")
@@ -138,7 +150,20 @@ object LlMesh {
             val pos = FloatArray(n * 3)
             for (i in 0 until n) for (a in 0..2) pos[i * 3 + a] = min[a] + u16(posBytes, i * 6 + a * 2) / 65535f * (max[a] - min[a])
 
-            val idx = IntArray(tris.size / 2) { u16(tris, it * 2) }.filter { it < n }.let { f -> IntArray(f.size - f.size % 3) { f[it] } }
+            // Validate triangle index triples together so one out-of-range index never shifts subsequent triangles.
+            val rawCount = tris.size / 2
+            val validIdx = ArrayList<Int>(rawCount)
+            var ti = 0
+            while (ti + 2 < rawCount) {
+                val i0 = u16(tris, ti * 2)
+                val i1 = u16(tris, (ti + 1) * 2)
+                val i2 = u16(tris, (ti + 2) * 2)
+                if (i0 < n && i1 < n && i2 < n) {
+                    validIdx += i0; validIdx += i1; validIdx += i2
+                }
+                ti += 3
+            }
+            val idx = validIdx.toIntArray()
 
             val nb = m["Normal"] as? ByteArray
             val normals = if (nb != null && nb.size >= n * 6) FloatArray(n * 3) { u16(nb, it * 2) / 65535f * 2f - 1f } else computeNormals(pos, idx)
@@ -172,5 +197,72 @@ object LlMesh {
             k += 3
         }
         return n
+    }
+}
+
+/**
+ * Selects a Second Life mesh LOD (`high_lod`, `medium_lod`, `low_lod`, `lowest_lod`) from an
+ * object's projected screen area (radius / distance) with hysteresis so objects near a threshold
+ * do not flicker between LODs every frame.
+ */
+object MeshLodSelector {
+    val ORDER = listOf("high_lod", "medium_lod", "low_lod", "lowest_lod")
+    // Thresholds on normalized projected area (radius / max(distance, 0.1))^2.
+    private const val HIGH_THRESH = 0.015f
+    private const val MED_THRESH = 0.0035f
+    private const val LOW_THRESH = 0.0008f
+    private const val HYSTERESIS = 0.15f
+
+    fun projectedArea(radius: Float, distance: Float): Float {
+        val d = distance.coerceAtLeast(0.1f)
+        val r = radius.coerceAtLeast(0.01f)
+        val ratio = r / d
+        return ratio * ratio
+    }
+
+    fun select(
+        availableLods: Collection<String>,
+        radius: Float,
+        distance: Float,
+        currentLod: String? = null,
+    ): String {
+        val area = projectedArea(radius, distance)
+        val desired = when (currentLod) {
+            "high_lod" -> when {
+                area >= HIGH_THRESH * (1f - HYSTERESIS) -> "high_lod"
+                area >= MED_THRESH -> "medium_lod"
+                area >= LOW_THRESH -> "low_lod"
+                else -> "lowest_lod"
+            }
+            "medium_lod" -> when {
+                area >= HIGH_THRESH * (1f + HYSTERESIS) -> "high_lod"
+                area >= MED_THRESH * (1f - HYSTERESIS) -> "medium_lod"
+                area >= LOW_THRESH -> "low_lod"
+                else -> "lowest_lod"
+            }
+            "low_lod" -> when {
+                area >= HIGH_THRESH -> "high_lod"
+                area >= MED_THRESH * (1f + HYSTERESIS) -> "medium_lod"
+                area >= LOW_THRESH * (1f - HYSTERESIS) -> "low_lod"
+                else -> "lowest_lod"
+            }
+            "lowest_lod" -> when {
+                area >= HIGH_THRESH -> "high_lod"
+                area >= MED_THRESH -> "medium_lod"
+                area >= LOW_THRESH * (1f + HYSTERESIS) -> "low_lod"
+                else -> "lowest_lod"
+            }
+            else -> when {
+                area >= HIGH_THRESH -> "high_lod"
+                area >= MED_THRESH -> "medium_lod"
+                area >= LOW_THRESH -> "low_lod"
+                else -> "lowest_lod"
+            }
+        }
+        if (desired in availableLods) return desired
+        val idx = ORDER.indexOf(desired).coerceAtLeast(0)
+        for (i in idx downTo 0) if (ORDER[i] in availableLods) return ORDER[i]
+        for (i in idx until ORDER.size) if (ORDER[i] in availableLods) return ORDER[i]
+        return availableLods.firstOrNull() ?: "high_lod"
     }
 }

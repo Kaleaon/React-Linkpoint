@@ -1,16 +1,15 @@
-// Compiles materials/*.mat into src/linkpoint/renderer/materials/*.filamat with Filament's matc.
+// Compiles android-kotlin/materials/*.mat into android-kotlin/app/src/main/assets/materials/*.filamat with Filament's matc.
 //
-// The .filamat output is committed, so `npm run build` never needs this script or the network.
-// Run `npm run build:materials` after editing a .mat file or upgrading the `filament` package.
+// The .filamat output is committed, so builds never need this script or the network.
+// Run `npm run build:materials` after editing a .mat file or changing the pinned Android Filament version.
 //
-// matc is not on npm (the `filament` package ships only the wasm runtime), so it is taken from
-// the official release archive on GitHub, checked against a pinned SHA-256 and cached under
+// matc is taken from the official release archive on GitHub, checked against a pinned SHA-256 and cached under
 // node_modules/.cache/filament-matc. Set MATC=/path/to/matc to use a binary you already have.
-// The matc version must match the filament runtime (a package built by another version is
-// rejected at load time), so MATC_VERSION is pinned next to the `filament` dependency.
+// The matc version must match android-kotlin/gradle/libs.versions.toml (a package built by another version is
+// rejected at load time).
 //
 // Material sources may pull in shared GLSL with a line `//!include name.glsl`, resolved against
-// materials/include/. Pass --check to compile into a temp directory and fail if the committed
+// android-kotlin/materials/include/. Pass --check to compile into a temp directory and fail if the committed
 // blobs differ (matc output is deterministic for a given version).
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -19,32 +18,32 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const MATC_VERSION = '1.81.0';
+const MATC_VERSION = '1.53.4';
 const RELEASE_BASE = `https://github.com/google/filament/releases/download/v${MATC_VERSION}`;
 /** SHA-256 of each release archive, so a tampered download is never executed. */
 const ARCHIVES = {
   linux: {
     file: `filament-v${MATC_VERSION}-linux.tgz`,
-    sha256: 'ce4ee046c9ed7254448bca2a08fd25afce5481ec48d8c457391d19bfddda3a1f',
+    sha256: '7ce0242434927ef4916c58788b49ba06642fae3ec350be0704bf819eb450f8da',
     binary: 'filament/bin/matc',
   },
   darwin: {
     file: `filament-v${MATC_VERSION}-mac.tgz`,
-    sha256: 'dd4dd2db2a27b188e22aac7feb39e1dd06091c5131a42cc581cf8e6d8755cc1c',
+    sha256: 'b042bb2219b8dd8cdb6a0610dfff6bd2f861d49f88db54befe29040f1e3b0087',
     binary: 'filament/bin/matc',
   },
   win32: {
     file: `filament-v${MATC_VERSION}-windows.tgz`,
-    sha256: 'c0181617a3056501fe9c987d1de99c9f112a5b27db3f8a155821eb613b25010e',
+    sha256: '83d061cd63c11abde47b22842e09b7c4df9db4fdb34fd1d15780bc84f72251a1',
     binary: 'bin/matc.exe',
   },
 };
-/** WebGL2 runs ESSL 3.00, which is the mobile shader family at feature level 1. */
+/** Android OpenGL ES 3.0 runs ESSL 3.00, which is the mobile shader family at feature level 1. */
 const MATC_ARGS = ['--platform', 'mobile', '--api', 'opengl', '--feature-level', '1'];
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const sourceDir = path.join(root, 'materials');
-const outputDir = path.join(root, 'src', 'linkpoint', 'renderer', 'materials');
+const sourceDir = path.join(root, 'android-kotlin', 'materials');
+const outputDir = path.join(root, 'android-kotlin', 'app', 'src', 'main', 'assets', 'materials');
 const check = process.argv.includes('--check');
 
 function sha256(file) {

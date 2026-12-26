@@ -13,14 +13,15 @@ import com.google.android.filament.Texture
 import com.google.android.filament.TextureSampler
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.UUID
 import kotlin.math.sqrt
 
 /**
- * The region's ground: a 256 x 256 height grid coloured by the viewer's height-and-noise
- * composition. Detail textures are not decoded yet, so each layer shows its fallback colour.
+ * The region's ground: a dynamic (256 x 256 standard, or larger VarRegion) height grid coloured by
+ * the viewer's height-and-noise composition and region detail textures.
  */
 class TerrainRenderer(private val engine: Engine, private val scene: Scene, private val materials: Materials, private val textures: GpuTextures) {
-    private val detailApplied = BooleanArray(4)
+    private val boundDetailIds = arrayOfNulls<UUID>(4)
     private var entity = 0
     private var face: GpuFace? = null
     private var composition: Texture? = null
@@ -47,17 +48,42 @@ class TerrainRenderer(private val engine: Engine, private val scene: Scene, priv
         instance.setParameter("uAmbientColor", l.ambient[0], l.ambient[1], l.ambient[2])
     }
 
-    /** Bind the four detail textures as they finish downloading; until then each layer shows its fallback colour. */
+    /** Bind the four detail textures as they finish downloading, rebinding whenever a region change updates their UUIDs. */
     fun updateDetail(info: TerrainInfo?) {
         if (info == null) return
+        var changed = false
         for (i in 0..3) {
-            if (detailApplied[i]) continue
-            val id = info.detailTextureIds[i]
-            if (id == app.linkpoint.core.scene.FaceAppearance.NULL_ID) continue
-            val tex = textures.get(id) ?: continue
+            val id = info.detailTextureIds.getOrNull(i) ?: app.linkpoint.core.scene.FaceAppearance.NULL_ID
+            if (id == app.linkpoint.core.scene.FaceAppearance.NULL_ID) {
+                if (boundDetailIds[i] != null) {
+                    instance.setParameter("uDetail$i", materials.white, materials.sampler)
+                    boundDetailIds[i] = null
+                    changed = true
+                }
+                continue
+            }
+            if (boundDetailIds[i] == id) continue
+            val tex = textures.get(id)
+            if (tex == null) {
+                if (boundDetailIds[i] != null) {
+                    instance.setParameter("uDetail$i", materials.white, materials.sampler)
+                    boundDetailIds[i] = null
+                    changed = true
+                }
+                continue
+            }
             instance.setParameter("uDetail$i", tex.texture, materials.sampler)
-            detailApplied[i] = true
-            instance.setParameter("uDetailUse", if (detailApplied[0]) 1f else 0f, if (detailApplied[1]) 1f else 0f, if (detailApplied[2]) 1f else 0f, if (detailApplied[3]) 1f else 0f)
+            boundDetailIds[i] = id
+            changed = true
+        }
+        if (changed) {
+            instance.setParameter(
+                "uDetailUse",
+                if (boundDetailIds[0] != null) 1f else 0f,
+                if (boundDetailIds[1] != null) 1f else 0f,
+                if (boundDetailIds[2] != null) 1f else 0f,
+                if (boundDetailIds[3] != null) 1f else 0f,
+            )
         }
     }
 
@@ -67,8 +93,8 @@ class TerrainRenderer(private val engine: Engine, private val scene: Scene, priv
         if (nowNanos - lastBuild < 1_000_000_000L && !h.isComplete) return
         shownVersion = h.version; lastBuild = nowNanos
 
-        val n = Heightmap.SIZE
-        val heights = h.heights.copyOf()
+        val (n, heights) = h.snapshot()
+        instance.setParameter("uTileScale", n.toFloat() / TerrainComposition.DETAIL_TILE_METRES)
         // Composition colours.
         val values = if (info != null) {
             TerrainComposition.compose(heights, n, TerrainComposition.Params(info.startHeights, info.heightRanges, gridX * 256.0, gridY * 256.0))
@@ -81,7 +107,7 @@ class TerrainRenderer(private val engine: Engine, private val scene: Scene, priv
         composition = tex
         instance.setParameter("uComposition", tex, clampSampler)
 
-        // Mesh: one vertex per sample, normals from central differences, v = row / 255 matching the texture rows.
+        // Mesh: one vertex per sample, normals from central differences, v = row / (n - 1) matching the texture rows.
         val pos = FloatArray(n * n * 3); val nrm = FloatArray(n * n * 3); val uv = FloatArray(n * n * 2)
         for (j in 0 until n) for (i in 0 until n) {
             val k = j * n + i
@@ -108,12 +134,12 @@ class TerrainRenderer(private val engine: Engine, private val scene: Scene, priv
             .material(0, instance).culling(false).build(engine, e)
         scene.addEntity(e)
         entity = e; face = newFace
-        if (oldEntity != 0) { scene.remove(oldEntity); engine.destroyEntity(oldEntity); EntityManager.get().destroy(oldEntity) }
+        if (oldEntity != 0) { scene.removeEntity(oldEntity); engine.destroyEntity(oldEntity); EntityManager.get().destroy(oldEntity) }
         old?.destroy(engine)
     }
 
     fun destroy() {
-        if (entity != 0) { scene.remove(entity); engine.destroyEntity(entity); EntityManager.get().destroy(entity) }
+        if (entity != 0) { scene.removeEntity(entity); engine.destroyEntity(entity); EntityManager.get().destroy(entity) }
         face?.destroy(engine)
         composition?.let { engine.destroyTexture(it) }
         engine.destroyMaterialInstance(instance)

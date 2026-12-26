@@ -59,6 +59,148 @@ const UNIT_CUBE_BOUNDS = { min: [-0.5, -0.5, -0.5], max: [0.5, 0.5, 0.5] };
 /** Distance of the sun light from the origin, in metres; far enough to behave as a directional light. */
 const SUN_DISTANCE = 10000;
 
+export const MESH_LOD_ORDER = ['high_lod', 'medium_lod', 'low_lod', 'lowest_lod'] as const;
+
+export interface TextureAnimData {
+  mode: number;
+  face: number;
+  sizeX: number;
+  sizeY: number;
+  start: number;
+  length: number;
+  rate: number;
+}
+
+/**
+ * Selects a mesh LOD from the available tiers using projected angular size
+ * (radius / distance) with hysteresis to avoid thrashing at threshold boundaries.
+ */
+export function selectMeshLod(
+  available: Record<string, any> | readonly string[],
+  radius: number,
+  distance: number,
+  currentLod?: string | null,
+): string {
+  const keys = Array.isArray(available) ? available : Object.keys(available);
+  if (keys.length === 0) return 'high_lod';
+  const availSet = new Set(keys);
+  const ratio = Math.max(0.05, radius) / Math.max(0.1, distance);
+  const currentIdx = currentLod ? MESH_LOD_ORDER.indexOf(currentLod as any) : -1;
+  const targetIdx = (() => {
+    if (currentIdx === 0) {
+      if (ratio < 0.015) return 3;
+      if (ratio < 0.045) return 2;
+      if (ratio < 0.13) return 1;
+      return 0;
+    }
+    if (currentIdx === 1) {
+      if (ratio > 0.17) return 0;
+      if (ratio < 0.015) return 3;
+      if (ratio < 0.045) return 2;
+      return 1;
+    }
+    if (currentIdx === 2) {
+      if (ratio > 0.17) return 0;
+      if (ratio > 0.065) return 1;
+      if (ratio < 0.015) return 3;
+      return 2;
+    }
+    if (currentIdx === 3) {
+      if (ratio > 0.17) return 0;
+      if (ratio > 0.065) return 1;
+      if (ratio > 0.025) return 2;
+      return 3;
+    }
+    if (ratio >= 0.15) return 0;
+    if (ratio >= 0.055) return 1;
+    if (ratio >= 0.02) return 2;
+    return 3;
+  })();
+  for (let i = targetIdx; i < MESH_LOD_ORDER.length; i++) {
+    if (availSet.has(MESH_LOD_ORDER[i])) return MESH_LOD_ORDER[i];
+  }
+  for (let i = targetIdx - 1; i >= 0; i--) {
+    if (availSet.has(MESH_LOD_ORDER[i])) return MESH_LOD_ORDER[i];
+  }
+  return keys[0];
+}
+
+/**
+ * Evaluates SL llSetTextureAnim UV parameters (repeat, offset, rotation) at `timeSeconds`.
+ */
+export function evaluateTextureAnim(
+  anim: TextureAnimData | null | undefined,
+  timeSeconds: number,
+  base: { repeat: [number, number]; offset: [number, number]; rotation: number },
+  faceIndex: number,
+): { repeat: [number, number]; offset: [number, number]; rotation: number } {
+  if (!anim || (anim.mode & 0x01) === 0) return base;
+  if (anim.face >= 0 && anim.face !== faceIndex) return base;
+  const smooth = (anim.mode & 0x10) !== 0;
+  const loop = (anim.mode & 0x02) !== 0;
+  const reverse = (anim.mode & 0x04) !== 0;
+  const pingPong = (anim.mode & 0x08) !== 0;
+  const rotate = (anim.mode & 0x20) !== 0;
+  const scale = (anim.mode & 0x40) !== 0;
+
+  let t = timeSeconds * anim.rate;
+  if (reverse) t = -t;
+
+  if (rotate) {
+    let angle = anim.start + t;
+    if (anim.length > 0) {
+      const span = anim.length;
+      let phase = ((t % span) + span) % span;
+      if (pingPong) {
+        const cycle = Math.floor(Math.abs(t) / span);
+        if (cycle % 2 === 1) phase = span - phase;
+      }
+      angle = anim.start + (loop ? phase : Math.min(Math.max(t, 0), span));
+    }
+    return { repeat: base.repeat, offset: base.offset, rotation: base.rotation + angle };
+  }
+
+  if (scale) {
+    const span = anim.length > 0 ? anim.length : 1;
+    let phase = ((t % span) + span) % span;
+    if (pingPong && Math.floor(Math.abs(t) / span) % 2 === 1) phase = span - phase;
+    const s = Math.max(0.01, anim.start + (loop ? phase : Math.min(Math.max(t, 0), span)));
+    return {
+      repeat: [base.repeat[0] * s, base.repeat[1] * s],
+      offset: base.offset,
+      rotation: base.rotation,
+    };
+  }
+
+  if (smooth) {
+    const slide = anim.start + t;
+    const offsetU = base.offset[0] + (loop ? slide - Math.floor(slide) : slide);
+    return { repeat: base.repeat, offset: [offsetU, base.offset[1]], rotation: base.rotation };
+  }
+
+  const cols = Math.max(1, anim.sizeX || 1);
+  const rows = Math.max(1, anim.sizeY || 1);
+  const totalFrames = Math.max(1, Math.round(anim.length > 0 ? anim.length : cols * rows));
+  let rawFrame = Math.floor(t);
+  if (pingPong && totalFrames > 1) {
+    const period = (totalFrames - 1) * 2;
+    const m = ((rawFrame % period) + period) % period;
+    rawFrame = m < totalFrames ? m : period - m;
+  } else if (loop) {
+    rawFrame = ((rawFrame % totalFrames) + totalFrames) % totalFrames;
+  } else {
+    rawFrame = Math.min(Math.max(rawFrame, 0), totalFrames - 1);
+  }
+  const frame = Math.floor(anim.start) + rawFrame;
+  const col = ((frame % cols) + cols) % cols;
+  const row = Math.floor(frame / cols) % rows;
+  return {
+    repeat: [1 / cols, 1 / rows],
+    offset: [(col + 0.5) / cols - 0.5, 0.5 - (row + 0.5) / rows],
+    rotation: base.rotation,
+  };
+}
+
 export class Scene3D extends Utils.EventEmitter {
   public graphics: Graphics3D;
   public camera: Camera3D;
@@ -409,34 +551,70 @@ export class Scene3D extends Utils.EventEmitter {
       normals?: number[];
       texCoords?: number[];
       parts?: any[];
+      lods?: Record<
+        string,
+        {
+          vertices: number[];
+          indices: number[];
+          normals?: number[];
+          texCoords?: number[];
+          parts?: any[];
+        }
+      >;
     },
   ) {
-    const parts = geometry.parts?.length ? geometry.parts : [geometry];
-    return parts.map((part, index) => {
-      const name = `asset:${assetId}:${index}`;
-      const skin =
-        Array.isArray(part.joints) && Array.isArray(part.jointWeights)
-          ? { joints: part.joints, weights: part.jointWeights }
-          : undefined;
-      try {
-        this.graphics.createMesh(
-          name,
-          part.vertices,
-          part.indices,
-          part.normals,
-          part.texCoords,
-          undefined,
-          skin,
-        );
-        return { mesh: name, materialIndex: Number(part.materialIndex ?? index) };
-      } catch (err) {
-        console.warn(
-          `[Scene3D] Failed to register mesh ${name}, falling back to asset proxy:`,
-          err,
-        );
-        return { mesh: 'asset-proxy', materialIndex: Number(part.materialIndex ?? index) };
+    const registerParts = (
+      geom: {
+        vertices: number[];
+        indices: number[];
+        normals?: number[];
+        texCoords?: number[];
+        parts?: any[];
+      },
+      prefix: string,
+    ) => {
+      const parts = geom.parts?.length ? geom.parts : [geom];
+      return parts.map((part, index) => {
+        const name = `${prefix}:${index}`;
+        const skin =
+          Array.isArray(part.joints) && Array.isArray(part.jointWeights)
+            ? { joints: part.joints, weights: part.jointWeights }
+            : undefined;
+        try {
+          this.graphics.createMesh(
+            name,
+            part.vertices,
+            part.indices,
+            part.normals,
+            part.texCoords,
+            undefined,
+            skin,
+          );
+          return { mesh: name, materialIndex: Number(part.materialIndex ?? index) };
+        } catch (err) {
+          console.warn(
+            `[Scene3D] Failed to register mesh ${name}, falling back to asset proxy:`,
+            err,
+          );
+          return { mesh: 'asset-proxy', materialIndex: Number(part.materialIndex ?? index) };
+        }
+      });
+    };
+
+    const primary = registerParts(geometry, `asset:${assetId}`);
+    if (geometry.lods && typeof geometry.lods === 'object') {
+      const lodMap: Record<string, Array<{ mesh: string; materialIndex: number }>> = {};
+      for (const lodName of MESH_LOD_ORDER) {
+        const lodGeom = geometry.lods[lodName];
+        if (!lodGeom) continue;
+        lodMap[lodName] =
+          lodName === 'high_lod' ? primary : registerParts(lodGeom, `asset:${assetId}:${lodName}`);
       }
-    });
+      if (Object.keys(lodMap).length > 0) {
+        (primary as any).lods = lodMap;
+      }
+    }
+    return primary;
   }
 
   /** Register the faces of a generated prim volume; returns one draw per face (material index = texture-entry face). */
@@ -1036,6 +1214,10 @@ export class Scene3D extends Utils.EventEmitter {
     if (mode === 'MASK' || mode === 1) return 1;
     if (mode === 'BLEND' || mode === 2) return 2;
     if (mode !== undefined && mode !== null) return 0;
+    // Legacy SL PRIM_ALPHA_MODE: 0=NONE, 1=BLEND, 2=MASK, 3=EMISSIVE.
+    if (face?.alphaMode === 2 || face?.alphaMode === 'MASK') return 1;
+    if (face?.alphaMode === 1 || face?.alphaMode === 'BLEND') return 2;
+    if (face?.alphaMode === 0 || face?.alphaMode === 3) return 0;
     const colourAlpha = Number((face?.color ?? object.color)?.[3] ?? 1);
     const texture = object.mirrorTexture || face?.texture || object.texture;
     return colourAlpha < 0.99 || this.graphics.textureHasAlpha?.(texture) ? 2 : 0;
@@ -1415,13 +1597,40 @@ export class Scene3D extends Utils.EventEmitter {
 
     // A flexible prim draws straight until its chain has a pose (flexiSections), like any other prim.
     const isFlexi = Boolean(object.flexi && object.flexiSections);
-    const draws = object.meshes?.length ? object.meshes : [{ mesh: object.mesh, materialIndex: 0 }];
+    const lodMap = object.lodMeshes || object.meshes?.lods;
+    let draws = object.meshes?.length ? object.meshes : [{ mesh: object.mesh, materialIndex: 0 }];
+    if (lodMap && typeof lodMap === 'object' && Object.keys(lodMap).length > 1) {
+      const pos = object.position || [0, 0, 0];
+      const dx = pos[0] - this.camera.position[0];
+      const dy = pos[1] - this.camera.position[1];
+      const dz = pos[2] - this.camera.position[2];
+      const dist = Math.hypot(dx, dy, dz);
+      const scale = object.scale || [1, 1, 1];
+      const radius = Math.max(0.25, Math.max(scale[0], scale[1], scale[2]) * 0.5);
+      const selectedLod = selectMeshLod(lodMap, radius, dist, object._currentLod);
+      object._currentLod = selectedLod;
+      if (lodMap[selectedLod]?.length) draws = lodMap[selectedLod];
+    }
+    const timeSec = object.textureAnim ? this.now() : 0;
+    const skyColor = new Float32Array(this.skyClearColor.slice(0, 3) || [0.53, 0.81, 0.92]);
+    const horizonColor = new Float32Array(
+      this.atmosphere?.sky?.blueHorizon?.slice(0, 3) || this.ambientColor,
+    );
     for (const draw of draws) {
       const face = object.faces?.[draw.materialIndex];
       const pbr = face?.pbr || {};
       const alphaMode = this.faceBlendMode(object, face);
       const drawSkinned = skinned && this.graphics.isSkinnedMesh(draw.mesh);
       const programMaterial = isFlexi ? 'prim_flexible' : drawSkinned ? 'skinned' : object.material;
+      const baseUv = {
+        repeat: (face?.repeat || [1, 1]) as [number, number],
+        offset: (face?.offset || [0, 0]) as [number, number],
+        rotation: face?.rotation || 0,
+      };
+      const uv = object.textureAnim
+        ? evaluateTextureAnim(object.textureAnim, timeSec, baseUv, draw.materialIndex)
+        : baseUv;
+      const shinyNorm = face?.shiny ? Math.min(1, Number(face.shiny) / 3) : 0;
       this.graphics.drawMesh(draw.mesh, programMaterial, {
         ...(drawSkinned ? { uJointRows: object.skin } : null),
         ...(isFlexi
@@ -1438,14 +1647,18 @@ export class Scene3D extends Utils.EventEmitter {
         uLightPos: new Float32Array(light.position),
         uLightColor: new Float32Array(light.color),
         uAmbientColor: new Float32Array(this.ambientColor),
+        uSkyColor: skyColor,
+        uHorizonColor: horizonColor,
         uColor: new Float32Array(face?.color || object.color),
         uUseTexture: Boolean(
           face?.mediaTexture || object.mirrorTexture || face?.texture || object.texture,
         ),
         uTextureName: face?.mediaTexture || object.mirrorTexture || face?.texture || object.texture,
-        uTexTransform: new Float32Array([...(face?.repeat || [1, 1]), ...(face?.offset || [0, 0])]),
-        uTexRotation: face?.rotation || 0,
+        uTexTransform: new Float32Array([...uv.repeat, ...uv.offset]),
+        uTexRotation: uv.rotation,
         uUsePbr: Boolean(face?.pbr),
+        uShininess: shinyNorm,
+        uGlow: Number(face?.glow || 0),
         ...Object.fromEntries(
           ['baseColor', 'normal', 'metallicRoughness', 'emissive'].flatMap((role) => {
             const transform = pbr.textureTransforms?.[role];
@@ -1474,7 +1687,7 @@ export class Scene3D extends Utils.EventEmitter {
         uUseNormalTexture: Boolean(pbr.normalTexture),
         uUseEmissiveTexture: Boolean(pbr.emissiveTexture),
         uAlphaMode: alphaMode,
-        uAlphaCutoff: pbr.alphaCutoff ?? 0.5,
+        uAlphaCutoff: pbr.alphaCutoff ?? face?.alphaCutoff ?? 0.5,
         uDoubleSided: Boolean(pbr.doubleSided),
       });
     }

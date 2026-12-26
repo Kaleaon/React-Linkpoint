@@ -230,4 +230,124 @@ class MeshAndSceneTest {
         // Particles live 1 s and bursts come every 0.5 s: at steady state about 6 are alive.
         assertTrue("alive=${e.count}", e.count in 3..9)
     }
+
+    @Test fun invalidTriangleDropsOnlyThatTriangleNotSubsequentOnes() {
+        val sub = B().arr(1).map(3)
+            .key("Position").bin(u16s(0, 0, 0, 65535, 0, 0, 0, 65535, 0))
+            // First triangle has out-of-range vertex 99; second triangle (0, 1, 2) is valid.
+            .key("TriangleList").bin(u16s(0, 99, 2, 0, 1, 2))
+            .key("PositionDomain").map(2).key("Min").arr(3).real(-0.5).real(-0.5).real(-0.5).endArr().key("Max").arr(3).real(0.5).real(0.5).real(0.5).endArr()
+            .endMap().endMap().endArr().bytes()
+        val block = deflate(sub)
+        val header = B().map(1).key("high_lod").map(2).key("offset").int(0).key("size").int(block.size).endMap().endMap().bytes()
+        val d = LlMesh.decode(header + block)
+        assertArrayEquals(intArrayOf(0, 1, 2), d.faces.single().indices)
+    }
+
+    @Test fun meshRetainsAllFourLodsAndSelectorAppliesHysteresis() {
+        val sub = B().arr(1).map(3)
+            .key("Position").bin(u16s(0, 0, 0, 65535, 0, 0, 0, 65535, 0))
+            .key("TriangleList").bin(u16s(0, 1, 2))
+            .key("PositionDomain").map(2).key("Min").arr(3).real(-0.5).real(-0.5).real(-0.5).endArr().key("Max").arr(3).real(0.5).real(0.5).real(0.5).endArr()
+            .endMap().endMap().endArr().bytes()
+        val block = deflate(sub)
+        val header = B().map(4)
+            .key("high_lod").map(2).key("offset").int(0).key("size").int(block.size).endMap()
+            .key("medium_lod").map(2).key("offset").int(0).key("size").int(block.size).endMap()
+            .key("low_lod").map(2).key("offset").int(0).key("size").int(block.size).endMap()
+            .key("lowest_lod").map(2).key("offset").int(0).key("size").int(block.size).endMap()
+            .endMap().bytes()
+        val d = LlMesh.decode(header + block)
+        assertEquals(setOf("high_lod", "medium_lod", "low_lod", "lowest_lod"), d.lods.keys)
+        // Close -> high_lod, far -> lowest_lod.
+        assertEquals("high_lod", MeshLodSelector.select(d.lods.keys, 2f, 5f, null))
+        assertEquals("lowest_lod", MeshLodSelector.select(d.lods.keys, 1f, 200f, null))
+        // Hysteresis: at area = (1.22/10)^2 = 0.01488 (inside HIGH_THRESH +/- 15%), stays on current LOD.
+        assertEquals("high_lod", MeshLodSelector.select(d.lods.keys, 1.22f, 10f, "high_lod"))
+        assertEquals("medium_lod", MeshLodSelector.select(d.lods.keys, 1.22f, 10f, "medium_lod"))
+    }
+
+    @Test fun textureEntryDecodesBumpAndShiny() {
+        val w = WireWriter()
+        w.uuid(UUID(1, 2)).u8(0)
+        w.bytes(byteArrayOf(0, 0, 0, 0)).u8(0)
+        w.f32(1f).u8(0).f32(1f).u8(0)
+        w.u16(0).u8(0).u16(0).u8(0).u16(0).u8(0)
+        // material byte: shiny = 2 (bits 6..7), bump = 5 (bits 0..4)
+        w.u8((2 shl 6) or 5).u8(0)
+        w.u8(0).u8(0)
+        w.u8(0).u8(0)
+        val t = TextureEntry.parse(w.toByteArray())!!
+        assertEquals(2, t.face(0).shiny)
+        assertEquals(5, t.face(0).bump)
+    }
+
+    @Test fun objectDecoderDecodesTextureAnimAndPbrExtraParams() {
+        val matId = UUID(0x11223344L, 0x55667788L)
+        val pbrPayload = WireWriter().u8(1).u8(0).uuid(matId).toByteArray()
+        val extraParams = WireWriter().u8(1).u16(0x80).u32(pbrPayload.size.toLong()).bytes(pbrPayload).toByteArray()
+        val animBytes = WireWriter().u8(0x13).u8(0xFF).u8(4).u8(4).f32(0f).f32(16f).f32(2f).toByteArray()
+        val motion = WireWriter().vec3(1f, 2f, 3f).vec3(0f, 0f, 0f).vec3(0f, 0f, 0f).vec3(0f, 0f, 0f).vec3(0f, 0f, 0f).toByteArray()
+        val w = WireWriter().u64(0).u16(0).u8(1)
+        w.u32(77).u8(0).uuid(UUID(7, 77)).u32(0).u8(PCode.PRIM).u8(0).u8(0).vec3(1f, 1f, 1f).bin1(motion)
+        w.u32(0).u32(0)
+        w.u8(0x10).u8(1).u16(0).u16(0).u8(100).u8(100).u8(0).u8(0).u8(0).u8(0).u8(0).u8(0).u8(0).u8(0).u8(0).u16(0).u16(0).u16(0)
+        w.bin2(te(255)).bin1(animBytes).bin2(ByteArray(0)).bin2(ByteArray(0))
+        w.str1("").bytes(ByteArray(4)).str1("").bin1(ByteArray(0)).bin1(extraParams)
+        w.uuid(UUID(0, 0)).uuid(UUID(0, 0)).f32(0f).u8(0).f32(0f).u8(0).vec3(0f, 0f, 0f).vec3(0f, 0f, 0f)
+        val o = (ObjectDecoder.decode(Msg.ObjectUpdate, w.toByteArray()).single() as ObjectChange.Full).obj
+        assertEquals(matId, o.renderMaterials[0])
+        assertNotNull(o.textureAnim)
+        assertTrue(o.textureAnim!!.enabled)
+        assertEquals(2f, o.textureAnim!!.rate, 1e-4f)
+    }
+
+    @Test fun renderMaterialParsesGltfJson() {
+        val baseId = UUID(10, 20)
+        val ormId = UUID(30, 40)
+        val json = """
+            {
+              "images": [
+                { "uri": "$baseId" },
+                { "uri": "$ormId" }
+              ],
+              "textures": [
+                { "source": 0 },
+                { "source": 1 }
+              ],
+              "materials": [{
+                "alphaMode": "MASK",
+                "alphaCutoff": 0.4,
+                "pbrMetallicRoughness": {
+                  "baseColorFactor": [0.8, 0.7, 0.6, 1.0],
+                  "metallicFactor": 1.0,
+                  "roughnessFactor": 0.25,
+                  "baseColorTexture": { "index": 0 },
+                  "metallicRoughnessTexture": { "index": 1 }
+                }
+              }]
+            }
+        """.trimIndent().toByteArray()
+        val rm = RenderMaterial.parseGltf(json)!!
+        assertTrue(rm.isMask)
+        assertEquals(0.4f, rm.alphaCutoff, 1e-4f)
+        assertEquals(1.0f, rm.metallic, 1e-4f)
+        assertEquals(0.25f, rm.roughness, 1e-4f)
+        assertEquals(baseId, rm.baseColorTexture)
+        assertEquals(ormId, rm.metallicRoughnessTexture)
+    }
+
+    @Test fun avatarSkeletonComputesSkinningMatrices() {
+        val idMat = floatArrayOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
+        val skin = LlMesh.MeshSkin(
+            jointNames = listOf("mPelvis", "mTorso"),
+            bindShape = idMat,
+            inverseBind = listOf(idMat, idMat),
+            altInverseBind = null,
+            pelvisOffset = null,
+        )
+        val mats = AvatarSkeleton.computeSkinningMatrices(skin)
+        assertEquals(32, mats.size)
+        assertTrue(mats.all { it.isFinite() })
+    }
 }

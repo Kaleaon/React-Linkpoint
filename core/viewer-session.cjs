@@ -48,7 +48,7 @@ const { watchWind } = require('./sl-wind.cjs');
 const { watchParcelSound } = require('./sl-parcel-sound.cjs');
 const { NeighborRegions, observeEventQueue } = require('./sl-neighbors.cjs');
 const { MuteListLoader, MUTE_TYPE, sendMuteUpdate, sendMuteRemove } = require('./sl-mutelist.cjs');
-const { serializeTerrainMaterials } = require('./sl-terrain.cjs');
+const { serializeTerrainMaterials, watchRegionTerrain } = require('./sl-terrain.cjs');
 const {
   finite,
   vector,
@@ -1981,22 +1981,38 @@ class ViewerSession {
       inventoryRootId,
     };
 
-    const worldData = {
+    const buildWorldData = (targetRegion) => ({
       region: {
-        name: region?.regionName || null,
-        x: region?.xCoordinate,
-        y: region?.yCoordinate,
-        simAccess: typeof region?.simAccess === 'number' ? region.simAccess : undefined,
+        name: targetRegion?.regionName || null,
+        x: targetRegion?.xCoordinate,
+        y: targetRegion?.yCoordinate,
+        simAccess: typeof targetRegion?.simAccess === 'number' ? targetRegion.simAccess : undefined,
       },
-      environment: serializeEnvironment(region?.environment),
-      terrainMaterials: serializeTerrainMaterials(region),
-    };
-    queueMicrotask(() => this.send('world-data', worldData));
-    this.loadTerrainTextures(worldData.terrainMaterials);
-    region
-      ?.waitForTerrain?.()
-      .then(() => this.send('terrain', serializeTerrain(region)))
-      .catch(() => {});
+      environment: serializeEnvironment(targetRegion?.environment),
+      terrainMaterials: serializeTerrainMaterials(targetRegion),
+    });
+    const worldData = buildWorldData(region);
+    let initialWorldDataSent = false;
+    this.subscriptions.push(
+      watchRegionTerrain(() => this.currentRegion(), {
+        onRegionChange: (activeRegion) => {
+          const nextWorldData =
+            !initialWorldDataSent && activeRegion === region
+              ? worldData
+              : buildWorldData(activeRegion);
+          initialWorldDataSent = true;
+          if (this.identity && activeRegion?.regionName) {
+            this.identity.simName = activeRegion.regionName;
+          }
+          queueMicrotask(() => this.send('world-data', nextWorldData));
+          this.loadTerrainTextures(nextWorldData.terrainMaterials);
+        },
+        onTerrainReady: (activeRegion) => {
+          const terrainPayload = serializeTerrain(activeRegion);
+          if (terrainPayload) this.send('terrain', terrainPayload);
+        },
+      }),
+    );
 
     return {
       login: true,
