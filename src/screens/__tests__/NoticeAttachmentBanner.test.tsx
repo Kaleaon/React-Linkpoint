@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import React, { act, useState } from 'react';
 import { NoticeAttachmentBanner, NoticesScreen } from '../LiveScreens.jsx';
+import Inventory from '../Inventory.jsx';
 import { app } from '../../linkpoint/app';
 import { Utils } from '../../linkpoint/utils';
 import {
@@ -241,10 +242,17 @@ describe('NoticeAttachmentBanner CrystalLoader & AccessibleButton', () => {
     expect(acceptSpy).toHaveBeenCalledTimes(2);
   });
 
-  it('preserves landmark teleport action alongside AccessibleButton save control in NoticesScreen', async () => {
-    const teleportSpy = vi.spyOn(app.protocol, 'teleportTo').mockResolvedValue({
-      requested: { region: 'Ahern', x: 128, y: 128, z: 25 },
-      message: 'Teleporting',
+  it('accepts unsaved notice landmark to obtain assetId and dispatches teleportLandmark in NoticesScreen', async () => {
+    const LANDMARK_ASSET_UUID = '44444444-5555-6666-7777-888888888888';
+    const acceptSpy = vi.spyOn(app.protocol, 'acceptGroupNoticeAttachment').mockResolvedValue({
+      accepted: true,
+      attachmentItemId: 'item-lm-404',
+      assetId: LANDMARK_ASSET_UUID,
+    });
+    const teleportLandmarkSpy = vi.spyOn(app.protocol, 'teleportLandmark').mockResolvedValue({
+      requested: 'landmark',
+      assetId: LANDMARK_ASSET_UUID,
+      arrived: true,
     });
 
     mounted = await mountScreen(NoticesScreen);
@@ -276,6 +284,55 @@ describe('NoticeAttachmentBanner CrystalLoader & AccessibleButton', () => {
     expect(tpBtn).toBeDefined();
 
     await click(tpBtn);
-    expect(teleportSpy).toHaveBeenCalledWith('Ahern Welcome Hub');
+    expect(acceptSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'notice-lm-1',
+        groupId: 'group-4',
+        attachmentItemId: 'item-lm-404',
+      }),
+    );
+    expect(teleportLandmarkSpy).toHaveBeenCalledWith(LANDMARK_ASSET_UUID, 'Ahern Welcome Hub');
+  });
+
+  it('renders a Teleport button for landmark items (assetType === 3) in Inventory and dispatches teleportLandmark', async () => {
+    const LANDMARK_ASSET_UUID = '66666666-7777-8888-9999-aaaaaaaaaaaa';
+    const teleportLandmarkSpy = vi.spyOn(app.protocol, 'teleportLandmark').mockResolvedValue({
+      requested: 'landmark',
+      assetId: LANDMARK_ASSET_UUID,
+      arrived: true,
+    });
+
+    app.inventory.setRootFolder('inv-root-lm-test');
+    app.inventory.reconcileFolder(
+      'inv-root-lm-test',
+      [],
+      [
+        {
+          id: 'inv-item-lm-1',
+          name: 'Nautilus Harbor',
+          parent: 'inv-root-lm-test',
+          assetType: 3,
+          assetId: LANDMARK_ASSET_UUID,
+          folder: false,
+        } as any,
+      ],
+    );
+
+    localStorage.setItem('linkpoint_inventory_view_mode', 'flat');
+    mounted = await mountScreen(Inventory);
+
+    const row = [...mounted.host.querySelectorAll('button, [role="row"]')].find((el) =>
+      (el.textContent || '').includes('Nautilus Harbor'),
+    );
+    expect(row).toBeDefined();
+    await click(row);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 150));
+    });
+
+    const tpBtn = buttonByText(mounted.host, 'Teleport');
+    expect(tpBtn).toBeDefined();
+    await click(tpBtn);
+    expect(teleportLandmarkSpy).toHaveBeenCalledWith(LANDMARK_ASSET_UUID, 'Nautilus Harbor');
   });
 });

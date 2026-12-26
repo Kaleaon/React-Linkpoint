@@ -216,6 +216,10 @@ export default function SystemDialog() {
       if (!teleport.destination) return;
       if (teleport.destination.toLowerCase() === 'home') {
         app.interactions.retryHomeTeleport();
+      } else if (teleport.landmarkAssetId) {
+        void app.protocol
+          .teleportLandmark(teleport.landmarkAssetId, teleport.destination)
+          .catch(() => {});
       } else {
         void app.protocol.teleportTo(teleport.destination).catch(() => {});
       }

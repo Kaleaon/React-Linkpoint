@@ -711,19 +711,24 @@ describe('desktop session texture downloads', () => {
     expect(outfit.outfits).toEqual([{ id: 'beach', name: 'Beach day' }]);
   });
 
-  it('sends a null-landmark teleport request for teleport home, and only once the region has loaded', () => {
+  it('sends a null-landmark teleport request for teleport home, and only once the region has loaded', async () => {
     const session = new ViewerSession(() => undefined);
     const sendMessage = vi.fn();
     session.bot = {
       agent: { agentID: 'agent-1' },
       currentRegion: { circuit: { sendMessage, sessionID: 'sess-1' } },
     };
-    expect(session.teleportHome()).toEqual({ requested: 'home' });
+    const homePromise = session.teleportHome({ timeout: 2000 });
     const message = sendMessage.mock.calls[0][0];
     expect(message.Info.AgentID).toBe('agent-1');
     expect(message.Info.LandmarkID.toString()).toBe('00000000-0000-0000-0000-000000000000');
+    session.teleportWatcher.handleQueueEvents([
+      { message: 'TeleportFinish', body: { Info: [{ SimIP: '10.0.0.1', SimPort: 9000 }] } },
+    ]);
+    await expect(homePromise).resolves.toMatchObject({ requested: 'home', arrived: true });
+    session.teleportWatcher?.unsubscribe();
     session.bot = { agent: { agentID: 'agent-1' }, currentRegion: null };
-    expect(() => session.teleportHome()).toThrow(/region has loaded/);
+    await expect(session.teleportHome()).rejects.toThrow(/region has loaded/);
   });
 
   it('joins a group through the library and reports a refusal instead of claiming success', async () => {

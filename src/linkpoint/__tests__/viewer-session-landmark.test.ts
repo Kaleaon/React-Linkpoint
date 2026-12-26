@@ -382,4 +382,196 @@ describe('ViewerSession.createLandmark & InventoryManager Landmark Pipeline', ()
       expect(updatedSpy).toHaveBeenCalled();
     });
   });
+
+  describe('ViewerSession teleportLandmark, teleportHome, Teleport* streaming, and TeleportCancel', () => {
+    const AGENT_UUID = '11111111-2222-3333-4444-555555555555';
+    const SESSION_UUID = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+    const LANDMARK_UUID = '44444444-5555-6666-7777-888888888888';
+
+    it('exposes teleportLandmark and cancelTeleport in core/viewer-api.cjs METHODS', () => {
+      expect(METHODS.has('teleportLandmark')).toBe(true);
+      expect(METHODS.has('cancelTeleport')).toBe(true);
+      expect(METHODS.has('resolveDirectoryTarget')).toBe(true);
+    });
+
+    it('rejects missing, invalid, or zero UUIDs in teleportLandmark without sending a packet', async () => {
+      const mockCircuit = {
+        sessionID: new UUID(SESSION_UUID),
+        sendMessage: vi.fn(),
+        subscribeToMessages: vi.fn(() => ({ unsubscribe: vi.fn() })),
+      };
+      const session = new ViewerSession(() => undefined);
+      session.bot = {
+        agent: { agentID: new UUID(AGENT_UUID) },
+        currentRegion: { regionName: 'Ahern', circuit: mockCircuit },
+      };
+
+      await expect(session.teleportLandmark({})).rejects.toThrow(/non-zero landmark assetId/i);
+      await expect(
+        session.teleportLandmark({ assetId: '00000000-0000-0000-0000-000000000000' }),
+      ).rejects.toThrow(/non-zero landmark assetId/i);
+      await expect(session.teleportLandmark({ assetId: 'not-a-uuid' })).rejects.toThrow(
+        /non-zero landmark assetId/i,
+      );
+      expect(mockCircuit.sendMessage).not.toHaveBeenCalled();
+    });
+
+    it('streams TeleportStart/TeleportProgress/TeleportFinish, deduplicates TeleportFinish across UDP and EventQueueGet, and awaits arrival in teleportLandmark', async () => {
+      let udpHandler: ((packet: any) => void) | null = null;
+      const sentEvents: Array<{ type: string; data: any }> = [];
+      const mockCircuit = {
+        sessionID: new UUID(SESSION_UUID),
+        sendMessage: vi.fn(),
+        subscribeToMessages: vi.fn((_msgs: number[], cb: (p: any) => void) => {
+          udpHandler = cb;
+          return { unsubscribe: vi.fn() };
+        }),
+      };
+      const session = new ViewerSession((type: string, data: any) => {
+        sentEvents.push({ type, data });
+      });
+      session.bot = {
+        agent: { agentID: new UUID(AGENT_UUID) },
+        currentRegion: { regionName: 'Ahern', circuit: mockCircuit },
+      };
+
+      const tpPromise = session.teleportLandmark({ assetId: LANDMARK_UUID, timeout: 2000 });
+      expect(mockCircuit.sendMessage).toHaveBeenCalledTimes(1);
+      const [msg, flags] = mockCircuit.sendMessage.mock.calls[0];
+      expect(flags).toBe(PacketFlags.Reliable);
+      expect(msg.id).toBe(Message.TeleportLandmarkRequest);
+      expect(msg.Info.LandmarkID.toString()).toBe(LANDMARK_UUID);
+
+      // Stream UDP TeleportStart and TeleportProgress
+      udpHandler!({ message: { id: Message.TeleportStart, Info: { TeleportFlags: 0 } } });
+      udpHandler!({
+        message: {
+          id: Message.TeleportProgress,
+          Info: { TeleportFlags: 0, Message: Buffer.from('Sending to destination\0') },
+        },
+      });
+
+      // Deliver TeleportFinish via EventQueueGet AND duplicate over UDP
+      const finishPayload = {
+        SimIP: '10.0.0.42',
+        SimPort: 9000,
+        RegionHandle: '1099511628032000',
+        SeedCapability: 'http://sim.example:9000/CAPS/seed-123',
+        TeleportFlags: 0,
+      };
+      session.teleportWatcher.handleQueueEvents([
+        { message: 'TeleportFinish', body: { Info: [finishPayload] } },
+      ]);
+      udpHandler!({ message: { id: Message.TeleportFinish, Info: finishPayload } });
+
+      const result = await tpPromise;
+      expect(result).toMatchObject({
+        requested: 'landmark',
+        assetId: LANDMARK_UUID,
+        arrived: true,
+        type: 'finish',
+        simIP: '10.0.0.42',
+        simPort: 9000,
+        seedCapability: 'http://sim.example:9000/CAPS/seed-123',
+      });
+      expect(sentEvents.filter((e) => e.type === 'teleport-start')).toHaveLength(1);
+      expect(sentEvents.filter((e) => e.type === 'teleport-progress')).toHaveLength(1);
+      expect(sentEvents.filter((e) => e.type === 'teleport-finish')).toHaveLength(1);
+
+      session.teleportWatcher?.unsubscribe();
+    });
+
+    it('awaits TeleportLocal or rejects on TeleportFailed in teleportHome', async () => {
+      let udpHandler: ((packet: any) => void) | null = null;
+      const mockCircuit = {
+        sessionID: new UUID(SESSION_UUID),
+        sendMessage: vi.fn(),
+        subscribeToMessages: vi.fn((_msgs: number[], cb: (p: any) => void) => {
+          udpHandler = cb;
+          return { unsubscribe: vi.fn() };
+        }),
+      };
+      const session = new ViewerSession(() => undefined);
+      session.bot = {
+        agent: { agentID: new UUID(AGENT_UUID) },
+        currentRegion: { regionName: 'HomeSim', circuit: mockCircuit },
+      };
+
+      const homePromise = session.teleportHome({ timeout: 2000 });
+      expect(mockCircuit.sendMessage).toHaveBeenCalledTimes(1);
+      expect(mockCircuit.sendMessage.mock.calls[0][0].Info.LandmarkID.toString()).toBe(
+        '00000000-0000-0000-0000-000000000000',
+      );
+
+      let settled = false;
+      void homePromise.then(() => {
+        settled = true;
+      });
+      await Promise.resolve();
+      expect(settled).toBe(false);
+
+      udpHandler!({
+        message: {
+          id: Message.TeleportLocal,
+          Info: { Position: { x: 64, y: 128, z: 25 }, LookAt: { x: 1, y: 0, z: 0 } },
+        },
+      });
+      const homeRes = await homePromise;
+      expect(homeRes).toMatchObject({
+        requested: 'home',
+        arrived: true,
+        type: 'local',
+        position: [64, 128, 25],
+      });
+
+      const failedPromise = session.teleportHome({ timeout: 2000 });
+      udpHandler!({
+        message: {
+          id: Message.TeleportFailed,
+          Info: { Reason: Buffer.from('Home region offline\0') },
+        },
+      });
+      await expect(failedPromise).rejects.toThrow('Home region offline');
+
+      session.teleportWatcher?.unsubscribe();
+    });
+
+    it('sends TeleportCancel (Low 72) and drops stale Teleport* events after cancellation', async () => {
+      let udpHandler: ((packet: any) => void) | null = null;
+      const sentEvents: Array<{ type: string; data: any }> = [];
+      const mockCircuit = {
+        sessionID: new UUID(SESSION_UUID),
+        sendMessage: vi.fn(),
+        subscribeToMessages: vi.fn((_msgs: number[], cb: (p: any) => void) => {
+          udpHandler = cb;
+          return { unsubscribe: vi.fn() };
+        }),
+      };
+      const session = new ViewerSession((type: string, data: any) => {
+        sentEvents.push({ type, data });
+      });
+      session.bot = {
+        agent: { agentID: new UUID(AGENT_UUID) },
+        currentRegion: { regionName: 'Ahern', circuit: mockCircuit },
+      };
+
+      const tpPromise = session.teleportLandmark({ assetId: LANDMARK_UUID, timeout: 2000 });
+      const cancelRes = session.cancelTeleport();
+      expect(cancelRes).toEqual({ cancelled: true, sent: true });
+      expect(mockCircuit.sendMessage).toHaveBeenCalledTimes(2);
+      expect(mockCircuit.sendMessage.mock.calls[1][0].id).toBe(Message.TeleportCancel);
+
+      // Stale simulator packets arriving after TeleportCancel must be dropped
+      udpHandler!({ message: { id: Message.TeleportProgress, Info: { Message: 'Late packet' } } });
+      udpHandler!({
+        message: { id: Message.TeleportFailed, Info: { Reason: 'Cancelled by user' } },
+      });
+
+      const res = await tpPromise;
+      expect(res).toMatchObject({ requested: 'landmark', cancelled: true });
+      expect(sentEvents).toHaveLength(0);
+
+      session.teleportWatcher?.unsubscribe();
+    });
+  });
 });

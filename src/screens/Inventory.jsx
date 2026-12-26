@@ -748,6 +748,42 @@ export default function Inventory() {
                       : 'Properties'}
                   </span>
                 </button>
+                {Number(selected.assetType) === 3 && (
+                  <button
+                    type="button"
+                    className="sync-action-btn"
+                    onClick={() => {
+                      const assetId = selected.assetId || selected.assetID || '';
+                      void app.protocol
+                        .teleportLandmark(assetId, selected.name || 'Landmark')
+                        .catch((err) => {
+                          if (!app.interactions.teleportSession) {
+                            actions.notify(
+                              err instanceof Error ? err.message : 'Failed to teleport to landmark',
+                            );
+                          }
+                        });
+                    }}
+                    style={{
+                      width: '100%',
+                      padding: '8px 12px',
+                      background: V.pri,
+                      color: V.onpri || V.bg,
+                      border: 'none',
+                      borderRadius: V.rs,
+                      fontSize: '12px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '6px',
+                    }}
+                  >
+                    <Icon name="map-pin" size={14} />
+                    <span>Teleport</span>
+                  </button>
+                )}
                 {Number(selected.assetType) === 7 && (
                   <button
                     type="button"
