@@ -12,8 +12,17 @@ describe('SLProtocol custom grids', () => {
     });
   });
 
+  it('accepts an explicit HTTP custom grid endpoint (e.g. OpenSim) without embedded credentials', () => {
+    const protocol = new SLProtocol() as any;
+    expect(protocol.createCustomGrid('http://login.osgrid.org/')).toEqual({
+      name: 'login.osgrid.org',
+      loginUrl: 'http://login.osgrid.org/',
+    });
+  });
+
   it.each([
-    'http://login.example-grid.test/',
+    'ftp://login.example-grid.test/',
+    'javascript:alert(1)',
     'https://user:password@login.example-grid.test/',
     'not a URL',
   ])('rejects unsafe custom endpoint %s', (endpoint) => {

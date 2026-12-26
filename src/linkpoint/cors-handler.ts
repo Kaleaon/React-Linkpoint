@@ -180,15 +180,20 @@ export class CORSHandler {
 
       // 2. Browser/PWA - Try direct first (might work for some endpoints)
       if (env.type === 'pwa-installed' || env.type === 'browser') {
-        let requestUrl = url;
-        if (typeof window !== 'undefined' && requestUrl.includes(window.location.host)) {
-          requestUrl = requestUrl.replace(/^https?:/, window.location.protocol);
+        // Capability and grid URLs are opaque and must be used verbatim — never rewrite scheme.
+        const requestUrl = url;
+        let isSameOrigin = false;
+        if (typeof window !== 'undefined') {
+          if (requestUrl.startsWith('/')) {
+            isSameOrigin = true;
+          } else {
+            try {
+              isSameOrigin = new URL(requestUrl).origin === window.location.origin;
+            } catch {
+              isSameOrigin = false;
+            }
+          }
         }
-        const isSameOrigin =
-          typeof window !== 'undefined' &&
-          (requestUrl.startsWith('/') ||
-            requestUrl.startsWith(window.location.origin) ||
-            requestUrl.includes(window.location.host));
 
         // Try direct connection first
         try {
@@ -234,7 +239,11 @@ export class CORSHandler {
         console.log(`[CORS] Trying ${proxy.name} proxy: ${proxiedUrl}`);
 
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 30000); // Increased to 30s
+        const timeoutMs =
+          typeof options.timeoutMs === 'number' && options.timeoutMs > 0
+            ? options.timeoutMs
+            : 90000;
+        const timeoutId = setTimeout(() => controller.abort(), timeoutMs); // >30s for EventQueueGet long-polls
 
         const response = await fetch(proxiedUrl, {
           method: options.method || 'GET',
