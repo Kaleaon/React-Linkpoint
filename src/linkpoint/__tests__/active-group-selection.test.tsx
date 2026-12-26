@@ -51,7 +51,8 @@ describe('Active Group Selection and AgentSetGroupTitle Protocol Synchronization
 
     expect(sendMessageMock).toHaveBeenCalledTimes(2);
     const setGroupTitleMsg = sendMessageMock.mock.calls[0][0];
-    expect(setGroupTitleMsg.name).toBe('AgentSetGroupTitle');
+    expect(setGroupTitleMsg.name).toBe('GroupTitleUpdate');
+    expect(setGroupTitleMsg.id).toBe(0xffff0179 >>> 0);
     expect(setGroupTitleMsg.AgentData.GroupID.toString()).toBe(groupId);
     expect(setGroupTitleMsg.AgentData.RoleID.toString()).toBe(roleId);
 

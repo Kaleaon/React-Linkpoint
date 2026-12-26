@@ -51,6 +51,25 @@ describe('Minimum Touch Target Dimensions', () => {
     expect(closeBtn.style.justifyContent).toBe('center');
   });
 
+  it('renders desktop floater titlebar buttons and corner resize grips with minimum 24x24 dimensions', async () => {
+    const host = await mount(createElement(FloatersDesktop));
+    const moveHandle = host.querySelector<HTMLElement>('[aria-label="Local Chat move handle"]');
+    expect(moveHandle).not.toBeNull();
+    const titlebarButtons =
+      moveHandle!.parentElement!.querySelectorAll<HTMLButtonElement>('button');
+    expect(titlebarButtons.length).toBeGreaterThanOrEqual(6);
+    titlebarButtons.forEach((btn) => {
+      expect(btn.classList.contains('touch-target')).toBe(true);
+      expect(parseInt(btn.style.minWidth || '0', 10)).toBeGreaterThanOrEqual(24);
+      expect(parseInt(btn.style.minHeight || '0', 10)).toBeGreaterThanOrEqual(24);
+    });
+
+    const resizeGrip = host.querySelector<HTMLElement>('[aria-label="Local Chat resize grip"]');
+    expect(resizeGrip).not.toBeNull();
+    expect(parseInt(resizeGrip!.style.width || '0', 10)).toBeGreaterThanOrEqual(24);
+    expect(parseInt(resizeGrip!.style.height || '0', 10)).toBeGreaterThanOrEqual(24);
+  });
+
   it('renders ChipRow conversation close button with minimum 24x24 dimensions', async () => {
     const origGetIMThreads = app.chat.getIMThreads;
     app.chat.getIMThreads = () => [{ contactName: 'Jules', unreadCount: 0 } as any];
@@ -135,10 +154,10 @@ describe('Minimum Touch Target Dimensions', () => {
         );
       });
 
-      const tabs = host.querySelectorAll('[role="tab"]');
-      expect(tabs.length).toBeGreaterThan(0);
-      tabs.forEach((tab) => {
-        const el = tab as HTMLElement;
+      const navButtons = host.querySelectorAll('nav[aria-label="Bottom Navigation"] button');
+      expect(navButtons.length).toBeGreaterThan(0);
+      navButtons.forEach((btn) => {
+        const el = btn as HTMLElement;
         expect(el.classList.contains('touch-target')).toBe(true);
         expect(parseInt(el.style.minWidth || '0', 10)).toBeGreaterThanOrEqual(24);
         expect(parseInt(el.style.minHeight || '0', 10)).toBeGreaterThanOrEqual(24);

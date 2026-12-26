@@ -349,25 +349,30 @@ async function declineInventoryOffer(bot, pending, params) {
     }
   }
   const senderId = idString(offer && (offer.from || offer.fromId || offer.fromID));
+  // Official Second Life InstantMessageDialog values:
+  //   4 = InventoryOffered, 5 = InventoryAccepted, 6 = InventoryDeclined
+  //   9 = TaskInventoryOffered, 10 = TaskInventoryAccepted, 11 = TaskInventoryDeclined
+  const isTaskOffer = Boolean(offer && (offer.dialog === 9 || offer.fromTask === true));
+  const declineDialog = isTaskOffer ? 11 : 6;
 
   try {
     const cmd = commands(bot);
     if (cmd.inventory && typeof cmd.inventory.declineInventoryOffer === 'function') {
       await cmd.inventory.declineInventoryOffer(offer);
     } else if (cmd.inventory && typeof cmd.inventory.respondToInventoryOffer === 'function') {
-      await cmd.inventory.respondToInventoryOffer(offer, 10);
+      await cmd.inventory.respondToInventoryOffer(offer, declineDialog);
     } else if (cmd.comms && typeof cmd.comms.sendImprovedInstantMessage === 'function') {
       await cmd.comms.sendImprovedInstantMessage({
         to: senderId,
         recipientId: senderId,
         toAgentId: senderId,
-        dialog: 10,
+        dialog: declineDialog,
         id: idString(offer && (offer.requestID || offer.requestId || offer.id)) || '',
         message: (offer && offer.message) || '',
       });
     } else if (cmd.comms && typeof cmd.comms.sendInstantMessage === 'function' && senderId) {
       if (cmd.comms.sendInstantMessage.length >= 3) {
-        await cmd.comms.sendInstantMessage(senderId, '', 10);
+        await cmd.comms.sendInstantMessage(senderId, '', declineDialog);
       } else {
         await cmd.comms.sendInstantMessage(senderId, '');
       }

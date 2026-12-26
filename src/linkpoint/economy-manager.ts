@@ -42,12 +42,15 @@ export interface MoneyTransferParams {
   amount: number;
   transactionType?: number;
   aggregateAmount?: number;
+  aggregatePermNextOwner?: number;
+  aggregatePermInventory?: number;
   transactionFlags?: number;
   description?: string;
 }
 
 /**
- * Serializes a MoneyTransferRequest packet for L$ transfer over UDP (Message ID: 0xFFFF00FC).
+ * Serializes a MoneyTransferRequest packet for L$ transfer over UDP (Message ID: 0xFFFF0137, Low 311)
+ * following the exact Second Life message_template.msg layout.
  */
 export function serializeMoneyTransferRequest(params: MoneyTransferParams): Uint8Array {
   if (!params.agentId || !params.destinationId) {
@@ -75,12 +78,13 @@ export function serializeMoneyTransferRequest(params: MoneyTransferParams): Uint
   const descBytes = new TextEncoder().encode(descStr);
   const descLen = Math.min(descBytes.length, 255);
 
-  const totalSize = 4 + 16 + 16 + 16 + 16 + 4 + 4 + 4 + 1 + 1 + descLen;
+  // 4 (header) + 32 (AgentData) + 32 (SourceID+DestID) + 1 (Flags) + 4 (Amount) + 1 (AggregatePermNextOwner) + 1 (AggregatePermInventory) + 4 (TransactionType) + 1 (DescLen) + descLen = 80 + descLen
+  const totalSize = 4 + 75 + 1 + descLen;
   const buffer = new Uint8Array(totalSize);
   const view = new DataView(buffer.buffer);
 
-  // Low frequency Message ID 252 (0xFFFF00FC)
-  view.setUint32(0, 0xffff00fc, false);
+  // Low frequency Message ID 311 (0xFFFF0137) - MoneyTransferRequest
+  view.setUint32(0, 0xffff0137, false);
 
   let offset = 4;
   // AgentData
@@ -89,26 +93,28 @@ export function serializeMoneyTransferRequest(params: MoneyTransferParams): Uint
   buffer.set(sessionIdBytes, offset);
   offset += 16;
 
-  // MoneyData
+  // MoneyData (message_template.msg order)
   buffer.set(sourceIdBytes, offset);
   offset += 16;
   buffer.set(destIdBytes, offset);
   offset += 16;
 
-  const transType = params.transactionType ?? 5001; // 5001 = TRANS_OBJECT_PAY
-  view.setInt32(offset, transType, true);
-  offset += 4;
+  view.setUint8(offset, (params.transactionFlags ?? 0) & 0xff);
+  offset += 1;
 
   const amount = Math.floor(params.amount || 0);
   view.setInt32(offset, amount, true);
   offset += 4;
 
-  const aggregateAmount = Math.floor(params.aggregateAmount || 0);
-  view.setInt32(offset, aggregateAmount, true);
-  offset += 4;
-
-  view.setUint8(offset, params.transactionFlags ?? 0);
+  view.setUint8(offset, (params.aggregatePermNextOwner ?? 0) & 0xff);
   offset += 1;
+
+  view.setUint8(offset, (params.aggregatePermInventory ?? 0) & 0xff);
+  offset += 1;
+
+  const transType = params.transactionType ?? 5001; // 5001 = TRANS_OBJECT_PAY
+  view.setInt32(offset, transType, true);
+  offset += 4;
 
   view.setUint8(offset, descLen);
   offset += 1;
