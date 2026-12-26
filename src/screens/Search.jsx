@@ -524,7 +524,7 @@ export default function Search() {
               borderRadius: V.rs,
               border: '1px solid ' + V.err,
               background: V.err,
-              color: '#ffffff',
+              color: V.onerr,
               font: '700 10px/1 ' + t.font,
               letterSpacing: '.05em',
               cursor: 'pointer',

@@ -94,7 +94,7 @@ export default function Toggle({
           height: '18px',
           borderRadius: '9px',
           left: on === false ? '3px' : '21px',
-          background: on === false ? V.ink2 : V.pri,
+          background: on === false ? V.ink2 : V.onpriC,
           transition: 'left .18s ease',
         }}
       />
