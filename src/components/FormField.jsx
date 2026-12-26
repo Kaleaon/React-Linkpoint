@@ -102,10 +102,69 @@ function cloneControlWithAria(element, ariaProps) {
 }
 
 /**
+ * Returns ARIA error-binding attributes for associating one or more form controls
+ * with a shared validation error element ID (WCAG 2.2 SC 3.3.1, ARIA21 / ARIA19).
+ *
+ * @param {string} errorId
+ * @param {boolean} hasError
+ * @param {string} [existingDescribedBy]
+ */
+export function getErrorBindingProps(errorId, hasError, existingDescribedBy = undefined) {
+  if (!hasError) {
+    return {
+      'aria-invalid': undefined,
+      'aria-errormessage': undefined,
+      'aria-describedby': existingDescribedBy || undefined,
+    };
+  }
+  const describedBy = [existingDescribedBy, errorId].filter(Boolean).join(' ') || undefined;
+  return {
+    'aria-invalid': 'true',
+    'aria-errormessage': errorId,
+    'aria-describedby': describedBy,
+  };
+}
+
+/**
+ * Shared inline validation error alert element linked by ID from one or more inputs.
+ *
+ * @param {object} props
+ * @param {string} props.id
+ * @param {React.ReactNode} [props.error]
+ * @param {'div' | 'span' | 'p'} [props.as]
+ * @param {React.CSSProperties} [props.style]
+ * @param {string} [props['data-testid']]
+ */
+export function FormFieldError({
+  id,
+  error = undefined,
+  as: ErrorTag = 'div',
+  style = undefined,
+  'data-testid': dataTestId = undefined,
+}) {
+  const theme = useTheme();
+  const V = theme?.V || {};
+  if (!error) return null;
+
+  return (
+    <ErrorTag
+      id={id}
+      role="alert"
+      data-testid={dataTestId}
+      style={{ color: V.err || '#ff4d4d', fontSize: 12, marginTop: 2, ...style }}
+    >
+      {error}
+    </ErrorTag>
+  );
+}
+
+/**
  * @param {object} props
  * @param {React.ReactNode} [props.label]
  * @param {string} [props.aria-label]
  * @param {React.ReactNode} [props.error]
+ * @param {'div' | 'span' | 'p'} [props.errorAs]
+ * @param {string} [props.errorTestId]
  * @param {React.ReactNode} [props.helpText]
  * @param {React.ReactNode} [props.children]
  * @param {React.CSSProperties} [props.style]
@@ -114,6 +173,8 @@ export default function FormField({
   label = undefined,
   'aria-label': ariaLabel = undefined,
   error = undefined,
+  errorAs = 'div',
+  errorTestId = undefined,
   helpText = undefined,
   children = undefined,
   style = undefined,
@@ -164,13 +225,7 @@ export default function FormField({
         </small>
       ) : null}
       {hasError ? (
-        <div
-          id={errorId}
-          role="alert"
-          style={{ color: V.err || '#ff4d4d', fontSize: 12, marginTop: 2 }}
-        >
-          {error}
-        </div>
+        <FormFieldError id={errorId} error={error} as={errorAs} data-testid={errorTestId} />
       ) : null}
     </div>
   );
