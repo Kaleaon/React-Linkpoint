@@ -11,6 +11,7 @@ import { useApp } from '../context/AppContext.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
 import Icon from '../components/Icon.jsx';
 import SyncActionButton, { useBusyCoordinator } from '../components/SyncActionButton.tsx';
+import { FormFieldError, getErrorBindingProps } from '../components/FormField.jsx';
 import useGoogleEnabled from '../hooks/useGoogleEnabled.js';
 import { loadGoogle } from '../services/google.ts';
 
@@ -85,6 +86,16 @@ function NoticeCalendar() {
     return (
       <div className="honest-empty">
         <Icon name="calendar" size={30} />
+        <h2
+          style={{
+            margin: 0,
+            font: `700 13px/1.2 ${t.dfont}`,
+            letterSpacing: '.12em',
+            color: V.pri,
+          }}
+        >
+          GROUP NOTICES
+        </h2>
         <p>
           No group notices yet. When a group you belong to sends one, it appears here so you can add
           it to a calendar.
@@ -106,6 +117,16 @@ function NoticeCalendar() {
         color: V.ink,
       }}
     >
+      <h2
+        style={{
+          margin: 0,
+          font: `700 13px/1.2 ${t.dfont}`,
+          letterSpacing: '.12em',
+          color: V.pri,
+        }}
+      >
+        GROUP NOTICES
+      </h2>
       <ul
         aria-label="Group notices"
         style={{
@@ -298,6 +319,9 @@ function NoticeEditor({ notice, groupName }) {
     letterSpacing: '.08em',
   });
 
+  const timeErrorId = 'cal-time-error';
+  const timeErrorProps = getErrorBindingProps(timeErrorId, Boolean(problem));
+
   return (
     <section
       aria-label="Add notice to calendar"
@@ -314,6 +338,16 @@ function NoticeEditor({ notice, groupName }) {
         alignContent: 'start',
       }}
     >
+      <h3
+        style={{
+          margin: 0,
+          font: `700 13px/1.3 ${t.dfont}`,
+          letterSpacing: '.06em',
+          color: V.ink,
+        }}
+      >
+        {notice.subject || 'Add notice to calendar'}
+      </h3>
       <div
         style={{
           whiteSpace: 'pre-wrap',
@@ -375,6 +409,7 @@ function NoticeEditor({ notice, groupName }) {
             type="datetime-local"
             value={start}
             onChange={(event) => setStart(event.target.value)}
+            {...timeErrorProps}
             style={field}
           />
         </div>
@@ -387,15 +422,16 @@ function NoticeEditor({ notice, groupName }) {
             type="datetime-local"
             value={end}
             onChange={(event) => setEnd(event.target.value)}
+            {...timeErrorProps}
             style={field}
           />
         </div>
       </div>
-      {problem ? (
-        <div role="alert" style={{ color: V.err, font: `500 11.5px/1.4 ${t.font}` }}>
-          {problem}
-        </div>
-      ) : null}
+      <FormFieldError
+        id={timeErrorId}
+        error={problem}
+        style={{ color: V.err, font: `500 11.5px/1.4 ${t.font}`, marginTop: 0 }}
+      />
 
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <button
@@ -522,6 +558,16 @@ function GoogleEvents() {
     return (
       <div className="honest-empty">
         <Icon name="calendar" size={30} />
+        <h2
+          style={{
+            margin: 0,
+            font: `700 13px/1.2 ${t.dfont}`,
+            letterSpacing: '.12em',
+            color: V.pri,
+          }}
+        >
+          GOOGLE CALENDAR
+        </h2>
         <p>Google Calendar is off. Notices can still be saved as calendar files.</p>
         <button
           type="button"
@@ -548,6 +594,16 @@ function GoogleEvents() {
         color: V.ink,
       }}
     >
+      <h2
+        style={{
+          margin: 0,
+          font: `700 13px/1.2 ${t.dfont}`,
+          letterSpacing: '.12em',
+          color: V.pri,
+        }}
+      >
+        GOOGLE CALENDAR
+      </h2>
       <div style={{ font: `400 11.5px/1.5 ${t.font}`, color: V.ink2 }}>
         Upcoming events Linkpoint added to your Google Calendar.
       </div>

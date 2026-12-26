@@ -1,14 +1,52 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import CrystalLoader from './CrystalLoader.jsx';
 import { useErrorRecovery } from '../context/ErrorRecoveryContext';
 import { useTheme } from '../context/ThemeContext.jsx';
+import { liveRegionAnnouncer } from '../services/LiveRegionAnnouncer';
 
 export const ErrorRecoveryBanner: React.FC = () => {
   const { isOnline, isRetrying, retryQueueCount, processRetryQueue } = useErrorRecovery();
   const theme = useTheme();
   const V = theme?.V || {};
+  const lastAnnouncedRef = useRef<string>('');
+  const wasOfflineRef = useRef<boolean>(false);
 
-  if (isOnline && !isRetrying && retryQueueCount === 0) {
+  const isVisible = !isOnline || isRetrying || retryQueueCount > 0;
+  const bannerMessage = !isOnline
+    ? 'Network disconnected. Auto-reconnecting when signal restores…'
+    : `Retrying failed requests (${retryQueueCount} pending)…`;
+
+  useEffect(() => {
+    if (!isOnline) {
+      const key = `alert:${bannerMessage}`;
+      if (lastAnnouncedRef.current !== key) {
+        lastAnnouncedRef.current = key;
+        liveRegionAnnouncer.announce(bannerMessage, 'assertive', 'alert');
+      }
+      wasOfflineRef.current = true;
+      return;
+    }
+
+    if (isRetrying || retryQueueCount > 0) {
+      const key = `status:${bannerMessage}`;
+      if (lastAnnouncedRef.current !== key) {
+        lastAnnouncedRef.current = key;
+        liveRegionAnnouncer.announce(bannerMessage, 'polite', 'status');
+      }
+      wasOfflineRef.current = false;
+      return;
+    }
+
+    if (wasOfflineRef.current) {
+      wasOfflineRef.current = false;
+      lastAnnouncedRef.current = 'status:Network connection restored.';
+      liveRegionAnnouncer.announce('Network connection restored.', 'polite', 'status');
+    } else {
+      lastAnnouncedRef.current = '';
+    }
+  }, [isOnline, isRetrying, retryQueueCount, bannerMessage]);
+
+  if (!isVisible) {
     return null;
   }
 
@@ -17,8 +55,6 @@ export const ErrorRecoveryBanner: React.FC = () => {
 
   return (
     <div
-      role="status"
-      aria-live="polite"
       style={{
         width: '100%',
         backgroundColor: bannerBg,
@@ -37,11 +73,7 @@ export const ErrorRecoveryBanner: React.FC = () => {
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
         <CrystalLoader variant="inline" size={16} />
-        <span>
-          {!isOnline
-            ? 'Network disconnected. Auto-reconnecting when signal restores…'
-            : `Retrying failed requests (${retryQueueCount} pending)…`}
-        </span>
+        <span>{bannerMessage}</span>
       </div>
 
       {isOnline && retryQueueCount > 0 && (

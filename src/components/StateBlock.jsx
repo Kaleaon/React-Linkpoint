@@ -1,10 +1,11 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { useApp } from '../context/AppContext.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
 import Icon from './Icon.jsx';
 import BrandedLoader from './BrandedLoader.jsx';
 import CrystalProgressBar from './CrystalProgressBar.jsx';
 import { app } from '../linkpoint/app.ts';
+import { liveRegionAnnouncer } from '../services/LiveRegionAnnouncer';
 
 /**
  * @typedef {Object} StateBlockProps
@@ -33,8 +34,8 @@ export default function StateBlock({
   domain: propDomain = '',
   onAction = undefined,
   status: propStatus = '',
-  role = 'status',
-  ariaLive = 'polite',
+  role = undefined,
+  ariaLive = undefined,
 }) {
   const { state, actions } = useApp() || {};
   const theme = useTheme?.() || {};
@@ -42,15 +43,13 @@ export default function StateBlock({
   const t = theme?.t || { font: 'sans-serif', dfont: 'sans-serif' };
   const condPack = theme?.condPack;
   const stateBlockActive = theme?.stateBlockActive;
+  const lastAnnouncedRef = useRef('');
 
   // Determine if this is a standalone/prop-driven instance or screen theme-driven
   const isPropDriven = Boolean(
     propTitle || propBody || propIcon || propBtn || propStatus || propDomain,
   );
-
-  if (!isPropDriven && (!stateBlockActive || !condPack)) {
-    return null;
-  }
+  const isVisible = isPropDriven || Boolean(stateBlockActive && condPack);
 
   const effectiveStatus =
     propStatus ||
@@ -70,6 +69,29 @@ export default function StateBlock({
       : isError
         ? 'Request failed. Please try again.'
         : 'No data records found.');
+
+  useEffect(() => {
+    if (!isVisible) {
+      lastAnnouncedRef.current = '';
+      return;
+    }
+    const text = [title, body].filter(Boolean).join('. ').trim();
+    if (!text) return;
+    const channel = isError ? 'alert' : 'status';
+    const priority = isError ? 'assertive' : 'polite';
+    const key = `${channel}:${text}`;
+    if (lastAnnouncedRef.current !== key) {
+      lastAnnouncedRef.current = key;
+      liveRegionAnnouncer.announce(text, priority, channel);
+    }
+  }, [isVisible, isError, title, body]);
+
+  if (!isVisible) {
+    return null;
+  }
+
+  const effectiveRole = role ?? (isError ? 'alert' : 'status');
+  const effectiveAriaLive = ariaLive ?? (isError ? 'assertive' : 'polite');
   const icon = propIcon || condPack?.icon || (isError ? 'plug-zap' : 'inbox');
   const btn =
     propBtn ||
@@ -125,8 +147,8 @@ export default function StateBlock({
 
   return (
     <div
-      role={role}
-      aria-live={ariaLive}
+      role={effectiveRole}
+      aria-live={effectiveAriaLive}
       data-testid="state-block"
       style={{
         flex: 1,

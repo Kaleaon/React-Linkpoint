@@ -7,6 +7,7 @@ import Icon from './Icon.jsx';
 import TeleportCrystalHero from './TeleportCrystalHero.jsx';
 import CrystalProgressBar from './CrystalProgressBar.jsx';
 import TouchTarget from './TouchTarget';
+import { liveRegionAnnouncer } from '../services/LiveRegionAnnouncer';
 
 // Ported from the `dialog` computation + its <sc-if> block — the 6 SL
 // "system moment" sheets (llDialog, Permissions, Inventory offer, Teleport
@@ -24,6 +25,8 @@ export default function SystemDialog() {
   const heroRef = useRef(null);
   const milestoneRefs = useRef({});
   const dialogRafIdRef = useRef(null);
+  const lastAnnouncedStageRef = useRef('');
+  const lastAnnouncedFailureRef = useRef('');
 
   useEffect(() => {
     const milestoneReached = (p) => (p >= 90 ? 4 : p >= 65 ? 3 : p >= 40 ? 2 : p >= 15 ? 1 : 0);
@@ -59,7 +62,12 @@ export default function SystemDialog() {
     const handleTick = (data) => {
       if (!data) return;
       const pct = Math.min(100, Math.max(0, data.stepPercent ?? data.percent ?? 0));
-      const statusText = data.statusText || '';
+      const statusText = (data.statusText || '').trim();
+
+      if (statusText && data.phase !== 'failed' && lastAnnouncedStageRef.current !== statusText) {
+        lastAnnouncedStageRef.current = statusText;
+        liveRegionAnnouncer.announce(statusText, 'polite', 'status');
+      }
 
       if (dialogRafIdRef.current) {
         cancelAnimationFrame(dialogRafIdRef.current);
@@ -107,6 +115,32 @@ export default function SystemDialog() {
       }
     };
   }, [V]);
+
+  useEffect(() => {
+    if (!teleport) {
+      lastAnnouncedStageRef.current = '';
+      lastAnnouncedFailureRef.current = '';
+      return;
+    }
+
+    if (teleport.phase === 'failed') {
+      const failureText = teleport.error
+        ? `Teleport failed: ${teleport.error}`
+        : 'Teleport failed.';
+      if (lastAnnouncedFailureRef.current !== failureText) {
+        lastAnnouncedFailureRef.current = failureText;
+        liveRegionAnnouncer.announce(failureText, 'assertive', 'alert');
+      }
+      return;
+    }
+
+    lastAnnouncedFailureRef.current = '';
+    const stageLabel = (teleport.statusText || 'Teleport in progress...').trim();
+    if (stageLabel && lastAnnouncedStageRef.current !== stageLabel) {
+      lastAnnouncedStageRef.current = stageLabel;
+      liveRegionAnnouncer.announce(stageLabel, 'polite', 'status');
+    }
+  }, [teleport]);
 
   const dlg = state.dialog && DIALOGS[state.dialog];
 

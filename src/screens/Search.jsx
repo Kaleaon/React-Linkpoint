@@ -9,6 +9,7 @@ import FormField from '../components/FormField.jsx';
 import CrystalLoader from '../components/CrystalLoader.jsx';
 import SegmentedTabs from '../components/SegmentedTabs.jsx';
 import TouchTarget from '../components/TouchTarget.tsx';
+import StatusMessage from '../components/StatusMessage.jsx';
 
 const TABS = [
   { id: 'PEOPLE', category: 'people', label: 'People', icon: 'users' },
@@ -302,9 +303,16 @@ export default function Search() {
           <Icon name="chevron-left" size={22} aria-hidden="true" />
         </TouchTarget>
         <div>
-          <div style={{ font: '700 18px/1 ' + t.dfont, letterSpacing: '.16em', color: V.pri }}>
+          <h2
+            style={{
+              margin: 0,
+              font: '700 18px/1 ' + t.dfont,
+              letterSpacing: '.16em',
+              color: V.pri,
+            }}
+          >
             GRID DIRECTORY
-          </div>
+          </h2>
           <div style={{ font: '400 10.5px/1.3 ' + t.font, color: V.ink2, marginTop: '2px' }}>
             &gt; search residents, groups, or locations grid-wide
           </div>
@@ -538,7 +546,9 @@ export default function Search() {
 
       {/* Loading Indicator */}
       {loading ? (
-        <div
+        <StatusMessage
+          channel="status"
+          announcement="Searching Second Life grid directory..."
           style={{
             padding: '12px 16px',
             textAlign: 'center',
@@ -552,7 +562,7 @@ export default function Search() {
         >
           <CrystalLoader size={16} variant="inline" />
           <span>Searching Second Life grid directory...</span>
-        </div>
+        </StatusMessage>
       ) : null}
 
       {/* Results Content */}
@@ -573,8 +583,9 @@ export default function Search() {
             {/* Local Contacts Section (Friends & Nearby) */}
             {(matchedFriends.length > 0 || matchedNearby.length > 0) && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <div
+                <h3
                   style={{
+                    margin: 0,
                     font: '700 10px/1 ' + t.font,
                     color: V.ink2,
                     letterSpacing: '.12em',
@@ -582,7 +593,7 @@ export default function Search() {
                   }}
                 >
                   LOCAL CONTACTS &amp; NEARBY
-                </div>
+                </h3>
                 {matchedFriends.map((f) => {
                   const isOnline = f.onlineStatus === 'online';
                   return (
@@ -674,9 +685,16 @@ export default function Search() {
               <div
                 style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '6px' }}
               >
-                <div style={{ font: '700 10px/1 ' + t.font, color: V.pri, letterSpacing: '.12em' }}>
+                <h3
+                  style={{
+                    margin: 0,
+                    font: '700 10px/1 ' + t.font,
+                    color: V.pri,
+                    letterSpacing: '.12em',
+                  }}
+                >
                   GRID DIRECTORY RESULTS
-                </div>
+                </h3>
                 {serverPeopleResults.map((item) => {
                   const dName = item.displayName || item.name || 'Resident';
                   const uName = item.username ? `@${item.username}` : item.name || '';
@@ -730,7 +748,13 @@ export default function Search() {
             matchedNearby.length === 0 &&
             serverPeopleResults.length === 0 &&
             !loading ? (
-              <div
+              <StatusMessage
+                channel="status"
+                announcement={
+                  query.length < 2
+                    ? 'Type at least 2 characters to search residents grid-wide'
+                    : `No residents match ${state.searchQuery}`
+                }
                 style={{
                   padding: '40px 0',
                   textAlign: 'center',
@@ -741,7 +765,7 @@ export default function Search() {
                 {query.length < 2
                   ? '> type at least 2 characters to search residents grid-wide'
                   : `> no residents match “${state.searchQuery}”`}
-              </div>
+              </StatusMessage>
             ) : null}
           </>
         ) : null}
@@ -785,7 +809,13 @@ export default function Search() {
               );
             })}
             {serverResults.length === 0 && !loading ? (
-              <div
+              <StatusMessage
+                channel="status"
+                announcement={
+                  query.length < 2
+                    ? 'Type at least 2 characters to search grid events'
+                    : `No grid events match ${state.searchQuery}`
+                }
                 style={{
                   padding: '40px 0',
                   textAlign: 'center',
@@ -796,7 +826,7 @@ export default function Search() {
                 {query.length < 2
                   ? '> type at least 2 characters to search grid events'
                   : `> no grid events match “${state.searchQuery}”`}
-              </div>
+              </StatusMessage>
             ) : null}
           </>
         ) : null}
@@ -832,7 +862,13 @@ export default function Search() {
               </div>
             ))}
             {serverResults.length === 0 && !loading ? (
-              <div
+              <StatusMessage
+                channel="status"
+                announcement={
+                  query.length < 2
+                    ? 'Type at least 2 characters to search classified listings'
+                    : `No classifieds match ${state.searchQuery}`
+                }
                 style={{
                   padding: '40px 0',
                   textAlign: 'center',
@@ -843,7 +879,7 @@ export default function Search() {
                 {query.length < 2
                   ? '> type at least 2 characters to search classified listings'
                   : `> no classifieds match “${state.searchQuery}”`}
-              </div>
+              </StatusMessage>
             ) : null}
           </>
         ) : null}
@@ -879,7 +915,13 @@ export default function Search() {
               </div>
             ))}
             {serverResults.length === 0 && !loading ? (
-              <div
+              <StatusMessage
+                channel="status"
+                announcement={
+                  query.length < 2
+                    ? 'Type at least 2 characters to search groups'
+                    : `No groups match ${state.searchQuery}`
+                }
                 style={{
                   padding: '40px 0',
                   textAlign: 'center',
@@ -890,7 +932,7 @@ export default function Search() {
                 {query.length < 2
                   ? '> type at least 2 characters to search groups'
                   : `> no groups match “${state.searchQuery}”`}
-              </div>
+              </StatusMessage>
             ) : null}
           </>
         ) : null}
@@ -927,7 +969,13 @@ export default function Search() {
               </div>
             ))}
             {serverResults.length === 0 && !loading ? (
-              <div
+              <StatusMessage
+                channel="status"
+                announcement={
+                  query.length < 2
+                    ? 'Type at least 2 characters to search places'
+                    : `No places match ${state.searchQuery}`
+                }
                 style={{
                   padding: '40px 0',
                   textAlign: 'center',
@@ -938,7 +986,7 @@ export default function Search() {
                 {query.length < 2
                   ? '> type at least 2 characters to search places'
                   : `> no places match “${state.searchQuery}”`}
-              </div>
+              </StatusMessage>
             ) : null}
           </>
         ) : null}
