@@ -39,6 +39,16 @@ export default function Radar() {
   const [longPressMenuId, setLongPressMenuId] = useState(null);
   const holdTimerRef = useRef(null);
   const longPressFiredRef = useRef(false);
+  const modToggleRefs = useRef(new Map());
+
+  useEffect(() => {
+    return () => {
+      if (holdTimerRef.current) {
+        clearTimeout(holdTimerRef.current);
+        holdTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Live simulator updates
   const [liveObjects, setLiveObjects] = useState(() => [...(app.world?.objects || [])]);
@@ -223,19 +233,41 @@ export default function Radar() {
     });
   }, [activeMode, peopleList, itemsList, itemSubFilter, searchQuery, sortBy]);
 
-  // Touch & Long-press handlers
+  // Touch, Long-press & Moderator disclosure handlers
+  const clearHoldTimer = () => {
+    if (holdTimerRef.current) {
+      clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    longPressFiredRef.current = false;
+  };
+
   const handleItemTap = (id) => {
     if (longPressFiredRef.current) {
       longPressFiredRef.current = false;
       return;
     }
+    clearHoldTimer();
     setSelectedId((cur) => (cur === id ? null : id));
     setLongPressMenuId(null);
   };
 
+  const handleModeratorToggle = (id) => {
+    clearHoldTimer();
+    setSelectedId(null);
+    setLongPressMenuId((cur) => (cur === id ? null : id));
+  };
+
+  const closeModeratorMenu = (id) => {
+    clearHoldTimer();
+    setLongPressMenuId(null);
+    modToggleRefs.current.get(id)?.focus();
+  };
+
   const handleTouchStart = (id) => {
-    longPressFiredRef.current = false;
+    clearHoldTimer();
     holdTimerRef.current = setTimeout(() => {
+      holdTimerRef.current = null;
       longPressFiredRef.current = true;
       setLongPressMenuId(id);
       setSelectedId(null);
@@ -450,86 +482,94 @@ export default function Radar() {
           </h2>
 
           {/* ALL ITEMS */}
-          <button
-            onClick={() => setItemSubFilter('all')}
-            style={{
-              padding: '4px 10px',
-              borderRadius: '999px',
-              border: '1px solid ' + (itemSubFilter === 'all' ? V.pri : V.outv),
-              background: itemSubFilter === 'all' ? V.priC : 'transparent',
-              color: itemSubFilter === 'all' ? V.onpriC : V.ink,
-              font: '600 10.5px/1 ' + t.font,
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '5px',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            <span>All Items</span>
-            <span style={{ opacity: 0.8, fontSize: '9px' }}>({itemsList.length})</span>
-          </button>
+          <FocusRing ringColor={V.pri} ringOffset={0} borderRadius="999px">
+            <TouchTarget
+              type="button"
+              minSize={24}
+              padding="4px 10px"
+              aria-pressed={itemSubFilter === 'all'}
+              onClick={() => setItemSubFilter('all')}
+              style={{
+                borderRadius: '999px',
+                border: '1px solid ' + (itemSubFilter === 'all' ? V.pri : V.outv),
+                background: itemSubFilter === 'all' ? V.priC : 'transparent',
+                color: itemSubFilter === 'all' ? V.onpriC : V.ink,
+                font: '600 10.5px/1 ' + t.font,
+                gap: '5px',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <span>All Items</span>
+              <span style={{ opacity: 0.8, fontSize: '9px' }}>({itemsList.length})</span>
+            </TouchTarget>
+          </FocusRing>
 
           {/* IN SIM DISTINCTION */}
-          <button
-            onClick={() => setItemSubFilter('in_sim')}
-            style={{
-              padding: '4px 10px',
-              borderRadius: '999px',
-              border: '1px solid ' + (itemSubFilter === 'in_sim' ? V.ok : V.outv),
-              background: itemSubFilter === 'in_sim' ? 'rgba(34, 197, 94, 0.18)' : 'transparent',
-              color: itemSubFilter === 'in_sim' ? V.ok : V.ink,
-              font: '700 10.5px/1 ' + t.font,
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '5px',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            <span
+          <FocusRing ringColor={V.pri} ringOffset={0} borderRadius="999px">
+            <TouchTarget
+              type="button"
+              minSize={24}
+              padding="4px 10px"
+              aria-pressed={itemSubFilter === 'in_sim'}
+              onClick={() => setItemSubFilter('in_sim')}
               style={{
-                width: '7px',
-                height: '7px',
-                borderRadius: '50%',
-                background: V.ok,
-                display: 'inline-block',
+                borderRadius: '999px',
+                border: '1px solid ' + (itemSubFilter === 'in_sim' ? V.ok : V.outv),
+                background: itemSubFilter === 'in_sim' ? 'rgba(34, 197, 94, 0.18)' : 'transparent',
+                color: itemSubFilter === 'in_sim' ? V.ok : V.ink,
+                font: '700 10.5px/1 ' + t.font,
+                gap: '5px',
+                whiteSpace: 'nowrap',
               }}
-            />
-            <span>IN SIM (Rezzed)</span>
-            <span style={{ opacity: 0.8, fontSize: '9px' }}>({inSimCount})</span>
-          </button>
+            >
+              <span
+                aria-hidden="true"
+                style={{
+                  width: '7px',
+                  height: '7px',
+                  borderRadius: '50%',
+                  background: V.ok,
+                  display: 'inline-block',
+                }}
+              />
+              <span>IN SIM (Rezzed)</span>
+              <span style={{ opacity: 0.8, fontSize: '9px' }}>({inSimCount})</span>
+            </TouchTarget>
+          </FocusRing>
 
           {/* ON-AVATAR DISTINCTION */}
-          <button
-            onClick={() => setItemSubFilter('on_avatar')}
-            style={{
-              padding: '4px 10px',
-              borderRadius: '999px',
-              border: '1px solid ' + (itemSubFilter === 'on_avatar' ? V.sec2 : V.outv),
-              background:
-                itemSubFilter === 'on_avatar' ? 'rgba(168, 85, 247, 0.18)' : 'transparent',
-              color: itemSubFilter === 'on_avatar' ? V.sec2 : V.ink,
-              font: '700 10.5px/1 ' + t.font,
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '5px',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            <span
+          <FocusRing ringColor={V.pri} ringOffset={0} borderRadius="999px">
+            <TouchTarget
+              type="button"
+              minSize={24}
+              padding="4px 10px"
+              aria-pressed={itemSubFilter === 'on_avatar'}
+              onClick={() => setItemSubFilter('on_avatar')}
               style={{
-                width: '7px',
-                height: '7px',
-                borderRadius: '50%',
-                background: V.sec2,
-                display: 'inline-block',
+                borderRadius: '999px',
+                border: '1px solid ' + (itemSubFilter === 'on_avatar' ? V.sec2 : V.outv),
+                background:
+                  itemSubFilter === 'on_avatar' ? 'rgba(168, 85, 247, 0.18)' : 'transparent',
+                color: itemSubFilter === 'on_avatar' ? V.sec2 : V.ink,
+                font: '700 10.5px/1 ' + t.font,
+                gap: '5px',
+                whiteSpace: 'nowrap',
               }}
-            />
-            <span>ON-AVATAR (Worn / HUDs)</span>
-            <span style={{ opacity: 0.8, fontSize: '9px' }}>({onAvatarCount})</span>
-          </button>
+            >
+              <span
+                aria-hidden="true"
+                style={{
+                  width: '7px',
+                  height: '7px',
+                  borderRadius: '50%',
+                  background: V.sec2,
+                  display: 'inline-block',
+                }}
+              />
+              <span>ON-AVATAR (Worn / HUDs)</span>
+              <span style={{ opacity: 0.8, fontSize: '9px' }}>({onAvatarCount})</span>
+            </TouchTarget>
+          </FocusRing>
 
           {/* Grouping toggle */}
           <div
@@ -541,22 +581,26 @@ export default function Radar() {
               flex: 'none',
             }}
           >
-            <button
-              onClick={() => setGroupByType((g) => !g)}
-              title="Toggle Grouped View"
-              style={{
-                padding: '3px 8px',
-                borderRadius: V.rs,
-                border: '1px solid ' + (groupByType ? V.pri : V.outv),
-                background: groupByType ? V.priC : 'transparent',
-                color: groupByType ? V.pri : V.ink2,
-                fontSize: '10px',
-                fontFamily: t.dfont,
-                cursor: 'pointer',
-              }}
-            >
-              {groupByType ? 'GROUPED' : 'FLAT'}
-            </button>
+            <FocusRing ringColor={V.pri} ringOffset={0} borderRadius={V.rs}>
+              <TouchTarget
+                type="button"
+                minSize={24}
+                padding="4px 8px"
+                aria-pressed={groupByType}
+                onClick={() => setGroupByType((g) => !g)}
+                title="Toggle Grouped View"
+                style={{
+                  borderRadius: V.rs,
+                  border: '1px solid ' + (groupByType ? V.pri : V.outv),
+                  background: groupByType ? V.priC : 'transparent',
+                  color: groupByType ? V.pri : V.ink2,
+                  fontSize: '10px',
+                  fontFamily: t.dfont,
+                }}
+              >
+                {groupByType ? 'GROUPED' : 'FLAT'}
+              </TouchTarget>
+            </FocusRing>
           </div>
         </div>
       )}
@@ -672,30 +716,41 @@ export default function Radar() {
         </select>
 
         {/* Toggle Radar Scope Visibility */}
-        <button
-          onClick={() => setShowScope((s) => !s)}
-          title={showScope ? 'Collapse Radar Scope' : 'Expand Radar Scope'}
-          style={{
-            flex: 'none',
-            width: '28px',
-            height: '28px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            border: '1px solid ' + V.outv,
-            borderRadius: V.rs,
-            background: showScope ? V.surf : 'transparent',
-            color: showScope ? V.pri : V.ink2,
-            cursor: 'pointer',
-          }}
-        >
-          <Icon name="radar" size={15} />
-        </button>
+        <FocusRing ringColor={V.pri} ringOffset={0} borderRadius={V.rs}>
+          <TouchTarget
+            type="button"
+            minSize={24}
+            padding={0}
+            onClick={() => setShowScope((s) => !s)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setShowScope((s) => !s);
+              }
+            }}
+            aria-label={showScope ? 'Collapse Radar Scope' : 'Expand Radar Scope'}
+            aria-expanded={showScope}
+            aria-controls="radar-scope-panel"
+            title={showScope ? 'Collapse Radar Scope' : 'Expand Radar Scope'}
+            style={{
+              flex: 'none',
+              width: '28px',
+              height: '28px',
+              border: '1px solid ' + V.outv,
+              borderRadius: V.rs,
+              background: showScope ? V.surf : 'transparent',
+              color: showScope ? V.pri : V.ink2,
+            }}
+          >
+            <Icon name="radar" size={15} aria-hidden="true" />
+          </TouchTarget>
+        </FocusRing>
       </div>
 
       {/* 4. CIRCULAR RADAR SCOPE (FIRESTORM CONCENTRIC RINGS & BLIPS) */}
       {showScope && (
         <div
+          id="radar-scope-panel"
           style={{
             flex: 'none',
             height: '148px',
@@ -1017,6 +1072,7 @@ export default function Radar() {
               entry.distance != null
                 ? `${entry.name} (${Math.round(entry.distance)}m, ${entry.compass})`
                 : `${entry.name} (Nearby, ${entry.compass})`;
+            const modPanelId = `radar-mod-panel-${String(entry.id).replace(/[^a-zA-Z0-9_-]/g, '_')}`;
 
             return (
               <div
@@ -1033,211 +1089,261 @@ export default function Radar() {
                   overflow: 'hidden',
                 }}
               >
-                {/* Main Row Content */}
-                <FocusRing ringColor={V.pri} ringOffset={-2} borderRadius={V.rs}>
-                  <div
-                    className="radar-list-row"
-                    role="button"
-                    tabIndex={0}
-                    aria-label={rowLabel}
-                    aria-pressed={isSelected}
-                    onClick={() => handleItemTap(entry.id)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        handleItemTap(entry.id);
-                      }
-                    }}
-                    onTouchStart={() => handleTouchStart(entry.id)}
-                    onTouchEnd={handleTouchEnd}
-                    onMouseDown={() => handleTouchStart(entry.id)}
-                    onMouseUp={handleTouchEnd}
-                    onMouseLeave={handleTouchEnd}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'flex-start',
-                      gap: '10px',
-                      padding: '9px 12px',
-                      minWidth: '24px',
-                      minHeight: '24px',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    {/* Left Icon with Band Tone */}
+                {/* Main Row Content + Sibling Moderator Disclosure Control */}
+                <div style={{ display: 'flex', alignItems: 'center', minWidth: 0 }}>
+                  <FocusRing ringColor={V.pri} ringOffset={-2} borderRadius={V.rs}>
                     <div
+                      className="radar-list-row"
+                      role="button"
+                      tabIndex={0}
+                      aria-label={rowLabel}
+                      aria-pressed={isSelected}
+                      onClick={() => handleItemTap(entry.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          handleItemTap(entry.id);
+                        } else if (e.key === 'Escape' && isLongPressMenu) {
+                          e.preventDefault();
+                          closeModeratorMenu(entry.id);
+                        }
+                      }}
+                      onTouchStart={() => handleTouchStart(entry.id)}
+                      onTouchEnd={handleTouchEnd}
+                      onMouseDown={() => handleTouchStart(entry.id)}
+                      onMouseUp={handleTouchEnd}
+                      onMouseLeave={handleTouchEnd}
                       style={{
-                        width: '32px',
-                        height: '32px',
-                        borderRadius: V.rs,
-                        background: isAvatar
-                          ? V.priC
-                          : isInSim
-                            ? 'rgba(34, 197, 94, 0.14)'
-                            : 'rgba(168, 85, 247, 0.14)',
-                        color: isAvatar ? V.pri : isInSim ? V.ok : V.sec2,
+                        flex: 1,
                         display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        flex: 'none',
-                        marginTop: '2px',
+                        alignItems: 'flex-start',
+                        gap: '10px',
+                        padding: '9px 8px 9px 12px',
+                        minWidth: '24px',
+                        minHeight: '24px',
+                        cursor: 'pointer',
                       }}
                     >
-                      <Icon name={entry.icon} size={16} />
-                    </div>
-
-                    {/* Center Details */}
-                    <div style={{ flex: 1, minWidth: 0 }}>
+                      {/* Left Icon with Band Tone */}
                       <div
                         style={{
+                          width: '32px',
+                          height: '32px',
+                          borderRadius: V.rs,
+                          background: isAvatar
+                            ? V.priC
+                            : isInSim
+                              ? 'rgba(34, 197, 94, 0.14)'
+                              : 'rgba(168, 85, 247, 0.14)',
+                          color: isAvatar ? V.pri : isInSim ? V.ok : V.sec2,
                           display: 'flex',
                           alignItems: 'center',
-                          gap: '6px',
-                          flexWrap: 'wrap',
+                          justifyContent: 'center',
+                          flex: 'none',
+                          marginTop: '2px',
                         }}
                       >
-                        <strong
+                        <Icon name={entry.icon} size={16} />
+                      </div>
+
+                      {/* Center Details */}
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div
                           style={{
-                            font: '700 14px/1.3 ' + t.font,
-                            color: V.ink,
-                            overflowWrap: 'anywhere',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                            flexWrap: 'wrap',
                           }}
                         >
-                          {entry.name}
-                        </strong>
-
-                        {/* ITEM LOCATION DISTINCTION BADGE */}
-                        {!isAvatar && isInSim && (
-                          <span
+                          <strong
                             style={{
-                              padding: '1px 6px',
-                              borderRadius: '4px',
-                              background: 'rgba(34, 197, 94, 0.18)',
-                              color: V.ok,
-                              fontSize: '9px',
-                              fontWeight: 800,
-                              fontFamily: t.dfont,
-                              letterSpacing: '.06em',
-                              border: '1px solid rgba(34, 197, 94, 0.35)',
+                              font: '700 14px/1.3 ' + t.font,
+                              color: V.ink,
+                              overflowWrap: 'anywhere',
                             }}
                           >
-                            IN SIM
-                          </span>
-                        )}
+                            {entry.name}
+                          </strong>
 
-                        {!isAvatar && isOnAvatar && (
-                          <span
-                            style={{
-                              padding: '1px 6px',
-                              borderRadius: '4px',
-                              background: 'rgba(168, 85, 247, 0.18)',
-                              color: V.sec2,
-                              fontSize: '9px',
-                              fontWeight: 800,
-                              fontFamily: t.dfont,
-                              letterSpacing: '.06em',
-                              border: '1px solid rgba(168, 85, 247, 0.35)',
-                            }}
-                          >
-                            ON AVATAR
-                          </span>
-                        )}
+                          {/* ITEM LOCATION DISTINCTION BADGE */}
+                          {!isAvatar && isInSim && (
+                            <span
+                              style={{
+                                padding: '1px 6px',
+                                borderRadius: '4px',
+                                background: 'rgba(34, 197, 94, 0.18)',
+                                color: V.ok,
+                                fontSize: '9px',
+                                fontWeight: 800,
+                                fontFamily: t.dfont,
+                                letterSpacing: '.06em',
+                                border: '1px solid rgba(34, 197, 94, 0.35)',
+                              }}
+                            >
+                              IN SIM
+                            </span>
+                          )}
 
-                        {/* Person Badges */}
-                        {isAvatar && entry.isFriend && (
-                          <span
-                            style={{
-                              padding: '1px 5px',
-                              borderRadius: '4px',
-                              background: V.priC,
-                              color: V.pri,
-                              fontSize: '8.5px',
-                              fontWeight: 700,
-                            }}
-                          >
-                            FRIEND
-                          </span>
-                        )}
+                          {!isAvatar && isOnAvatar && (
+                            <span
+                              style={{
+                                padding: '1px 6px',
+                                borderRadius: '4px',
+                                background: 'rgba(168, 85, 247, 0.18)',
+                                color: V.sec2,
+                                fontSize: '9px',
+                                fontWeight: 800,
+                                fontFamily: t.dfont,
+                                letterSpacing: '.06em',
+                                border: '1px solid rgba(168, 85, 247, 0.35)',
+                              }}
+                            >
+                              ON AVATAR
+                            </span>
+                          )}
 
-                        {isAvatar && entry.typing && (
-                          <span
-                            style={{
-                              padding: '1px 5px',
-                              borderRadius: '4px',
-                              background: 'rgba(59, 130, 246, 0.15)',
-                              color: V.info,
-                              fontSize: '8.5px',
-                              fontWeight: 700,
-                            }}
-                          >
-                            TYPING
-                          </span>
-                        )}
+                          {/* Person Badges */}
+                          {isAvatar && entry.isFriend && (
+                            <span
+                              style={{
+                                padding: '1px 5px',
+                                borderRadius: '4px',
+                                background: V.priC,
+                                color: V.pri,
+                                fontSize: '8.5px',
+                                fontWeight: 700,
+                              }}
+                            >
+                              FRIEND
+                            </span>
+                          )}
+
+                          {isAvatar && entry.typing && (
+                            <span
+                              style={{
+                                padding: '1px 5px',
+                                borderRadius: '4px',
+                                background: 'rgba(59, 130, 246, 0.15)',
+                                color: V.info,
+                                fontSize: '8.5px',
+                                fontWeight: 700,
+                              }}
+                            >
+                              TYPING
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Secondary Information Line */}
+                        <div
+                          style={{
+                            font: '400 11px/1.3 ' + t.font,
+                            color: V.ink2,
+                            marginTop: '2px',
+                          }}
+                        >
+                          {!isAvatar && isInSim && (
+                            <span>
+                              {entry.parcel ? `Parcel: ${entry.parcel} · ` : ''}
+                              {entry.prims ? `${entry.prims} prims · ` : ''}
+                              {entry.scriptTime ? `${entry.scriptTime} script` : ''}
+                              {entry.owner ? ` · Owner: ${entry.owner}` : ''}
+                            </span>
+                          )}
+
+                          {!isAvatar && isOnAvatar && (
+                            <span>
+                              <strong style={{ color: V.sec2 }}>
+                                {entry.attachedTo === 'you'
+                                  ? 'Worn by you'
+                                  : `Worn by ${entry.attachedTo}`}
+                              </strong>
+                              {entry.attachPoint ? ` · ${entry.attachPoint}` : ''}
+                              {entry.scripts
+                                ? ` · ${entry.scripts} scripts${entry.memory ? ` (${entry.memory})` : ''}`
+                                : ''}
+                            </span>
+                          )}
+
+                          {isAvatar && (
+                            <span>
+                              {entry.coords ? `${entry.coords} · ` : ''}
+                              {entry.meta}
+                            </span>
+                          )}
+                        </div>
                       </div>
 
-                      {/* Secondary Information Line */}
-                      <div
-                        style={{ font: '400 11px/1.3 ' + t.font, color: V.ink2, marginTop: '2px' }}
-                      >
-                        {!isAvatar && isInSim && (
-                          <span>
-                            {entry.parcel ? `Parcel: ${entry.parcel} · ` : ''}
-                            {entry.prims ? `${entry.prims} prims · ` : ''}
-                            {entry.scriptTime ? `${entry.scriptTime} script` : ''}
-                            {entry.owner ? ` · Owner: ${entry.owner}` : ''}
-                          </span>
-                        )}
-
-                        {!isAvatar && isOnAvatar && (
-                          <span>
-                            <strong style={{ color: V.sec2 }}>
-                              {entry.attachedTo === 'you'
-                                ? 'Worn by you'
-                                : `Worn by ${entry.attachedTo}`}
-                            </strong>
-                            {entry.attachPoint ? ` · ${entry.attachPoint}` : ''}
-                            {entry.scripts
-                              ? ` · ${entry.scripts} scripts${entry.memory ? ` (${entry.memory})` : ''}`
-                              : ''}
-                          </span>
-                        )}
-
-                        {isAvatar && (
-                          <span>
-                            {entry.coords ? `${entry.coords} · ` : ''}
-                            {entry.meta}
-                          </span>
-                        )}
+                      {/* Right Distance & Bearing Pill */}
+                      <div style={{ flex: 'none', textAlign: 'right' }}>
+                        <div
+                          style={{
+                            padding: '3px 7px',
+                            borderRadius: V.rs,
+                            border: `1px solid ${band.tone}`,
+                            color: band.tone,
+                            font: '700 11px/1 ' + t.dfont,
+                            background: 'transparent',
+                            display: 'inline-block',
+                          }}
+                        >
+                          {entry.distance != null ? `${Math.round(entry.distance)}m` : 'Nearby'}
+                        </div>
+                        <div
+                          style={{
+                            fontSize: '9px',
+                            fontFamily: t.dfont,
+                            color: V.ink2,
+                            marginTop: '3px',
+                          }}
+                        >
+                          {entry.compass} · {Math.round(entry.bearing || 0)}°
+                        </div>
                       </div>
                     </div>
+                  </FocusRing>
 
-                    {/* Right Distance & Bearing Pill */}
-                    <div style={{ flex: 'none', textAlign: 'right' }}>
-                      <div
-                        style={{
-                          padding: '3px 7px',
-                          borderRadius: V.rs,
-                          border: `1px solid ${band.tone}`,
-                          color: band.tone,
-                          font: '700 11px/1 ' + t.dfont,
-                          background: 'transparent',
-                          display: 'inline-block',
-                        }}
-                      >
-                        {entry.distance != null ? `${Math.round(entry.distance)}m` : 'Nearby'}
-                      </div>
-                      <div
-                        style={{
-                          fontSize: '9px',
-                          fontFamily: t.dfont,
-                          color: V.ink2,
-                          marginTop: '3px',
-                        }}
-                      >
-                        {entry.compass} · {Math.round(entry.bearing || 0)}°
-                      </div>
-                    </div>
-                  </div>
-                </FocusRing>
+                  <FocusRing ringColor={V.pri} ringOffset={-2} borderRadius={V.rs}>
+                    <TouchTarget
+                      ref={(el) => {
+                        if (el) {
+                          modToggleRefs.current.set(entry.id, el);
+                        } else {
+                          modToggleRefs.current.delete(entry.id);
+                        }
+                      }}
+                      type="button"
+                      minSize={24}
+                      padding={0}
+                      aria-label={`Moderator actions for ${entry.name}`}
+                      aria-expanded={isLongPressMenu}
+                      aria-controls={modPanelId}
+                      title={`Moderator actions for ${entry.name}`}
+                      onClick={() => handleModeratorToggle(entry.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          handleModeratorToggle(entry.id);
+                        } else if (e.key === 'Escape' && isLongPressMenu) {
+                          e.preventDefault();
+                          closeModeratorMenu(entry.id);
+                        }
+                      }}
+                      style={{
+                        width: '28px',
+                        height: '28px',
+                        marginRight: '6px',
+                        borderRadius: V.rs,
+                        border: '1px solid ' + (isLongPressMenu ? V.err : 'transparent'),
+                        background: isLongPressMenu ? 'rgba(239, 68, 68, 0.14)' : 'transparent',
+                        color: isLongPressMenu ? V.err : V.ink2,
+                      }}
+                    >
+                      <Icon name="more-vertical" size={15} aria-hidden="true" />
+                    </TouchTarget>
+                  </FocusRing>
+                </div>
 
                 {/* 6. EXPANDED ACTIONS ON TAP */}
                 {isSelected && (
@@ -1253,193 +1359,249 @@ export default function Radar() {
                   >
                     {isAvatar ? (
                       <>
-                        <button
-                          onClick={() => handleAction('PROFILE', entry)}
-                          style={actionBtn(false)}
-                        >
-                          PROFILE
-                        </button>
-                        {!entry.isFriend && (
-                          <button
-                            onClick={() => handleAction('FRIEND', entry)}
+                        <FocusRing ringColor={V.pri} ringOffset={0} borderRadius={V.rs}>
+                          <TouchTarget
+                            type="button"
+                            minSize={24}
+                            onClick={() => handleAction('PROFILE', entry)}
                             style={actionBtn(false)}
                           >
-                            ADD FRIEND
-                          </button>
+                            PROFILE
+                          </TouchTarget>
+                        </FocusRing>
+                        {!entry.isFriend && (
+                          <FocusRing ringColor={V.pri} ringOffset={0} borderRadius={V.rs}>
+                            <TouchTarget
+                              type="button"
+                              minSize={24}
+                              onClick={() => handleAction('FRIEND', entry)}
+                              style={actionBtn(false)}
+                            >
+                              ADD FRIEND
+                            </TouchTarget>
+                          </FocusRing>
                         )}
-                        <button
-                          onClick={() => handleAction('ZOOM', entry)}
-                          style={actionBtn(false)}
-                        >
-                          ZOOM TO
-                        </button>
-                        <button onClick={() => handleAction('IM', entry)} style={actionBtn(true)}>
-                          MESSAGE
-                        </button>
-                        <button
-                          onClick={() => handleAction('TELEPORT TO', entry)}
-                          style={{
-                            padding: '5px 10px',
-                            borderRadius: V.rs,
-                            border: '1px solid ' + V.outv,
-                            background: V.surf,
-                            color: V.ink,
-                            font: '600 10.5px/1 ' + t.dfont,
-                            cursor: 'pointer',
-                          }}
-                        >
-                          TELEPORT TO
-                        </button>
-                        <button
-                          onClick={() => handleAction('MUTE', entry)}
-                          style={{
-                            padding: '5px 10px',
-                            borderRadius: V.rs,
-                            border: '1px solid ' + V.err,
-                            background: 'transparent',
-                            color: V.err,
-                            font: '600 10.5px/1 ' + t.dfont,
-                            cursor: 'pointer',
-                            marginLeft: 'auto',
-                          }}
-                        >
-                          MUTE
-                        </button>
-                      </>
-                    ) : isInSim ? (
-                      /* IN SIM OBJECT ACTIONS */
-                      <>
-                        <button
-                          onClick={() => handleAction('TOUCH', entry)}
-                          style={{
-                            padding: '5px 10px',
-                            borderRadius: V.rs,
-                            border: '1px solid ' + V.pri,
-                            background: V.pri,
-                            color: V.onpri,
-                            font: '700 10.5px/1 ' + t.dfont,
-                            cursor: 'pointer',
-                          }}
-                        >
-                          TOUCH
-                        </button>
-                        <button
-                          onClick={() => handleAction('CAM TO', entry)}
-                          style={{
-                            padding: '5px 10px',
-                            borderRadius: V.rs,
-                            border: '1px solid ' + V.outv,
-                            background: V.surf,
-                            color: V.ink,
-                            font: '600 10.5px/1 ' + t.dfont,
-                            cursor: 'pointer',
-                          }}
-                        >
-                          CAM TO OBJECT
-                        </button>
-                        <button
-                          onClick={() => handleAction('INSPECT', entry)}
-                          style={{
-                            padding: '5px 10px',
-                            borderRadius: V.rs,
-                            border: '1px solid ' + V.outv,
-                            background: V.surf,
-                            color: V.ink,
-                            font: '600 10.5px/1 ' + t.dfont,
-                            cursor: 'pointer',
-                          }}
-                        >
-                          INSPECT PRIMS
-                        </button>
-                        <button
-                          onClick={() => handleAction('MUTE OBJECT', entry)}
-                          style={{
-                            padding: '5px 10px',
-                            borderRadius: V.rs,
-                            border: '1px solid ' + V.err,
-                            background: 'transparent',
-                            color: V.err,
-                            font: '600 10.5px/1 ' + t.dfont,
-                            cursor: 'pointer',
-                            marginLeft: 'auto',
-                          }}
-                        >
-                          MUTE OBJECT
-                        </button>
-                      </>
-                    ) : (
-                      /* ON-AVATAR ATTACHMENT ACTIONS */
-                      <>
-                        {entry.attachedTo && (
-                          <button
-                            onClick={() => handleAction('VIEW PROFILE', entry)}
+                        <FocusRing ringColor={V.pri} ringOffset={0} borderRadius={V.rs}>
+                          <TouchTarget
+                            type="button"
+                            minSize={24}
+                            onClick={() => handleAction('ZOOM', entry)}
+                            style={actionBtn(false)}
+                          >
+                            ZOOM TO
+                          </TouchTarget>
+                        </FocusRing>
+                        <FocusRing ringColor={V.pri} ringOffset={0} borderRadius={V.rs}>
+                          <TouchTarget
+                            type="button"
+                            minSize={24}
+                            onClick={() => handleAction('IM', entry)}
+                            style={actionBtn(true)}
+                          >
+                            MESSAGE
+                          </TouchTarget>
+                        </FocusRing>
+                        <FocusRing ringColor={V.pri} ringOffset={0} borderRadius={V.rs}>
+                          <TouchTarget
+                            type="button"
+                            minSize={24}
+                            padding="6px 10px"
+                            onClick={() => handleAction('TELEPORT TO', entry)}
                             style={{
-                              padding: '5px 10px',
                               borderRadius: V.rs,
                               border: '1px solid ' + V.outv,
                               background: V.surf,
                               color: V.ink,
                               font: '600 10.5px/1 ' + t.dfont,
-                              cursor: 'pointer',
                             }}
                           >
-                            WEARER PROFILE
-                          </button>
-                        )}
-                        <button
-                          onClick={() => handleAction('CAM TO', entry)}
-                          style={{
-                            padding: '5px 10px',
-                            borderRadius: V.rs,
-                            border: '1px solid ' + V.outv,
-                            background: V.surf,
-                            color: V.ink,
-                            font: '600 10.5px/1 ' + t.dfont,
-                            cursor: 'pointer',
-                          }}
-                        >
-                          FOCUS ATTACHMENT
-                        </button>
-                        {entry.attachedTo === 'you' ? (
-                          <button
-                            onClick={() => handleAction('DETACH', entry)}
+                            TELEPORT TO
+                          </TouchTarget>
+                        </FocusRing>
+                        <FocusRing ringColor={V.pri} ringOffset={0} borderRadius={V.rs}>
+                          <TouchTarget
+                            type="button"
+                            minSize={24}
+                            padding="6px 10px"
+                            onClick={() => handleAction('MUTE', entry)}
                             style={{
-                              padding: '5px 10px',
-                              borderRadius: V.rs,
-                              border: '1px solid ' + V.err,
-                              background: 'transparent',
-                              color: V.err,
-                              font: '700 10.5px/1 ' + t.dfont,
-                              cursor: 'pointer',
-                            }}
-                          >
-                            DETACH FROM AVATAR
-                          </button>
-                        ) : (
-                          <button
-                            onClick={() => handleAction('MUTE OBJECT', entry)}
-                            style={{
-                              padding: '5px 10px',
                               borderRadius: V.rs,
                               border: '1px solid ' + V.err,
                               background: 'transparent',
                               color: V.err,
                               font: '600 10.5px/1 ' + t.dfont,
-                              cursor: 'pointer',
                               marginLeft: 'auto',
                             }}
                           >
-                            MUTE SCRIPTS
-                          </button>
+                            MUTE
+                          </TouchTarget>
+                        </FocusRing>
+                      </>
+                    ) : isInSim ? (
+                      /* IN SIM OBJECT ACTIONS */
+                      <>
+                        <FocusRing ringColor={V.pri} ringOffset={0} borderRadius={V.rs}>
+                          <TouchTarget
+                            type="button"
+                            minSize={24}
+                            padding="6px 10px"
+                            onClick={() => handleAction('TOUCH', entry)}
+                            style={{
+                              borderRadius: V.rs,
+                              border: '1px solid ' + V.pri,
+                              background: V.pri,
+                              color: V.onpri,
+                              font: '700 10.5px/1 ' + t.dfont,
+                            }}
+                          >
+                            TOUCH
+                          </TouchTarget>
+                        </FocusRing>
+                        <FocusRing ringColor={V.pri} ringOffset={0} borderRadius={V.rs}>
+                          <TouchTarget
+                            type="button"
+                            minSize={24}
+                            padding="6px 10px"
+                            onClick={() => handleAction('CAM TO', entry)}
+                            style={{
+                              borderRadius: V.rs,
+                              border: '1px solid ' + V.outv,
+                              background: V.surf,
+                              color: V.ink,
+                              font: '600 10.5px/1 ' + t.dfont,
+                            }}
+                          >
+                            CAM TO OBJECT
+                          </TouchTarget>
+                        </FocusRing>
+                        <FocusRing ringColor={V.pri} ringOffset={0} borderRadius={V.rs}>
+                          <TouchTarget
+                            type="button"
+                            minSize={24}
+                            padding="6px 10px"
+                            onClick={() => handleAction('INSPECT', entry)}
+                            style={{
+                              borderRadius: V.rs,
+                              border: '1px solid ' + V.outv,
+                              background: V.surf,
+                              color: V.ink,
+                              font: '600 10.5px/1 ' + t.dfont,
+                            }}
+                          >
+                            INSPECT PRIMS
+                          </TouchTarget>
+                        </FocusRing>
+                        <FocusRing ringColor={V.pri} ringOffset={0} borderRadius={V.rs}>
+                          <TouchTarget
+                            type="button"
+                            minSize={24}
+                            padding="6px 10px"
+                            onClick={() => handleAction('MUTE OBJECT', entry)}
+                            style={{
+                              borderRadius: V.rs,
+                              border: '1px solid ' + V.err,
+                              background: 'transparent',
+                              color: V.err,
+                              font: '600 10.5px/1 ' + t.dfont,
+                              marginLeft: 'auto',
+                            }}
+                          >
+                            MUTE OBJECT
+                          </TouchTarget>
+                        </FocusRing>
+                      </>
+                    ) : (
+                      /* ON-AVATAR ATTACHMENT ACTIONS */
+                      <>
+                        {entry.attachedTo && (
+                          <FocusRing ringColor={V.pri} ringOffset={0} borderRadius={V.rs}>
+                            <TouchTarget
+                              type="button"
+                              minSize={24}
+                              padding="6px 10px"
+                              onClick={() => handleAction('VIEW PROFILE', entry)}
+                              style={{
+                                borderRadius: V.rs,
+                                border: '1px solid ' + V.outv,
+                                background: V.surf,
+                                color: V.ink,
+                                font: '600 10.5px/1 ' + t.dfont,
+                              }}
+                            >
+                              WEARER PROFILE
+                            </TouchTarget>
+                          </FocusRing>
+                        )}
+                        <FocusRing ringColor={V.pri} ringOffset={0} borderRadius={V.rs}>
+                          <TouchTarget
+                            type="button"
+                            minSize={24}
+                            padding="6px 10px"
+                            onClick={() => handleAction('CAM TO', entry)}
+                            style={{
+                              borderRadius: V.rs,
+                              border: '1px solid ' + V.outv,
+                              background: V.surf,
+                              color: V.ink,
+                              font: '600 10.5px/1 ' + t.dfont,
+                            }}
+                          >
+                            FOCUS ATTACHMENT
+                          </TouchTarget>
+                        </FocusRing>
+                        {entry.attachedTo === 'you' ? (
+                          <FocusRing ringColor={V.pri} ringOffset={0} borderRadius={V.rs}>
+                            <TouchTarget
+                              type="button"
+                              minSize={24}
+                              padding="6px 10px"
+                              onClick={() => handleAction('DETACH', entry)}
+                              style={{
+                                borderRadius: V.rs,
+                                border: '1px solid ' + V.err,
+                                background: 'transparent',
+                                color: V.err,
+                                font: '700 10.5px/1 ' + t.dfont,
+                              }}
+                            >
+                              DETACH FROM AVATAR
+                            </TouchTarget>
+                          </FocusRing>
+                        ) : (
+                          <FocusRing ringColor={V.pri} ringOffset={0} borderRadius={V.rs}>
+                            <TouchTarget
+                              type="button"
+                              minSize={24}
+                              padding="6px 10px"
+                              onClick={() => handleAction('MUTE OBJECT', entry)}
+                              style={{
+                                borderRadius: V.rs,
+                                border: '1px solid ' + V.err,
+                                background: 'transparent',
+                                color: V.err,
+                                font: '600 10.5px/1 ' + t.dfont,
+                                marginLeft: 'auto',
+                              }}
+                            >
+                              MUTE SCRIPTS
+                            </TouchTarget>
+                          </FocusRing>
                         )}
                       </>
                     )}
                   </div>
                 )}
 
-                {/* 7. LONG-PRESS MODERATOR MENU */}
+                {/* 7. MODERATOR MENU (DISCLOSURE + OPTIONAL LONG-PRESS) */}
                 {isLongPressMenu && (
                   <div
+                    id={modPanelId}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        e.preventDefault();
+                        closeModeratorMenu(entry.id);
+                      }
+                    }}
                     style={{
                       borderTop: '1px solid ' + V.err,
                       background: 'rgba(239, 68, 68, 0.08)',
@@ -1457,9 +1619,7 @@ export default function Radar() {
                         margin: 0,
                       }}
                     >
-                      {isAvatar
-                        ? 'MODERATOR / ESTATE ACTIONS (LONG PRESS)'
-                        : 'OBJECT MODERATOR ACTIONS (LONG PRESS)'}
+                      {isAvatar ? 'MODERATOR / ESTATE ACTIONS' : 'OBJECT MODERATOR ACTIONS'}
                     </h3>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
                       {(isAvatar
@@ -1468,21 +1628,23 @@ export default function Radar() {
                           ? ['RETURN TO OWNER', 'DERENDER', 'BLOCK SOUND', 'REPORT PRIM']
                           : ['DERENDER ATTACHMENT', 'BLOCK SCRIPTS', 'REPORT ATTACHMENT']
                       ).map((label) => (
-                        <button
-                          key={label}
-                          onClick={() => handleAction(label, entry)}
-                          style={{
-                            padding: '4px 8px',
-                            borderRadius: V.rs,
-                            border: '1px solid ' + V.err,
-                            background: 'transparent',
-                            color: V.err,
-                            font: '700 9.5px/1 ' + t.dfont,
-                            cursor: 'pointer',
-                          }}
-                        >
-                          {label}
-                        </button>
+                        <FocusRing key={label} ringColor={V.pri} ringOffset={0} borderRadius={V.rs}>
+                          <TouchTarget
+                            type="button"
+                            minSize={24}
+                            padding="5px 10px"
+                            onClick={() => handleAction(label, entry)}
+                            style={{
+                              borderRadius: V.rs,
+                              border: '1px solid ' + V.err,
+                              background: 'transparent',
+                              color: V.err,
+                              font: '700 9.5px/1 ' + t.dfont,
+                            }}
+                          >
+                            {label}
+                          </TouchTarget>
+                        </FocusRing>
                       ))}
                     </div>
                   </div>
