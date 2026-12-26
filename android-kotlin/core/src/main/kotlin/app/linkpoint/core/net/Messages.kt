@@ -207,7 +207,6 @@ object Messages {
             agentData(agentId, sessionId).u8(1).uuid(itemId).toByteArray(),
             true,
         )
-
     fun completePingCheck(pingId: Int) = Outgoing(Msg.CompletePingCheck, WireWriter().u8(pingId).toByteArray(), false)
 
     fun packetAck(sequences: List<Int>): Outgoing {

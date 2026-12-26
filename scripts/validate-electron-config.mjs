@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -33,6 +33,24 @@ export function validateElectronConfig(options = {}) {
 
   if (!config.extraMetadata || config.extraMetadata.main !== 'electron/main.cjs') {
     throw new Error("electron-builder.config.js extraMetadata.main must be 'electron/main.cjs'");
+  }
+
+  // 2b. Verify package.json version matches viewer-identity.ts VIEWER_VERSION (TPV_COMPLIANCE.md §1)
+  const pkgPath = resolve(cwd, 'package.json');
+  const identityPath = resolve(cwd, 'src/linkpoint/viewer-identity.ts');
+  if (existsSync(pkgPath) && existsSync(identityPath)) {
+    const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
+    const identitySource = readFileSync(identityPath, 'utf8');
+    const versionMatch = identitySource.match(/export const VIEWER_VERSION\s*=\s*'([^']+)'/);
+    const viewerVersion = versionMatch ? versionMatch[1] : null;
+    if (!viewerVersion) {
+      throw new Error('Could not read VIEWER_VERSION from src/linkpoint/viewer-identity.ts');
+    }
+    if (!pkg.version || pkg.version === '0.0.0' || pkg.version !== viewerVersion) {
+      throw new Error(
+        `package.json version (${pkg.version || 'missing'}) must match VIEWER_VERSION (${viewerVersion})`,
+      );
+    }
   }
 
   // 3. Verify desktop icon generation utility succeeds before packaging

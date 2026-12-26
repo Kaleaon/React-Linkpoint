@@ -113,6 +113,7 @@ object Msg {
     val OnlineNotification = low(322)
     val OfflineNotification = low(323)
     val GroupTitleUpdate = low(377)
+    val GroupRoleUpdate = low(378)
     val MapNameRequest = low(408)
     val MapBlockReply = low(409)
     val ParcelMediaCommandMessage = low(419)

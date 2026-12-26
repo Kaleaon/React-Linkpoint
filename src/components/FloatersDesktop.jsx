@@ -156,7 +156,7 @@ export default function FloatersDesktop() {
     if (voice.state === 'connected') {
       app.voice.setMuted(!voice.muted);
     } else {
-      void app.voice.connect().catch(() => {});
+      void app.voice.connect({ grid: app.auth.user?.grid }).catch(() => {});
     }
   };
 

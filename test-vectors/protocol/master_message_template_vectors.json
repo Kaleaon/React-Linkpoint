@@ -6387,6 +6387,86 @@
           ]
         }
       ]
+    },
+    {
+      "name": "GroupRoleUpdate",
+      "ts_constant": "GROUP_ROLE_UPDATE",
+      "kotlin_constant": "GroupRoleUpdate",
+      "frequency": "Low",
+      "message_number": 378,
+      "wire_id": 4294902138,
+      "wire_id_hex": "0xffff017a",
+      "wire_id_bytes_hex": "ffff017a",
+      "trust": "NotTrusted",
+      "encoding": "Unencoded",
+      "flags": [],
+      "viewer_outbound_eligible": true,
+      "used_in": [
+        "src/linkpoint/sl-message-types.ts",
+        "core/viewer-session.cjs",
+        "android-kotlin/core/src/main/kotlin/app/linkpoint/core/net/Wire.kt"
+      ],
+      "blocks": [
+        {
+          "name": "AgentData",
+          "quantity": "Single",
+          "count": 1,
+          "fields": [
+            {
+              "name": "AgentID",
+              "type": "LLUUID",
+              "size_bytes": 16
+            },
+            {
+              "name": "SessionID",
+              "type": "LLUUID",
+              "size_bytes": 16
+            },
+            {
+              "name": "GroupID",
+              "type": "LLUUID",
+              "size_bytes": 16
+            }
+          ]
+        },
+        {
+          "name": "RoleData",
+          "quantity": "Variable",
+          "count": null,
+          "fields": [
+            {
+              "name": "RoleID",
+              "type": "LLUUID",
+              "size_bytes": 16
+            },
+            {
+              "name": "Name",
+              "type": "Variable 1",
+              "size_bytes": null
+            },
+            {
+              "name": "Description",
+              "type": "Variable 1",
+              "size_bytes": null
+            },
+            {
+              "name": "Title",
+              "type": "Variable 1",
+              "size_bytes": null
+            },
+            {
+              "name": "Powers",
+              "type": "U64",
+              "size_bytes": 8
+            },
+            {
+              "name": "UpdateType",
+              "type": "U8",
+              "size_bytes": 1
+            }
+          ]
+        }
+      ]
     }
   ],
   "packet_framing_vectors": [

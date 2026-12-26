@@ -21,7 +21,7 @@ export class SLConnectionFull extends Utils.EventEmitter {
   public simAddress: string | null = null;
   public simPort: number | null = null;
   public seedCapability: string | null = null;
-  public capabilities: Record<string, string> = {};
+  public capabilities: Record<string, string | boolean> = {};
 
   public inventoryRoot: string | null = null;
   public eventQueueRunning: boolean = false;
@@ -170,6 +170,9 @@ export class SLConnectionFull extends Utils.EventEmitter {
     }
     forward('gestures-activated', 'gestures_activated');
     forward('gestures-deactivated', 'gestures_deactivated');
+    slBridge.on('capabilities', (caps: any) => {
+      this.applyCapabilitiesMap(caps, true);
+    });
     // Everything else the session announces is scene data: objects, assets, textures, terrain, environment...
     for (const type of [
       'object-add',
@@ -218,7 +221,7 @@ export class SLConnectionFull extends Utils.EventEmitter {
   public clearRegionCapabilities(regionInfo?: {
     seed_capability?: string | null;
     seedCapability?: string | null;
-    capabilities?: Record<string, string> | null;
+    capabilities?: Record<string, string | boolean> | null;
     regionName?: string | null;
   }) {
     this.capabilities =
@@ -247,10 +250,7 @@ export class SLConnectionFull extends Utils.EventEmitter {
     this.sessionId = String(loginResult.sessionId ?? loginResult.session_id);
     this.circuitCode = Number(loginResult.circuit_code) || null;
     this.seedCapability = loginResult.seed_capability || loginResult.seedCapability || null;
-    this.capabilities =
-      loginResult.capabilities && typeof loginResult.capabilities === 'object'
-        ? { ...loginResult.capabilities }
-        : {};
+    this.capabilities = {};
     this.circuitContext.updateCircuit({
       agentId: this.agentId,
       sessionId: this.sessionId,
@@ -263,8 +263,21 @@ export class SLConnectionFull extends Utils.EventEmitter {
     this.setState('CONNECTED');
     this.connected = true;
 
-    if (Object.keys(this.capabilities).length > 0) {
-      this.emit('capabilities_ready', this.capabilities);
+    if (
+      loginResult?.capabilities &&
+      typeof loginResult.capabilities === 'object' &&
+      Object.keys(loginResult.capabilities).length > 0
+    ) {
+      this.applyCapabilitiesMap(loginResult.capabilities, true);
+    } else if (slBridge.connected) {
+      void slBridge
+        .getCapabilities()
+        .then((caps) => {
+          if (caps && typeof caps === 'object' && Object.keys(caps).length > 0) {
+            this.applyCapabilitiesMap(caps, true);
+          }
+        })
+        .catch(() => {});
     }
 
     try {
@@ -295,7 +308,7 @@ export class SLConnectionFull extends Utils.EventEmitter {
           'Synthetic grid sessions have been removed; select a live Second Life or OpenSim endpoint',
         );
       }
-      const loginUrl = SLProtocol.getLoginUrl(gridId) || gridId;
+      const loginUrl = SLProtocol.getLoginUrl(gridId);
       if (!loginUrl) throw new Error('Invalid or insecure grid selected');
       this.attachBridge();
       const loginResult = await slBridge.connect({
@@ -333,14 +346,17 @@ export class SLConnectionFull extends Utils.EventEmitter {
   async fetchCapabilities() {
     try {
       if (slBridge.connected && !this.seedCapability) {
-        const bridged = await slBridge.fetchCapabilities();
-        if (bridged) {
-          this.seedCapability = bridged.seedCapability || this.seedCapability;
-          if (bridged.capabilities && typeof bridged.capabilities === 'object') {
-            this.capabilities = { ...bridged.capabilities };
-            this.emit('capabilities_ready', this.capabilities);
-            return;
+        const bridged: any = await slBridge.fetchCapabilities();
+        if (bridged && typeof bridged === 'object') {
+          if (bridged.seedCapability) {
+            this.seedCapability = bridged.seedCapability;
           }
+          const capMap =
+            bridged.capabilities && typeof bridged.capabilities === 'object'
+              ? bridged.capabilities
+              : bridged;
+          this.applyCapabilitiesMap(capMap, false);
+          return;
         }
       }
       if (!this.seedCapability) return;
@@ -370,7 +386,27 @@ export class SLConnectionFull extends Utils.EventEmitter {
     }
   }
 
+  private applyCapabilitiesMap(caps: any, sanitizeToBoolean = false) {
+    if (!caps || typeof caps !== 'object') return;
+    const next: Record<string, string | boolean> = {};
+    for (const [name, value] of Object.entries(caps)) {
+      if (sanitizeToBoolean) {
+        if (value === true || (typeof value === 'string' && value.trim().length > 0)) {
+          next[name] = true;
+        }
+      } else if (typeof value === 'string' || typeof value === 'boolean') {
+        next[name] = value;
+      }
+    }
+    this.capabilities = next;
+    this.emit('capabilities_ready', this.capabilities);
+  }
+
   startEventQueue() {
+    if (slBridge.connected) return;
+    if (typeof this.capabilities.EventQueueGet !== 'string' || !this.capabilities.EventQueueGet) {
+      return;
+    }
     if (this.eventQueueRunning) return;
     this.eventQueueRunning = true;
     this.pollEventQueue();
@@ -378,9 +414,17 @@ export class SLConnectionFull extends Utils.EventEmitter {
 
   async pollEventQueue() {
     if (!this.eventQueueRunning) return;
+    if (slBridge.connected) {
+      this.eventQueueRunning = false;
+      return;
+    }
 
     try {
       const url = this.capabilities.EventQueueGet;
+      if (typeof url !== 'string' || !url) {
+        this.eventQueueRunning = false;
+        return;
+      }
       const body = this.lastEventId
         ? LLSD.buildXML({ ack: this.lastEventId, done: false })
         : LLSD.buildXML({ done: false });
@@ -944,8 +988,13 @@ export class SLConnectionFull extends Utils.EventEmitter {
     return slBridge.fetchFriends();
   }
 
-  getCapability(name: string) {
-    return this.capabilities[name];
+  getCapability(name: string): string | undefined {
+    const entry = this.capabilities[name];
+    return typeof entry === 'string' && entry.trim().length > 0 ? entry : undefined;
+  }
+  hasCapability(name: string): boolean {
+    const entry = this.capabilities[name];
+    return entry === true || (typeof entry === 'string' && entry.trim().length > 0);
   }
   private setState(newState: string) {
     this.state = newState;

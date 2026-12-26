@@ -46,11 +46,30 @@ class LoginTest {
     }
 
     @Test fun requestCarriesIdentityAndNoRawDeviceId() {
-        val xml = XmlRpc.methodCall("login_to_simulator", LoginClient.buildParams(req))
+        val p1 = LoginClient.buildParams(req)
+        val p2 = LoginClient.buildParams(req)
+        val xml = XmlRpc.methodCall("login_to_simulator", p1)
         assertTrue(xml.contains("<name>channel</name><value><string>Linkpoint Viewer</string>"))
+        assertTrue(xml.contains("<name>version</name><value><string>2.0.0</string>"))
         assertTrue(xml.contains("<name>agree_to_tos</name><value><boolean>1</boolean>"))
         assertFalse(xml.contains("dev-1"))
         assertFalse(xml.contains("secret"))
+        val md5 = Regex("^[0-9a-f]{32}$")
+        assertTrue(md5.matches(p1["mac"].toString()))
+        assertTrue(md5.matches(p1["id0"].toString()))
+        assertEquals(p1["mac"], p2["mac"])
+        assertEquals(p1["id0"], p2["id0"])
+    }
+
+    @Test fun allPublicGridPresetsUseHttpsAndPublicHttpIsRejectedBeforeSending() = runBlocking {
+        for (grid in Grid.ALL) {
+            assertTrue("Expected HTTPS for ${grid.key}", grid.loginUrl.startsWith("https://"))
+        }
+        val http = FakeHttp { _, _ -> ok("") }
+        val insecureReq = req.copy(grid = Grid("custom", "Insecure", "http://login.example.com/cgi-bin/login.cgi"))
+        val err = runCatching { LoginClient.login(http, insecureReq) }.exceptionOrNull()
+        assertTrue(err is IllegalArgumentException)
+        assertTrue("Credentials must not be sent over public HTTP", http.requests.isEmpty())
     }
 
     @Test fun mfaFieldsOnlyWhenGiven() {
