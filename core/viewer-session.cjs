@@ -511,6 +511,12 @@ const {
   GroupRoleChangesMessage,
 } = require('@caspertech/node-metaverse/dist/lib/classes/messages/GroupRoleChanges');
 const {
+  GroupRoleUpdateMessage,
+} = require('@caspertech/node-metaverse/dist/lib/classes/messages/GroupRoleUpdate');
+const {
+  RegionEnvironment,
+} = require('@caspertech/node-metaverse/dist/lib/classes/public/RegionEnvironment');
+const {
   RequestPayPriceMessage,
 } = require('@caspertech/node-metaverse/dist/lib/classes/messages/RequestPayPrice');
 const {
@@ -835,6 +841,8 @@ class ViewerSession {
     this.activeGestures = new Map();
     this.activeGroupId = '00000000-0000-0000-0000-000000000000';
     this.activeRoleId = '00000000-0000-0000-0000-000000000000';
+    this.watchedCaps = null;
+    this.watchedCapsSub = null;
     /** Filled in by connect(): who is logged in and where. */
     this.identity = { agentId: '', firstName: '', lastName: '', simName: '', inventoryRootId: '' };
   }
@@ -848,7 +856,7 @@ class ViewerSession {
         this.decodedAssets.set(`texture:${data.assetId}`, { type, data });
       else if (type === 'material-ready' && data?.assetId)
         this.decodedAssets.set(`material:${data.assetId}`, { type, data });
-      else if (type === 'terrain' || type === 'world-data')
+      else if (type === 'terrain' || type === 'world-data' || type === 'environment')
         this.decodedAssets.set(type, { type, data });
     }
     this.sendEvent(type, data);
@@ -1970,8 +1978,12 @@ class ViewerSession {
       onChange: (list) => this.send('voice-neighbors', { neighbors: list }),
     });
     this.subscriptions.push({
-      unsubscribe: observeEventQueue((events) => this.neighbors.handleEvents(events)),
+      unsubscribe: observeEventQueue((events) => {
+        this.neighbors.handleEvents(events);
+        this.handleEventQueueEvents(events);
+      }),
     });
+    this.watchRegionCapabilities(region);
     this.syncNeighborCurrent();
     const neighborTimer = setInterval(() => this.syncNeighborCurrent(), 2000);
     neighborTimer.unref?.();
@@ -2032,7 +2044,217 @@ class ViewerSession {
       inventory_root: inventoryRootId,
       message: reply?.loginMessage || 'Connected to Second Life',
       world_data: worldData,
+      capabilities: this.getCapabilities(),
     };
+  }
+
+  /**
+   * Return a sanitized Record<CapName, boolean> map for the active region.
+   * Secret capability URLs remain strictly inside ViewerSession and are never transmitted.
+   */
+  getCapabilities() {
+    const region = this.currentRegion();
+    const raw =
+      region?.caps &&
+      typeof region.caps.capabilities === 'object' &&
+      region.caps.capabilities !== null
+        ? region.caps.capabilities
+        : !region?.caps &&
+            region?.capabilities &&
+            typeof region.capabilities === 'object' &&
+            region.capabilities !== null
+          ? region.capabilities
+          : null;
+    const sanitized = {};
+    if (!raw) return sanitized;
+    for (const [name, value] of Object.entries(raw)) {
+      if (value === true || (typeof value === 'string' && value.trim().length > 0)) {
+        sanitized[name] = true;
+      }
+    }
+    return sanitized;
+  }
+
+  emitCapabilities() {
+    const caps = this.getCapabilities();
+    this.send('capabilities', caps);
+    return caps;
+  }
+
+  /**
+   * Bind to the active region's Caps lifecycle so capability readiness and EEP environment
+   * updates stream to clients once seed negotiation settles or after region handoffs/teleports.
+   */
+  watchRegionCapabilities(region = this.currentRegion()) {
+    const caps = region?.caps || null;
+    if (!caps) return;
+    if (this.watchedCaps === caps) return;
+    if (this.watchedCapsSub) {
+      try {
+        this.watchedCapsSub.unsubscribe();
+      } catch {
+        /* already unsubscribed */
+      }
+      this.watchedCapsSub = null;
+    }
+    this.watchedCaps = caps;
+
+    const onReady = () => {
+      this.emitCapabilities();
+      void this.refreshEnvironment(this.currentRegion() || region);
+    };
+
+    if (typeof caps.onGotSeedCap?.subscribe === 'function') {
+      this.watchedCapsSub = caps.onGotSeedCap.subscribe(() => onReady());
+    }
+    if (caps.gotSeedCap || Object.keys(this.getCapabilities()).length > 0) {
+      queueMicrotask(() => onReady());
+    }
+  }
+
+  /**
+   * Fetch/serialize EEP environment settings from ExtEnvironment or EnvironmentSettings and emit
+   * a live `environment` event. Never logs raw capability URLs.
+   */
+  async refreshEnvironment(region = this.currentRegion(), options = {}) {
+    if (!region) return null;
+    const force = Boolean(options?.force);
+
+    if (!force && region.environment) {
+      const serialized = serializeEnvironment(region.environment);
+      if (serialized) {
+        this.send('environment', serialized);
+        return serialized;
+      }
+    }
+
+    const caps = region.caps;
+    if (caps) {
+      const candidates = ['ExtEnvironment', 'EnvironmentSettings'];
+      for (const capName of candidates) {
+        const capAvailable =
+          typeof caps.isCapAvailable === 'function'
+            ? await caps.isCapAvailable(capName).catch(() => false)
+            : Boolean(caps.capabilities?.[capName]);
+        if (!capAvailable) continue;
+        try {
+          let rawPayload = null;
+          if (typeof caps.capsGetString === 'function') {
+            rawPayload = await caps.capsGetString(capName);
+          } else if (typeof caps.capsGetXML === 'function') {
+            rawPayload = await caps.capsGetXML(capName);
+          }
+          if (!rawPayload) continue;
+          const parsed =
+            typeof rawPayload === 'string' ? LLSD.LLSD.parseXML(rawPayload) : rawPayload;
+          if (parsed && typeof parsed === 'object') {
+            const isWireLlsd = Boolean(
+              parsed.environment ||
+              parsed.day_cycle ||
+              parsed.day_length !== undefined ||
+              parsed.day_offset !== undefined,
+            );
+            if (isWireLlsd) {
+              try {
+                region.environment = new RegionEnvironment(parsed);
+              } catch {
+                region.environment = parsed;
+              }
+            } else {
+              region.environment = parsed;
+            }
+            const serialized = serializeEnvironment(region.environment);
+            if (serialized) {
+              this.send('environment', serialized);
+              return serialized;
+            }
+          }
+        } catch (error) {
+          const regionLabel = region.regionName || region.name || 'unknown-region';
+          console.warn(
+            `[SL Session] Failed to resolve ${capName} for region ${regionLabel}: ${error?.message || 'unknown error'}`,
+          );
+        }
+      }
+    }
+
+    if (region.environment) {
+      const serialized = serializeEnvironment(region.environment);
+      if (serialized) {
+        this.send('environment', serialized);
+        return serialized;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Observe EventQueueGet batches for region handoffs and asynchronous environment updates.
+   */
+  handleEventQueueEvents(events) {
+    if (!Array.isArray(events) || events.length === 0) return;
+    let needsCapabilityRefresh = false;
+    let needsEnvironmentRefresh = false;
+    let inlineEnvironment = null;
+
+    for (const event of events) {
+      const message = String(event?.message || '');
+      if (!message) continue;
+      if (
+        message === 'EstablishAgentCommunication' ||
+        message === 'TeleportFinish' ||
+        message === 'CrossedRegion' ||
+        message === 'SimulatorFeatures'
+      ) {
+        needsCapabilityRefresh = true;
+        needsEnvironmentRefresh = true;
+      } else if (
+        message === 'ExtEnvironment' ||
+        message === 'EnvironmentSettings' ||
+        message === 'RegionEnvironment' ||
+        message === 'ParcelEnvironment' ||
+        message === 'EnvironmentUpdate'
+      ) {
+        needsEnvironmentRefresh = true;
+        if (event.body && typeof event.body === 'object') {
+          inlineEnvironment = event.body;
+        }
+      }
+    }
+
+    if (needsCapabilityRefresh) {
+      const region = this.currentRegion();
+      this.watchRegionCapabilities(region);
+      this.emitCapabilities();
+    }
+
+    if (inlineEnvironment) {
+      const region = this.currentRegion();
+      let envObj = inlineEnvironment;
+      const isWireLlsd = Boolean(
+        inlineEnvironment.environment ||
+        inlineEnvironment.day_cycle ||
+        inlineEnvironment.day_length !== undefined ||
+        inlineEnvironment.day_offset !== undefined,
+      );
+      if (isWireLlsd) {
+        try {
+          envObj = new RegionEnvironment(inlineEnvironment);
+        } catch {
+          /* use raw serialized shape */
+        }
+      }
+      if (region) region.environment = envObj;
+      const serialized = serializeEnvironment(envObj);
+      if (serialized) {
+        this.send('environment', serialized);
+        return;
+      }
+    }
+
+    if (needsEnvironmentRefresh) {
+      void this.refreshEnvironment(this.currentRegion(), { force: true });
+    }
   }
 
   // ---- communication ----------------------------------------------------------------------------
@@ -2263,8 +2485,13 @@ class ViewerSession {
 
   // ---- agent actions ----------------------------------------------------------------------------
 
-  teleport(params) {
-    return actions.teleport(this.requireBot(), params);
+  async teleport(params) {
+    const result = await actions.teleport(this.requireBot(), params);
+    const region = this.currentRegion();
+    this.watchRegionCapabilities(region);
+    this.emitCapabilities();
+    void this.refreshEnvironment(region, { force: true });
+    return result;
   }
   touchObject(params) {
     return actions.touchObject(this.requireBot(), params);
@@ -2313,6 +2540,10 @@ class ViewerSession {
     const message = new TeleportLandmarkRequestMessage();
     message.Info = { AgentID: agentId, SessionID: circuit.sessionID, LandmarkID: UUID.zero() };
     circuit.sendMessage(message, PacketFlags.Reliable);
+    const region = this.currentRegion();
+    this.watchRegionCapabilities(region);
+    this.emitCapabilities();
+    void this.refreshEnvironment(region, { force: true });
     return { requested: 'home' };
   }
 
@@ -2814,6 +3045,9 @@ class ViewerSession {
   syncNeighborCurrent() {
     const region = this.currentRegion();
     const handle = region?.regionHandle;
+    if (region?.caps) {
+      this.watchRegionCapabilities(region);
+    }
     if (!region?.caps || handle === undefined || handle === null) return;
     this.neighbors?.setCurrent(
       BigInt.asUintN(64, BigInt(handle.toString())).toString(),
@@ -3207,6 +3441,114 @@ class ViewerSession {
       success: true,
       groupId: targetGroupId,
       changes: normalizedChanges,
+    };
+  }
+
+  /**
+   * Create, update, or delete a group role via GroupRoleUpdate UDP (0xFFFF017A, Low 378).
+   */
+  async updateGroupRole({
+    groupId,
+    roleId,
+    name = '',
+    title = '',
+    description = '',
+    powers = '0',
+    updateType = 3,
+  } = {}) {
+    const ZERO_UUID = '00000000-0000-0000-0000-000000000000';
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const targetGroupId = typeof groupId === 'string' ? groupId.trim() : '';
+    if (!uuidRegex.test(targetGroupId)) {
+      throw new Error(`Invalid group ID format: ${targetGroupId}`);
+    }
+
+    const UPDATE_TYPE_MAP = {
+      no_update: 0,
+      update_data: 1,
+      update_powers: 2,
+      update_all: 3,
+      update: 3,
+      create: 4,
+      delete: 5,
+    };
+    let resolvedUpdateType = 3;
+    if (
+      typeof updateType === 'number' &&
+      Number.isInteger(updateType) &&
+      updateType >= 0 &&
+      updateType <= 5
+    ) {
+      resolvedUpdateType = updateType;
+    } else if (
+      typeof updateType === 'string' &&
+      updateType.trim().toLowerCase() in UPDATE_TYPE_MAP
+    ) {
+      resolvedUpdateType = UPDATE_TYPE_MAP[updateType.trim().toLowerCase()];
+    }
+
+    const rawRoleId = typeof roleId === 'string' ? roleId.trim() : '';
+    const targetRoleId = rawRoleId || (resolvedUpdateType === 4 ? crypto.randomUUID() : '');
+    if (!uuidRegex.test(targetRoleId)) {
+      throw new Error(`Invalid role ID format: ${targetRoleId}`);
+    }
+
+    let powersBigInt = 0n;
+    if (typeof powers === 'bigint') {
+      powersBigInt = powers;
+    } else if (typeof powers === 'number' && Number.isFinite(powers)) {
+      powersBigInt = BigInt(Math.max(0, Math.trunc(powers)));
+    } else if (typeof powers === 'string' && powers.trim()) {
+      powersBigInt = BigInt(powers.trim());
+    }
+    const powersLong = Long.fromString(powersBigInt.toString(), true);
+
+    const safeName = truncateUtf8Bytes(typeof name === 'string' ? name : '', 255);
+    const safeDesc = truncateUtf8Bytes(typeof description === 'string' ? description : '', 255);
+    const safeTitle = truncateUtf8Bytes(typeof title === 'string' ? title : '', 255);
+
+    if (this.bot) {
+      const circuit = this.currentRegion()?.circuit;
+      if (circuit) {
+        const agentUUIDStr =
+          this.identity.agentId || this.bot.agent?.agentID?.toString() || ZERO_UUID;
+        const sessionUUIDStr = circuit.sessionID?.toString() || ZERO_UUID;
+
+        const msg = new GroupRoleUpdateMessage();
+        msg.AgentData = {
+          AgentID: new UUID(agentUUIDStr),
+          SessionID: new UUID(sessionUUIDStr),
+          GroupID: new UUID(targetGroupId),
+        };
+        msg.RoleData = [
+          {
+            RoleID: new UUID(targetRoleId),
+            Name: Buffer.from(safeName, 'utf8'),
+            Description: Buffer.from(safeDesc, 'utf8'),
+            Title: Buffer.from(safeTitle, 'utf8'),
+            Powers: powersLong,
+            UpdateType: resolvedUpdateType,
+          },
+        ];
+        circuit.sendMessage(msg, PacketFlags.Reliable);
+      }
+    }
+
+    const payload = {
+      groupId: targetGroupId,
+      roleId: targetRoleId,
+      name: safeName,
+      title: safeTitle,
+      description: safeDesc,
+      powers: powersBigInt.toString(),
+      updateType: resolvedUpdateType,
+    };
+    this.send('group_role_updated', payload);
+
+    return {
+      success: true,
+      ...payload,
+      messageId: '0xFFFF017A',
     };
   }
 
@@ -4922,7 +5264,7 @@ class ViewerSession {
       state: 'CONNECTED',
       latencyMs: typeof circuit?.ping === 'number' ? circuit.ping : null,
       packetLossPct: typeof circuit?.packetLoss === 'number' ? circuit.packetLoss : null,
-      capabilities: Object.keys(region?.caps || region?.capabilities || {}).length,
+      capabilities: Object.keys(this.getCapabilities()).length,
       circuitCode: circuit?.circuitCode || null,
       simAddress: region?.ip || circuit?.ip || '',
       simPort: region?.port || circuit?.port || null,
@@ -5161,6 +5503,15 @@ class ViewerSession {
         /* already gone */
       }
     }
+    if (this.watchedCapsSub) {
+      try {
+        this.watchedCapsSub.unsubscribe();
+      } catch {
+        /* already gone */
+      }
+      this.watchedCapsSub = null;
+    }
+    this.watchedCaps = null;
     this.appearanceWatcher = null;
     this.assetRequests.clear();
     this.resetAssetFailures();
@@ -5461,6 +5812,7 @@ module.exports = {
   serializeTerrainMaterials,
   PCode,
   ParcelPropertiesUpdateMessage,
+  GroupRoleUpdateMessage,
   CreateInventoryItemMessage,
   ActivateGesturesMessage,
   DeactivateGesturesMessage,

@@ -11,6 +11,7 @@ const READ_ONLY_CALLS = new Set([
   'requestPayPrice',
   'getObjectPayQuote',
   'getDiagnostics',
+  'getCapabilities',
   'getFriends',
   'getGroups',
   'getGroupDetails',
@@ -437,6 +438,33 @@ export class SLBridge extends Utils.EventEmitter {
       groupId: string;
       changes: Array<{ roleId: string; memberId: string; change: number }>;
     }>('modifyGroupRole', params);
+  }
+  updateGroupRole(params: {
+    groupId: string;
+    roleId?: string;
+    name?: string;
+    title?: string;
+    description?: string;
+    powers?: string | number | bigint;
+    updateType?: number | string;
+  }) {
+    return this.call<{
+      success: boolean;
+      groupId: string;
+      roleId: string;
+      name: string;
+      title: string;
+      description: string;
+      powers: string;
+      updateType: number;
+      messageId: string;
+    }>('updateGroupRole', {
+      ...params,
+      ...(typeof params.powers === 'bigint' ? { powers: params.powers.toString() } : {}),
+    });
+  }
+  getCapabilities() {
+    return this.call<Record<string, boolean>>('getCapabilities');
   }
   respondScriptDialog(params: { id: string; buttonIndex?: number; text?: string }) {
     return this.call<{ answered: boolean }>('respondScriptDialog', params);

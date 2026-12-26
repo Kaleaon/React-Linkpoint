@@ -43,10 +43,16 @@ export default function CapabilityExplorer() {
     void tick;
     const rawCaps = app?.protocol?.capabilities;
     const capsObj = typeof rawCaps === 'object' && rawCaps !== null ? rawCaps : {};
-    const entries = Object.keys(capsObj).map((name) => ({
-      name,
-      endpoint: capsObj[name] || '',
-    }));
+    const entries = Object.keys(capsObj).map((name) => {
+      const rawValue = capsObj[name];
+      const endpoint = typeof rawValue === 'string' ? rawValue : '';
+      const active = rawValue === true || endpoint.trim().length > 0;
+      return {
+        name,
+        endpoint,
+        active,
+      };
+    });
     return entries.sort((a, b) => a.name.localeCompare(b.name));
   }, [tick]);
 
@@ -57,7 +63,8 @@ export default function CapabilityExplorer() {
     if (!query) return allCapabilities;
     return allCapabilities.filter((item) => {
       const matchName = item.name.toLowerCase().includes(query);
-      const matchEndpoint = item.endpoint.toLowerCase().includes(query);
+      const matchEndpoint =
+        typeof item.endpoint === 'string' && item.endpoint.toLowerCase().includes(query);
       return matchName || matchEndpoint;
     });
   }, [allCapabilities, searchQuery]);
@@ -306,6 +313,7 @@ export default function CapabilityExplorer() {
           {filteredCapabilities.map((item) => {
             const hasEndpoint =
               typeof item.endpoint === 'string' && item.endpoint.trim().length > 0;
+            const isActive = Boolean(item.active);
             const endpointDisplay = hasEndpoint ? item.endpoint : '—';
 
             return (
@@ -347,21 +355,21 @@ export default function CapabilityExplorer() {
                       fontSize: 10,
                       fontWeight: 700,
                       letterSpacing: '.06em',
-                      color: hasEndpoint ? V.ok || V.pri : V.ink2,
+                      color: isActive ? V.ok || V.pri : V.ink2,
                       padding: '2px 6px',
                       borderRadius: 3,
                       background: V.sec2,
                       flexShrink: 0,
                     }}
                   >
-                    {hasEndpoint ? 'ACTIVE' : 'NO ENDPOINT'}
+                    {isActive ? 'ACTIVE' : 'NO ENDPOINT'}
                   </span>
                 </div>
                 <div
                   data-testid="capability-endpoint"
                   style={{
                     font: `11px/1.4 monospace`,
-                    color: hasEndpoint ? V.ink2 : V.ink2,
+                    color: V.ink2,
                     wordBreak: 'break-all',
                     userSelect: 'all',
                   }}

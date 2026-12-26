@@ -3,6 +3,7 @@
  */
 
 import { Utils } from './utils';
+import { LLSD } from './llsd';
 import { Graphics3D } from './graphics-3d';
 import { Camera3D } from './camera-3d';
 import { Scene3D } from './scene-3d';
@@ -3771,27 +3772,44 @@ export class WorldViewer extends Utils.EventEmitter {
     if (typeof this.protocol?.sendPacket === 'function') {
       let capDispatched = false;
       const capCandidates = ['ParcelPropertiesUpdate', 'UpdateParcelProperties'];
-      let capUrl: string | undefined;
+      let capEntry: string | boolean | undefined;
 
       for (const name of capCandidates) {
         if (typeof this.protocol.getCapability === 'function') {
           try {
-            capUrl = await Promise.race([
+            capEntry = await Promise.race([
               Promise.resolve(this.protocol.getCapability(name)),
               new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 1000)),
             ]);
           } catch {
-            capUrl = undefined;
+            capEntry = undefined;
           }
         } else if (this.protocol.capabilities?.[name]) {
-          capUrl = this.protocol.capabilities[name];
+          capEntry = this.protocol.capabilities[name];
         } else if (this.region?.capabilities?.[name]) {
-          capUrl = this.region.capabilities[name];
+          capEntry = this.region.capabilities[name];
         }
-        if (capUrl) break;
+        if (capEntry) break;
       }
 
-      if (capUrl) {
+      if (
+        capEntry === true &&
+        slBridge.connected &&
+        typeof slBridge?.updateParcelProperties === 'function'
+      ) {
+        try {
+          const res = await slBridge.updateParcelProperties(mergedData);
+          if (res?.transport) {
+            transport = res.transport;
+          } else {
+            transport = 'capability';
+          }
+          capDispatched = true;
+        } catch {
+          capDispatched = false;
+        }
+      } else if (typeof capEntry === 'string' && capEntry.trim().length > 0) {
+        const capUrl = capEntry;
         try {
           const llsdMap = {
             local_id: mergedData.localId,
@@ -3834,7 +3852,7 @@ export class WorldViewer extends Utils.EventEmitter {
                   'Content-Type': 'application/llsd+xml',
                   Accept: 'application/llsd+xml, application/json',
                 },
-                body: JSON.stringify(llsdMap),
+                body: LLSD.buildXML(llsdMap),
               }),
               new Promise<Response>((_, reject) =>
                 setTimeout(() => reject(new Error('timeout')), 1000),
