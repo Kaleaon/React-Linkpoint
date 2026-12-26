@@ -315,8 +315,9 @@ async function acceptGroupNoticeAttachment(bot, pending, params = {}) {
   const folderId = idString(params.folderId);
 
   const cmd = commands(bot);
+  let result = null;
   if (cmd.groups && typeof cmd.groups.acceptGroupNoticeAttachment === 'function') {
-    await cmd.groups.acceptGroupNoticeAttachment({
+    result = await cmd.groups.acceptGroupNoticeAttachment({
       groupId,
       attachmentItemId,
       attachmentOwnerId,
@@ -324,7 +325,7 @@ async function acceptGroupNoticeAttachment(bot, pending, params = {}) {
       ...params,
     });
   } else if (cmd.inventory && typeof cmd.inventory.acceptGroupNoticeAttachment === 'function') {
-    await cmd.inventory.acceptGroupNoticeAttachment({
+    result = await cmd.inventory.acceptGroupNoticeAttachment({
       groupId,
       attachmentItemId,
       attachmentOwnerId,
@@ -335,7 +336,23 @@ async function acceptGroupNoticeAttachment(bot, pending, params = {}) {
   if (params && params.id) {
     pending.remove(params.id);
   }
-  return { accepted: true, groupId: groupId || null, attachmentItemId: attachmentItemId || null };
+  const assetId = idString(
+    result?.assetId ||
+      result?.assetID ||
+      result?.landmarkAssetId ||
+      params.assetId ||
+      noticeEvent?.assetId ||
+      noticeEvent?.assetID,
+  );
+  const resolvedItemId = idString(
+    result?.itemId || result?.itemID || result?.attachmentItemId || attachmentItemId,
+  );
+  return {
+    accepted: true,
+    groupId: groupId || null,
+    attachmentItemId: resolvedItemId || null,
+    ...(assetId ? { assetId } : {}),
+  };
 }
 
 /** Decline an inventory offer. */

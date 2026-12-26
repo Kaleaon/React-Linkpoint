@@ -2302,10 +2302,47 @@ export function NoticeAttachmentBanner({ notice, V: propV = undefined, t: propT 
 
   const handleTeleport = async () => {
     if (!app.protocol) return;
+    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const ZERO_UUID = '00000000-0000-0000-0000-000000000000';
+    const isValidAssetId = (id) =>
+      typeof id === 'string' && UUID_RE.test(id.trim()) && id.trim() !== ZERO_UUID;
+    const label = (attName || notice.subject || 'Landmark').trim();
+    const itemId = attachment?.attachmentItemId || notice.attachmentItemId;
+    let assetId =
+      attachment?.assetId ||
+      notice.assetId ||
+      attachment?.attachmentAssetId ||
+      notice.attachmentAssetId ||
+      (itemId ? app.inventory?.getItem?.(itemId)?.assetId : null) ||
+      null;
+
     try {
-      const destination = attName || notice.subject;
-      await app.protocol.teleportTo(destination);
-      Utils.showToast(`Teleporting to ${destination}...`, 'info');
+      if (!isSaved || !isValidAssetId(assetId)) {
+        if (typeof app.protocol.acceptGroupNoticeAttachment === 'function') {
+          const accepted = await app.protocol.acceptGroupNoticeAttachment({
+            id: notice.id,
+            noticeId: notice.id,
+            groupId: notice.groupId,
+            attachmentItemId: itemId,
+            attachmentOwnerId: attachment?.attachmentOwnerId || notice.attachmentOwnerId,
+          });
+          app.notices.markAttachmentSaved(notice.id);
+          const acceptedAssetId =
+            accepted?.assetId ||
+            (accepted?.attachmentItemId
+              ? app.inventory?.getItem?.(accepted.attachmentItemId)?.assetId
+              : null) ||
+            (itemId ? app.inventory?.getItem?.(itemId)?.assetId : null);
+          if (isValidAssetId(acceptedAssetId)) {
+            assetId = acceptedAssetId.trim();
+          }
+        }
+      }
+      if (!isValidAssetId(assetId)) {
+        throw new Error('Landmark asset ID is unavailable for this notice attachment');
+      }
+      await app.protocol.teleportLandmark(assetId, label);
+      Utils.showToast(`Teleporting to ${label}...`, 'info');
     } catch (err) {
       if (!app.interactions.teleportSession) {
         const msg = err instanceof Error ? err.message : String(err || 'Teleport failed');

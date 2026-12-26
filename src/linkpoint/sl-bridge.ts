@@ -23,6 +23,7 @@ const READ_ONLY_CALLS = new Set([
   'getSceneSnapshot',
   'getTransactionHistory',
   'searchDir',
+  'resolveDirectoryTarget',
 ]);
 
 export interface SLBridgeConnectParams {
@@ -351,8 +352,52 @@ export class SLBridge extends Utils.EventEmitter {
       message: string;
     }>('teleport', params);
   }
-  teleportHome() {
-    return this.call<{ requested: string }>('teleportHome');
+  teleportHome(params?: { timeout?: number }) {
+    return this.call<{
+      requested: string;
+      arrived?: boolean;
+      cancelled?: boolean;
+      type?: 'finish' | 'local';
+      regionName?: string;
+      position?: [number, number, number] | null;
+    }>('teleportHome', params);
+  }
+  teleportLandmark(params: { assetId: string; name?: string; timeout?: number }) {
+    return this.call<{
+      requested: string;
+      assetId: string;
+      arrived?: boolean;
+      cancelled?: boolean;
+      type?: 'finish' | 'local';
+      regionName?: string;
+      position?: [number, number, number] | null;
+    }>('teleportLandmark', params);
+  }
+  cancelTeleport() {
+    return this.call<{ cancelled: boolean; sent?: boolean }>('cancelTeleport');
+  }
+  resolveDirectoryTarget(params: {
+    type: 'places' | 'events' | 'classifieds' | 'place' | 'event' | 'classified';
+    id?: string | number;
+    parcelId?: string;
+    eventId?: number;
+    classifiedId?: string;
+    timeout?: number;
+  }) {
+    return this.call<{
+      type: 'places' | 'events' | 'classifieds';
+      region: string;
+      x: number;
+      y: number;
+      z: number;
+      name?: string;
+      parcelId?: string;
+      eventId?: number;
+      classifiedId?: string;
+      globalX?: number;
+      globalY?: number;
+      globalZ?: number;
+    }>('resolveDirectoryTarget', params);
   }
   wearItem(params: { itemId: string }) {
     return this.call<{ worn: string; baked: boolean; reason?: string }>('wearItem', params);
@@ -505,7 +550,12 @@ export class SLBridge extends Utils.EventEmitter {
     attachmentOwnerId?: string;
     folderId?: string;
   }) {
-    return this.call<{ accepted: boolean }>('acceptGroupNoticeAttachment', params);
+    return this.call<{
+      accepted: boolean;
+      groupId?: string | null;
+      attachmentItemId?: string | null;
+      assetId?: string | null;
+    }>('acceptGroupNoticeAttachment', params);
   }
   dismissInteraction(params: { id: string }) {
     return this.call<{ dismissed: boolean }>('dismissInteraction', params);

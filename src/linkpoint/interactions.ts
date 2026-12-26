@@ -70,6 +70,7 @@ export interface TeleportSession {
   active: boolean;
   destination: string;
   regionName?: string;
+  landmarkAssetId?: string | null;
   phase: TeleportPhase;
   stepPercent: number;
   statusText: string;
@@ -120,7 +121,11 @@ export class InteractionsManager extends Utils.EventEmitter {
     this.protocol.on('connection_failed', () => this.clear());
 
     this.protocol.on('teleport_started', (data: any) =>
-      this.startTeleportSession(data?.destination || 'Destination'),
+      this.startTeleportSession(
+        data?.destination || 'Destination',
+        data?.landmarkAssetId ?? null,
+        data?.percent,
+      ),
     );
     this.protocol.on('teleport_progress', (data: any) =>
       this.updateTeleportProgress(
@@ -176,14 +181,22 @@ export class InteractionsManager extends Utils.EventEmitter {
     }
   }
 
-  startTeleportSession(destination: string): TeleportSession {
+  startTeleportSession(
+    destination: string,
+    landmarkAssetId: string | null = null,
+    initialPercent?: number,
+  ): TeleportSession {
     const wasActive = this.activeTeleport !== null;
     this.clearCompletionTimer();
+    const stepPercent = Number.isFinite(Number(initialPercent))
+      ? Math.min(100, Math.max(0, Number(initialPercent)))
+      : 10;
     this.activeTeleport = {
       active: true,
       destination,
+      ...(landmarkAssetId ? { landmarkAssetId } : {}),
       phase: 'initiating',
-      stepPercent: 10,
+      stepPercent,
       statusText: `Resolving ${destination}...`,
       error: null,
       startedAt: Date.now(),

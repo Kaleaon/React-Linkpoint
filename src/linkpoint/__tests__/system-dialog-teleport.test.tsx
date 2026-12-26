@@ -324,7 +324,7 @@ describe('SystemDialog Teleport Sheet', () => {
     expect(fill.style.background).toBeTruthy();
   });
 
-  it('paints 65% preparing, 90% arriving, and 100% zero-gap convergence for 500ms before unmounting', async () => {
+  it('streams simulator teleport-start, teleport-progress, and teleport-finish events through 100% convergence for 500ms before unmounting', async () => {
     vi.useFakeTimers();
     try {
       (app.protocol as any).connected = true;
@@ -346,22 +346,52 @@ describe('SystemDialog Teleport Sheet', () => {
         await vi.advanceTimersToNextFrame();
       });
 
-      // 1. In-flight RPC paints 65% preparing state
+      // 1. Before simulator packets arrive, stays at initial 15% initiating (no synthetic 40%/65%)
+      const hero15 = host.querySelector('[data-testid="teleport-crystal-hero"]') as HTMLElement;
+      expect(hero15).not.toBeNull();
+      expect(hero15.getAttribute('data-step-percent')).toBe('15');
+      expect(host.textContent).toContain('15%');
+
+      // 2. Simulator streams TeleportStart (40%) and TeleportProgress (65%)
+      await act(async () => {
+        slBridge.emit('teleport-start', {
+          phase: 'contacting',
+          percent: 40,
+          statusText: 'Contacting destination region...',
+        });
+        await vi.advanceTimersToNextFrame();
+      });
+      expect(host.textContent).toContain('40%');
+
+      await act(async () => {
+        slBridge.emit('teleport-progress', {
+          phase: 'preparing',
+          percent: 65,
+          statusText: 'Preparing avatar transfer...',
+        });
+        await vi.advanceTimersToNextFrame();
+      });
+
       const hero65 = host.querySelector('[data-testid="teleport-crystal-hero"]') as HTMLElement;
       const bar65 = host.querySelector('[data-testid="asset-progress-bar"]') as HTMLElement;
-      expect(hero65).not.toBeNull();
       expect(hero65.getAttribute('data-step-percent')).toBe('65');
       expect(bar65.style.width).toBe('65%');
       expect(host.textContent).toContain('65%');
       expect(host.textContent).toContain('Preparing avatar transfer...');
 
-      // 2. Resolve bridge RPC -> yields 1 animation frame at 90% arriving before completion
+      // 3. Simulator streams TeleportFinish (90%) -> paints 90% arriving frame before bridge RPC resolves
       await act(async () => {
+        slBridge.emit('teleport-finish', {
+          phase: 'arriving',
+          percent: 90,
+          statusText: 'Arriving at destination...',
+          regionName: 'Ahern',
+        });
+        await vi.advanceTimersToNextFrame();
         resolveBridge({ requested: { region: 'Ahern', x: 128, y: 128, z: 30 }, message: 'ok' });
         await Promise.resolve();
       });
 
-      // Advance exactly one animation frame: 90% frame paints first
       expect(app.interactions.teleportSession?.phase).toBe('arriving');
       expect(app.interactions.teleportSession?.stepPercent).toBe(90);
       expect(host.textContent).toContain('90%');
@@ -404,6 +434,46 @@ describe('SystemDialog Teleport Sheet', () => {
       (app.protocol as any).connected = false;
       (slBridge as any).connected = false;
       vi.useRealTimers();
+    }
+  });
+
+  it('sends TeleportCancel via slBridge.cancelTeleport on CANCEL click and replays landmark requests on RETRY', async () => {
+    (app.protocol as any).connected = true;
+    (slBridge as any).connected = true;
+    const LANDMARK_UUID = '44444444-5555-6666-7777-888888888888';
+    const cancelSpy = vi
+      .spyOn(slBridge, 'cancelTeleport')
+      .mockResolvedValue({ cancelled: true, sent: true });
+    const landmarkSpy = vi
+      .spyOn(slBridge, 'teleportLandmark')
+      .mockRejectedValueOnce(new Error('Region temporarily unavailable'))
+      .mockImplementationOnce(() => new Promise<any>(() => {}));
+
+    try {
+      const host = await mount();
+
+      // 1. Failed landmark teleport displays RETRY and replays teleportLandmark on click
+      await act(async () => {
+        await app.protocol.teleportLandmark(LANDMARK_UUID, 'Jazz Club').catch(() => {});
+      });
+      expect(app.interactions.teleportSession?.phase).toBe('failed');
+      expect(app.interactions.teleportSession?.landmarkAssetId).toBe(LANDMARK_UUID);
+      expect(host.textContent).toContain('TELEPORT FAILED');
+
+      await click(button(host, 'RETRY'));
+      expect(landmarkSpy).toHaveBeenCalledTimes(2);
+      expect(landmarkSpy).toHaveBeenLastCalledWith({
+        assetId: LANDMARK_UUID,
+        name: 'Jazz Club',
+      });
+
+      // 2. Clicking CANCEL sends TeleportCancel to the simulator
+      await click(button(host, 'CANCEL'));
+      expect(cancelSpy).toHaveBeenCalled();
+      expect(app.interactions.teleportSession).toBeNull();
+    } finally {
+      (app.protocol as any).connected = false;
+      (slBridge as any).connected = false;
     }
   });
 
@@ -505,9 +575,25 @@ describe('SystemDialog Teleport Sheet', () => {
     app.auth.user = { id: 'agent-1', fullName: 'Test Resident', grid: 'opensim' };
 
     const pending = () => new Promise<any>(() => {});
+    const LANDMARK_ASSET_ID = '55555555-6666-7777-8888-999999999999';
     vi.spyOn(slBridge, 'teleport').mockImplementation(pending as any);
     vi.spyOn(slBridge, 'teleportHome').mockImplementation(pending as any);
+    vi.spyOn(slBridge, 'teleportLandmark').mockImplementation(pending as any);
+    vi.spyOn(slBridge, 'cancelTeleport').mockResolvedValue({ cancelled: true, sent: true });
     vi.spyOn(slBridge, 'acceptLure').mockImplementation(pending as any);
+    vi.spyOn(slBridge, 'acceptGroupNoticeAttachment').mockResolvedValue({
+      accepted: true,
+      attachmentItemId: 'att-1',
+      assetId: LANDMARK_ASSET_ID,
+    });
+    vi.spyOn(slBridge, 'resolveDirectoryTarget').mockImplementation(async (params: any) => ({
+      type: params.type,
+      region: 'Ahern',
+      x: 120,
+      y: 140,
+      z: 30,
+      name: `Target ${params.type}`,
+    }));
     vi.spyOn(slBridge, 'call').mockImplementation(async (method: string) => {
       if (method === 'getMapBlocks') {
         return [{ name: 'Ahern', x: 1000, y: 1000, access: 13 }];
@@ -515,7 +601,14 @@ describe('SystemDialog Teleport Sheet', () => {
       return {};
     });
     vi.spyOn(slBridge, 'searchDir').mockImplementation(async (params: any) => ({
-      results: [{ id: 'res-1', name: `Target ${params.category}`, type: params.category }],
+      results: [
+        {
+          id: params.category === 'events' ? '101' : '22222222-3333-4444-5555-666666666666',
+          eventId: params.category === 'events' ? 101 : undefined,
+          name: `Target ${params.category}`,
+          type: params.category,
+        },
+      ],
       hasMore: false,
     }));
 

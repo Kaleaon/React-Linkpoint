@@ -192,8 +192,58 @@ export class SLConnectionFull extends Utils.EventEmitter {
     ]) {
       forward(type, `scene:${type}`);
     }
+    slBridge.on('teleport-start', (data: any) => {
+      if (!this.activeTeleportSession) return;
+      this.emit('teleport_progress', {
+        phase: 'contacting',
+        percent: Number.isFinite(Number(data?.percent)) ? Number(data.percent) : 40,
+        statusText: data?.statusText || 'Contacting destination region...',
+        regionName: data?.regionName || this.activeTeleportSession.regionName,
+      });
+    });
+    slBridge.on('teleport-progress', (data: any) => {
+      if (!this.activeTeleportSession) return;
+      this.emit('teleport_progress', {
+        phase: 'preparing',
+        percent: Number.isFinite(Number(data?.percent)) ? Number(data.percent) : 65,
+        statusText: data?.statusText || data?.message || 'Preparing avatar transfer...',
+        regionName: data?.regionName || this.activeTeleportSession.regionName,
+      });
+    });
+    slBridge.on('teleport-finish', (data: any) => {
+      if (!this.activeTeleportSession) return;
+      this.activeTeleportSession.sawArriving = true;
+      if (data?.regionName) this.activeTeleportSession.regionName = data.regionName;
+      this.emit('teleport_progress', {
+        phase: 'arriving',
+        percent: Number.isFinite(Number(data?.percent)) ? Number(data.percent) : 90,
+        statusText: data?.statusText || 'Arriving at destination...',
+        regionName: data?.regionName || this.activeTeleportSession.regionName,
+      });
+    });
+    slBridge.on('teleport-local', (data: any) => {
+      if (!this.activeTeleportSession) return;
+      this.activeTeleportSession.sawArriving = true;
+      if (data?.regionName) this.activeTeleportSession.regionName = data.regionName;
+      if (Array.isArray(data?.position) && data.position.length === 3) {
+        this.activeTeleportSession.position = data.position as [number, number, number];
+      }
+      this.emit('teleport_progress', {
+        phase: 'arriving',
+        percent: Number.isFinite(Number(data?.percent)) ? Number(data.percent) : 90,
+        statusText: data?.statusText || 'Arriving at destination...',
+        regionName: data?.regionName || this.activeTeleportSession.regionName,
+      });
+    });
+    slBridge.on('teleport-failed', (data: any) => {
+      if (!this.activeTeleportSession) return;
+      const message = data?.reason || data?.message || 'Teleport failed';
+      this.activeTeleportSession.failedEmitted = true;
+      this.emit('teleport_failed', { message, error: new Error(message) });
+    });
     slBridge.on('disconnected', (data: any) => {
       this.connected = false;
+      this.activeTeleportSession = null;
       this.setState('IDLE');
       this.emit('disconnected', data);
     });
@@ -397,14 +447,27 @@ export class SLConnectionFull extends Utils.EventEmitter {
   }
 
   private teleportSeq = 0;
+  private activeTeleportSession: {
+    seq: number;
+    regionName: string;
+    position: [number, number, number] | null;
+    sawArriving: boolean;
+    failedEmitted: boolean;
+  } | null = null;
 
   cancelActiveTeleport() {
+    const hadActive = this.activeTeleportSession !== null;
     this.teleportSeq += 1;
+    this.activeTeleportSession = null;
+    if (hadActive || this.connected || slBridge.connected) {
+      void slBridge.cancelTeleport().catch(() => {});
+    }
   }
 
   private async runTeleportSession<T>(options: {
     destination: string;
     regionName?: string;
+    landmarkAssetId?: string | null;
     position?: [number, number, number] | null;
     guard: 'teleport' | 'acceptLure';
     guardDetail?: { senderId?: string; objectId?: string; destination?: string };
@@ -419,37 +482,40 @@ export class SLConnectionFull extends Utils.EventEmitter {
     );
     const seq = ++this.teleportSeq;
     const initialRegionName = options.regionName ?? destination;
+    const sessionState = {
+      seq,
+      regionName: initialRegionName,
+      position: options.position ?? null,
+      sawArriving: false,
+      failedEmitted: false,
+    };
+    this.activeTeleportSession = sessionState;
 
-    this.emit('teleport_started', { destination });
+    this.emit('teleport_started', {
+      destination,
+      percent: 15,
+      ...(options.landmarkAssetId ? { landmarkAssetId: options.landmarkAssetId } : {}),
+    });
     this.emit('teleport_progress', {
       phase: 'initiating',
       percent: 15,
       statusText: `Resolving ${destination}...`,
       regionName: initialRegionName,
     });
-    this.emit('teleport_progress', {
-      phase: 'contacting',
-      percent: 40,
-      statusText: 'Contacting destination region...',
-    });
 
     try {
-      this.emit('teleport_progress', {
-        phase: 'preparing',
-        percent: 65,
-        statusText: 'Preparing avatar transfer...',
-      });
       const result = await options.execute();
       if (seq !== this.teleportSeq) {
         return result;
       }
-      const regionName = options.resolveRegionName?.(result) || initialRegionName;
-      this.emit('teleport_progress', {
-        phase: 'arriving',
-        percent: 90,
-        statusText: 'Arriving at destination...',
-        regionName,
-      });
+      if ((result as any)?.cancelled) {
+        if (this.activeTeleportSession === sessionState) {
+          this.activeTeleportSession = null;
+        }
+        return result;
+      }
+      const regionName =
+        options.resolveRegionName?.(result) || sessionState.regionName || initialRegionName;
       this.emit('teleport_requested', result);
       await new Promise<void>((resolve) => {
         if (typeof requestAnimationFrame === 'function') {
@@ -461,7 +527,13 @@ export class SLConnectionFull extends Utils.EventEmitter {
       if (seq !== this.teleportSeq) {
         return result;
       }
+      if (this.activeTeleportSession === sessionState) {
+        this.activeTeleportSession = null;
+      }
       const requested = (result as any)?.requested;
+      const resultPosition = Array.isArray((result as any)?.position)
+        ? ((result as any).position as [number, number, number])
+        : null;
       const position: [number, number, number] | null =
         requested &&
         typeof requested === 'object' &&
@@ -469,7 +541,7 @@ export class SLConnectionFull extends Utils.EventEmitter {
         Number.isFinite(Number(requested.y)) &&
         Number.isFinite(Number(requested.z))
           ? [Number(requested.x), Number(requested.y), Number(requested.z)]
-          : (options.position ?? null);
+          : (resultPosition ?? sessionState.position ?? options.position ?? null);
       this.emit('teleport_completed', {
         regionName,
         destination,
@@ -479,7 +551,10 @@ export class SLConnectionFull extends Utils.EventEmitter {
       });
       return result;
     } catch (error: any) {
-      if (seq === this.teleportSeq) {
+      if (this.activeTeleportSession === sessionState) {
+        this.activeTeleportSession = null;
+      }
+      if (seq === this.teleportSeq && !sessionState.failedEmitted) {
         const message = error instanceof Error ? error.message : String(error || 'Teleport failed');
         this.emit('teleport_failed', { message, error });
       }
@@ -560,8 +635,47 @@ export class SLConnectionFull extends Utils.EventEmitter {
       regionName: 'Home',
       guard: 'teleport',
       execute: () => slBridge.teleportHome(),
-      resolveRegionName: () => 'Home',
+      resolveRegionName: (result: any) => result?.regionName || 'Home',
     });
+  }
+
+  /** Teleport to a landmark asset via TeleportLandmarkRequest (Low 65). */
+  async teleportLandmark(
+    assetIdOrParams: string | { assetId: string; name?: string },
+    name?: string,
+  ) {
+    const assetId =
+      typeof assetIdOrParams === 'string'
+        ? assetIdOrParams.trim()
+        : String(assetIdOrParams?.assetId || '').trim();
+    const label =
+      (typeof assetIdOrParams === 'string' ? name : assetIdOrParams?.name)?.trim() || 'Landmark';
+    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const ZERO_UUID = '00000000-0000-0000-0000-000000000000';
+    if (!assetId || !UUID_RE.test(assetId) || assetId === ZERO_UUID) {
+      throw new Error('A valid non-zero landmark assetId is required');
+    }
+    return this.runTeleportSession({
+      destination: label,
+      regionName: label,
+      landmarkAssetId: assetId,
+      guard: 'teleport',
+      execute: () => slBridge.teleportLandmark({ assetId, name: label }),
+      resolveRegionName: (result: any) => result?.regionName || label,
+    });
+  }
+
+  /** Resolve a directory listing (place, event, or classified) to region + local coordinates. */
+  async resolveDirectoryTarget(params: {
+    type: 'places' | 'events' | 'classifieds' | 'place' | 'event' | 'classified';
+    id?: string | number;
+    parcelId?: string;
+    eventId?: number;
+    classifiedId?: string;
+    timeout?: number;
+  }) {
+    this.requireConnected();
+    return slBridge.resolveDirectoryTarget(params);
   }
 
   /** A resident's public profile picture (base64), or null when they have none. */
