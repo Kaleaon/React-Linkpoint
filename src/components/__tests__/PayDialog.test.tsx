@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 import React, { createElement, act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import PayDialog from '../PayDialog.jsx';
-import { AppProvider } from '../../context/AppContext.jsx';
+import { AppContext, AppProvider } from '../../context/AppContext.jsx';
 import { ThemeProvider } from '../../context/ThemeContext.jsx';
 import { app } from '../../linkpoint/app.ts';
 
@@ -402,5 +402,202 @@ describe('PayDialog Component', () => {
 
     const payBtn = host.querySelector('button[type="submit"]') as HTMLButtonElement;
     expect(payBtn.textContent).toContain('Pay L$ 300');
+  });
+
+  it('exposes role="status", aria-live="polite", and moves focus to Done on payment success', async () => {
+    app.economy.balance = 500;
+    vi.spyOn(app.economy, 'payAvatar').mockResolvedValueOnce({
+      id: 'tx-status-1',
+      agentId: 'current',
+      targetId: 'resident-1',
+      targetName: 'Aimee Resident',
+      targetType: 'avatar',
+      amount: 10,
+      type: 'tip',
+      description: 'Tip for Aimee Resident',
+      timestamp: Date.now(),
+      status: 'success',
+    });
+
+    const host = await mount(
+      createElement(PayDialog, {
+        isOpen: true,
+        onClose: vi.fn(),
+        target: { id: 'resident-1', name: 'Aimee Resident', type: 'avatar' },
+      }),
+    );
+
+    const payBtn = host.querySelector('button[type="submit"]') as HTMLButtonElement;
+    await act(async () => {
+      payBtn.click();
+    });
+
+    const statusPanel = host.querySelector('[role="status"]');
+    expect(statusPanel).not.toBeNull();
+    expect(statusPanel?.getAttribute('aria-live')).toBe('polite');
+    expect(statusPanel?.textContent).toContain('Payment Successful');
+
+    const statusIcon = statusPanel?.querySelector('svg');
+    expect(statusIcon?.getAttribute('aria-hidden')).toBe('true');
+
+    const doneBtn = Array.from(statusPanel?.querySelectorAll('button') || []).find(
+      (b) => b.textContent?.trim() === 'Done',
+    );
+    expect(doneBtn).toBeDefined();
+    expect(document.activeElement).toBe(doneBtn);
+  });
+
+  it('exposes role="alert" and theme V.err contrast tokens on insufficient-balance warning', async () => {
+    app.economy.balance = 50;
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    await act(async () => {
+      root.render(
+        createElement(
+          AppContext.Provider,
+          {
+            value: {
+              state: {
+                layout: 'terminal',
+                palette: 'aero',
+                device: 'ios',
+                cond: 'normal',
+                screen: 'Chat',
+              },
+              actions: { cf: () => ({}) },
+            } as unknown as React.ContextType<typeof AppContext>,
+          },
+          createElement(
+            ThemeProvider,
+            null,
+            createElement(PayDialog, {
+              isOpen: true,
+              onClose: vi.fn(),
+              target: {
+                id: 'vendor-expensive',
+                name: 'Expensive Item',
+                type: 'object',
+                price: 250,
+              },
+            }),
+          ),
+        ),
+      );
+    });
+    mounted = { host, root };
+
+    const alertBanner = host.querySelector('[role="alert"]') as HTMLElement | null;
+    expect(alertBanner).not.toBeNull();
+    expect(alertBanner?.textContent).toContain('Insufficient L$ balance');
+
+    // Light palette 'aero' defines err: '#BA1A1A' -> rgb(186, 26, 26)
+    expect(alertBanner?.style.color).toBe('rgb(186, 26, 26)');
+    expect(alertBanner?.style.borderColor).toBe('rgb(186, 26, 26)');
+    expect(alertBanner?.style.fontFamily).not.toBe('');
+
+    const alertIcon = alertBanner?.querySelector('svg') as SVGElement | null;
+    expect(alertIcon).not.toBeNull();
+    expect(alertIcon?.getAttribute('aria-hidden')).toBe('true');
+    expect(alertIcon?.style.color).toBe('rgb(186, 26, 26)');
+  });
+
+  it('exposes role="alert" and aria-hidden icon on payment error banner', async () => {
+    app.economy.balance = 500;
+    vi.spyOn(app.economy, 'payAvatar').mockRejectedValueOnce(new Error('Transaction declined'));
+
+    const host = await mount(
+      createElement(PayDialog, {
+        isOpen: true,
+        onClose: vi.fn(),
+        target: { id: 'resident-1', name: 'Aimee Resident', type: 'avatar' },
+      }),
+    );
+
+    const payBtn = host.querySelector('button[type="submit"]') as HTMLButtonElement;
+    await act(async () => {
+      payBtn.click();
+    });
+
+    const alertBanner = host.querySelector('[role="alert"]');
+    expect(alertBanner).not.toBeNull();
+    expect(alertBanner?.textContent).toContain('Transaction declined');
+
+    const alertIcon = alertBanner?.querySelector('svg');
+    expect(alertIcon?.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('associates preset buttons with a labeled group and updates aria-pressed on preset and custom input', async () => {
+    app.economy.balance = 500;
+
+    const host = await mount(
+      createElement(PayDialog, {
+        isOpen: true,
+        onClose: vi.fn(),
+        target: { id: 'resident-1', name: 'Aimee Resident', type: 'avatar' },
+      }),
+    );
+
+    const presetLabel = host.querySelector('#pay-presets-label');
+    expect(presetLabel).not.toBeNull();
+    expect(presetLabel?.tagName).toBe('DIV');
+    expect(presetLabel?.textContent).toContain('Quick-tip Presets');
+
+    const presetGroup = host.querySelector('[role="group"][aria-labelledby="pay-presets-label"]');
+    expect(presetGroup).not.toBeNull();
+
+    const presetButtons = Array.from(presetGroup?.querySelectorAll('button') || []);
+    expect(presetButtons.length).toBe(4);
+
+    // Default preset is 10
+    expect(
+      presetButtons.map((b) => [b.textContent?.trim(), b.getAttribute('aria-pressed')]),
+    ).toEqual([
+      ['L$ 5', 'false'],
+      ['L$ 10', 'true'],
+      ['L$ 50', 'false'],
+      ['L$ 100', 'false'],
+    ]);
+
+    // Click L$ 50 preset
+    await act(async () => {
+      presetButtons[2].click();
+    });
+    expect(
+      presetButtons.map((b) => [b.textContent?.trim(), b.getAttribute('aria-pressed')]),
+    ).toEqual([
+      ['L$ 5', 'false'],
+      ['L$ 10', 'false'],
+      ['L$ 50', 'true'],
+      ['L$ 100', 'false'],
+    ]);
+
+    // Enter a custom amount -> all presets must report aria-pressed="false"
+    const customInput = host.querySelector(
+      'input[placeholder="Custom amount"]',
+    ) as HTMLInputElement;
+    await act(async () => {
+      const nativeInputValueSetter = Object.getOwnPropertyDescriptor(
+        window.HTMLInputElement.prototype,
+        'value',
+      )?.set;
+      nativeInputValueSetter?.call(customInput, '75');
+      customInput.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(presetButtons.every((b) => b.getAttribute('aria-pressed') === 'false')).toBe(true);
+
+    // Clicking a preset again restores aria-pressed="true" on that preset
+    await act(async () => {
+      presetButtons[0].click();
+    });
+    expect(
+      presetButtons.map((b) => [b.textContent?.trim(), b.getAttribute('aria-pressed')]),
+    ).toEqual([
+      ['L$ 5', 'true'],
+      ['L$ 10', 'false'],
+      ['L$ 50', 'false'],
+      ['L$ 100', 'false'],
+    ]);
   });
 });
