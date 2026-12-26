@@ -142,6 +142,36 @@ export class SLConnectionFull extends Utils.EventEmitter {
         this.emit('script-dialog', data);
       });
     }
+    for (const name of ['script_question', 'script-question']) {
+      slBridge.on(name, (data: any) => {
+        this.emit('script_question', data);
+        this.emit('script-question', data);
+      });
+    }
+    for (const name of ['load_url', 'load-url']) {
+      slBridge.on(name, (data: any) => {
+        this.emit('load_url', data);
+        this.emit('load-url', data);
+      });
+    }
+    for (const name of ['script_teleport', 'script-teleport']) {
+      slBridge.on(name, (data: any) => {
+        this.emit('script_teleport', data);
+        this.emit('script-teleport', data);
+      });
+    }
+    for (const name of ['script_control_change', 'script-control-change']) {
+      slBridge.on(name, (data: any) => {
+        this.emit('script_control_change', data);
+        this.emit('script-control-change', data);
+      });
+    }
+    for (const name of ['script_running_reply', 'script-running-reply']) {
+      slBridge.on(name, (data: any) => {
+        this.emit('script_running_reply', data);
+        this.emit('script-running-reply', data);
+      });
+    }
     forward('lure', 'lure');
     for (const name of ['inventory_offer', 'inventory-offer']) {
       slBridge.on(name, (data: any) => {
@@ -576,6 +606,36 @@ export class SLConnectionFull extends Utils.EventEmitter {
     return slBridge.respondScriptDialog(request);
   }
 
+  /** Answer a ScriptQuestion (Low 188) by sending ScriptAnswerYes (Low 132). */
+  async answerScriptQuestion(request: { id: string; grant?: boolean; questions?: number }) {
+    this.requireConnected();
+    return slBridge.answerScriptQuestion(request);
+  }
+
+  /** Revoke script permissions on an object via RevokePermissions (Low 193). */
+  async revokePermissions(request: { objectId: string; permissions?: number }) {
+    this.requireConnected();
+    return slBridge.revokePermissions(request);
+  }
+
+  /** Release all script-captured avatar controls via ForceScriptControlRelease (Low 192). */
+  async forceReleaseScriptControls() {
+    this.requireConnected();
+    return slBridge.forceReleaseScriptControls();
+  }
+
+  /** Confirm an HTTPS-only LoadURL (Low 194) prompt. */
+  async confirmLoadURL(request: { id: string }) {
+    this.requireConnected();
+    return slBridge.confirmLoadURL(request);
+  }
+
+  /** Accept a ScriptTeleportRequest (Low 195) prompt. */
+  async acceptScriptTeleport(request: { id: string }) {
+    this.requireConnected();
+    return slBridge.acceptScriptTeleport(request);
+  }
+
   /** Accept a teleport lure. Resolves when the grid reports the teleport result. */
   async acceptLure(id: string, senderId?: string, senderName?: string) {
     const destination = senderName?.trim() || 'Destination';
@@ -799,6 +859,42 @@ export class SLConnectionFull extends Utils.EventEmitter {
   async saveNotecard(params: { itemId: string; data?: string; text?: string }) {
     if (!this.connected) throw new Error('Not connected to a grid');
     return await slBridge.saveNotecard(params);
+  }
+
+  async fetchLslSyntax() {
+    if (!this.connected) throw new Error('Not connected to a grid');
+    return await slBridge.fetchLslSyntax();
+  }
+
+  async fetchScript(id: string, itemId?: string, taskId?: string) {
+    if (!this.connected) throw new Error('Not connected to a grid');
+    return await slBridge.fetchScript(id, itemId, taskId);
+  }
+
+  async saveScript(params: {
+    itemId: string;
+    taskId?: string;
+    source: string;
+    target?: 'mono' | 'lsl2' | 'luau';
+    isRunning?: boolean;
+  }) {
+    if (!this.connected) throw new Error('Not connected to a grid');
+    return await slBridge.saveScript(params);
+  }
+
+  async getScriptRunning(params: { objectId: string; itemId: string }) {
+    if (!this.connected) throw new Error('Not connected to a grid');
+    return await slBridge.getScriptRunning(params);
+  }
+
+  async setScriptRunning(params: { objectId: string; itemId: string; running: boolean }) {
+    if (!this.connected) throw new Error('Not connected to a grid');
+    return await slBridge.setScriptRunning(params);
+  }
+
+  async resetScript(params: { objectId: string; itemId: string }) {
+    if (!this.connected) throw new Error('Not connected to a grid');
+    return await slBridge.resetScript(params);
   }
 
   async createLandmark(params: {

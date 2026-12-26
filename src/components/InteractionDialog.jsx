@@ -3,8 +3,22 @@ import { useApp } from '../context/AppContext.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
 import { app } from '../linkpoint/app';
 import { TEXT_BOX_MARKER } from '../linkpoint/interactions';
+import { decodeScriptPermissionMask, includesDebitPermission } from '../data/slTypes';
 import FocusTrap from './FocusTrap.jsx';
 import CrystalLoader from './CrystalLoader.jsx';
+
+/**
+ * Second Life llDialog buttons are laid out in a 3-column grid filled bottom-up:
+ * indices [0,1,2] form the bottom row, [3,4,5] the row above, etc.
+ */
+function orderDialogButtonsBottomUp(entries) {
+  const rows = [];
+  for (let i = 0; i < entries.length; i += 3) {
+    rows.push(entries.slice(i, i + 3));
+  }
+  rows.reverse();
+  return rows.flat();
+}
 
 // Requests the simulator is waiting on: object dialogs (llDialog), text boxes
 // (llTextBox) and teleport offers. Shows the oldest unanswered one as a sheet.
@@ -62,7 +76,22 @@ export default function InteractionDialog() {
   const isLure = current.kind === 'lure';
   const isInventoryOffer = current.kind === 'inventory-offer';
   const isGroupInvite = current.kind === 'group-invite';
-  const isTextBox = !isLure && !isInventoryOffer && !isGroupInvite && current.textBox;
+  const isScriptQuestion = current.kind === 'script-question';
+  const isLoadUrl = current.kind === 'load-url';
+  const isScriptTeleport = current.kind === 'script-teleport';
+  const isDialog =
+    !isLure &&
+    !isInventoryOffer &&
+    !isGroupInvite &&
+    !isScriptQuestion &&
+    !isLoadUrl &&
+    !isScriptTeleport;
+  const isTextBox = isDialog && current.textBox;
+
+  const decodedPermissions = isScriptQuestion
+    ? decodeScriptPermissionMask(current.questions || 0)
+    : [];
+  const hasDebitWarning = isScriptQuestion && includesDebitPermission(current.questions || 0);
 
   const button = {
     flex: '1 1 40%',
@@ -89,7 +118,13 @@ export default function InteractionDialog() {
   const where =
     isLure && current.position
       ? `Position ${current.position.map((n) => Math.round(n)).join(', ')}${current.gridX != null && current.gridY != null ? ` · grid ${current.gridX}, ${current.gridY}` : ''}`
-      : null;
+      : isScriptTeleport
+        ? `Destination: ${current.simName || 'Unknown region'}${
+            Array.isArray(current.simPosition)
+              ? ` (${current.simPosition.map((n) => Math.round(n)).join(', ')})`
+              : ''
+          }`
+        : null;
 
   const heading = isLure
     ? `${current.fromName || 'A resident'} offers to teleport you`
@@ -97,7 +132,13 @@ export default function InteractionDialog() {
       ? `${current.fromName || 'A resident'} offered you an item`
       : isGroupInvite
         ? `${current.fromName || 'A resident'} invited you to join a group`
-        : current.objectName || 'Object';
+        : isScriptQuestion
+          ? `${current.objectName || 'A scripted object'} requests script permissions`
+          : isLoadUrl
+            ? `${current.objectName || 'A scripted object'} wants to open a web link`
+            : isScriptTeleport
+              ? `${current.objectName || 'A scripted object'} requests a teleport`
+              : current.objectName || 'Object';
 
   const kind = isLure
     ? 'TELEPORT OFFER'
@@ -105,16 +146,26 @@ export default function InteractionDialog() {
       ? 'INVENTORY OFFER'
       : isGroupInvite
         ? 'GROUP INVITATION'
-        : isTextBox
-          ? 'TEXT INPUT'
-          : 'OBJECT DIALOG';
+        : isScriptQuestion
+          ? hasDebitWarning
+            ? 'HIGH-RISK SCRIPT PERMISSION'
+            : 'SCRIPT PERMISSION'
+          : isLoadUrl
+            ? 'EXTERNAL WEB LINK'
+            : isScriptTeleport
+              ? 'SCRIPT TELEPORT'
+              : isTextBox
+                ? 'TEXT INPUT'
+                : 'OBJECT DIALOG';
 
   const visibleButtons =
-    isLure || isInventoryOffer || isGroupInvite || isTextBox
+    !isDialog || isTextBox
       ? []
-      : current.buttons
-          .map((label, index) => ({ label, index }))
-          .filter((entry) => entry.label !== TEXT_BOX_MARKER);
+      : orderDialogButtonsBottomUp(
+          (current.buttons || [])
+            .map((label, index) => ({ label, index }))
+            .filter((entry) => entry.label !== TEXT_BOX_MARKER),
+        );
 
   // Starting a new attempt clears the previous failure for this request.
   const attempt = (run) => {
@@ -185,8 +236,76 @@ export default function InteractionDialog() {
             overflowWrap: 'anywhere',
           }}
         >
-          {current.message || (isLure ? 'No message.' : '')}
+          {isScriptQuestion
+            ? `This object is asking for the following runtime permissions (${decodedPermissions.length}):`
+            : current.message || (isLure ? 'No message.' : '')}
         </div>
+        {hasDebitWarning ? (
+          <div
+            role="alert"
+            data-testid="permission-debit-warning"
+            style={{
+              marginTop: 10,
+              padding: '10px 12px',
+              borderRadius: V.rs,
+              background: 'rgba(220, 38, 38, 0.14)',
+              border: `1.5px solid ${V.err}`,
+              color: V.err,
+              font: `700 12px/1.45 ${t.font}`,
+            }}
+          >
+            SCAM WARNING — PERMISSION_DEBIT (L$): Granting this allows this object to withdraw
+            Linden Dollars (L$) from your account without further confirmation. Only grant if you
+            completely trust the owner.
+          </div>
+        ) : null}
+        {isScriptQuestion && decodedPermissions.length > 0 ? (
+          <ul
+            aria-label="Requested script permissions"
+            style={{
+              margin: '10px 0 0',
+              padding: '8px 12px 8px 24px',
+              borderRadius: V.rs,
+              border: `1px solid ${V.outv}`,
+              background: V.bg,
+              font: `400 11.5px/1.5 ${t.font}`,
+              color: V.ink,
+            }}
+          >
+            {decodedPermissions.map((perm) => (
+              <li
+                key={perm.key}
+                style={{
+                  color: perm.highRisk ? V.err : V.ink,
+                  fontWeight: perm.highRisk ? 700 : 400,
+                }}
+              >
+                <strong>{perm.label}</strong> — {perm.description}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {isLoadUrl ? (
+          <div
+            style={{
+              marginTop: 10,
+              padding: '9px 10px',
+              borderRadius: V.rs,
+              border: `1px solid ${current.httpsAllowed ? V.outv : V.err}`,
+              background: V.bg,
+              font: `400 11.5px/1.5 monospace`,
+              color: current.httpsAllowed ? V.ink : V.err,
+              wordBreak: 'break-all',
+            }}
+          >
+            {current.url || '(empty URL)'}
+            {!current.httpsAllowed ? (
+              <div style={{ marginTop: 6, fontFamily: t.font, fontWeight: 700 }}>
+                Blocked: Only HTTPS links may be opened from scripted objects.
+              </div>
+            ) : null}
+          </div>
+        ) : null}
         {where ? (
           <div
             style={{
@@ -257,7 +376,18 @@ export default function InteractionDialog() {
           </div>
         ) : null}
 
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 14 }}>
+        <div
+          style={
+            isDialog && !isTextBox && visibleButtons.length > 0
+              ? {
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                  gap: 8,
+                  marginTop: 14,
+                }
+              : { display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 14 }
+          }
+        >
           {isLure ? (
             <>
               <button
@@ -318,6 +448,83 @@ export default function InteractionDialog() {
                 DECLINE
               </button>
             </>
+          ) : isScriptQuestion ? (
+            <>
+              <button
+                type="button"
+                ref={hasDebitWarning ? undefined : firstRef}
+                disabled={busy}
+                style={
+                  hasDebitWarning
+                    ? { ...button, background: V.err, color: V.onpri || '#fff', borderColor: V.err }
+                    : primary
+                }
+                onClick={() =>
+                  attempt(() => app.interactions.answerScriptQuestion(current.id, true))
+                }
+              >
+                {hasDebitWarning ? 'GRANT L$ DEBIT' : 'GRANT'}
+              </button>
+              <button
+                type="button"
+                ref={hasDebitWarning ? firstRef : undefined}
+                disabled={busy}
+                style={dim}
+                onClick={() =>
+                  attempt(() => app.interactions.answerScriptQuestion(current.id, false))
+                }
+              >
+                DENY
+              </button>
+            </>
+          ) : isLoadUrl ? (
+            <>
+              <button
+                type="button"
+                ref={current.httpsAllowed ? firstRef : undefined}
+                disabled={busy || !current.httpsAllowed}
+                style={current.httpsAllowed ? primary : { ...dim, opacity: 0.5, cursor: 'default' }}
+                onClick={() =>
+                  attempt(async () => {
+                    const res = await app.interactions.confirmLoadURL(current.id);
+                    if (res?.url && typeof window !== 'undefined') {
+                      window.open(res.url, '_blank', 'noopener,noreferrer');
+                    }
+                  })
+                }
+              >
+                OPEN HTTPS LINK
+              </button>
+              <button
+                type="button"
+                ref={current.httpsAllowed ? undefined : firstRef}
+                disabled={busy}
+                style={dim}
+                onClick={() => void app.interactions.dismiss(current.id)}
+              >
+                CANCEL
+              </button>
+            </>
+          ) : isScriptTeleport ? (
+            <>
+              <button
+                type="button"
+                ref={firstRef}
+                disabled={busy}
+                style={primary}
+                onClick={() => attempt(() => app.interactions.acceptScriptTeleport(current.id))}
+              >
+                TELEPORT
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                style={dim}
+                onClick={() => void app.interactions.dismiss(current.id)}
+              >
+                DECLINE
+              </button>
+            </>
           ) : isTextBox ? (
             <>
               <button
@@ -359,7 +566,7 @@ export default function InteractionDialog() {
                 type="button"
                 ref={visibleButtons.length ? undefined : firstRef}
                 disabled={busy}
-                style={dim}
+                style={visibleButtons.length > 0 ? { ...dim, gridColumn: '1 / -1' } : dim}
                 onClick={() => void app.interactions.dismiss(current.id)}
               >
                 {visibleButtons.length ? 'IGNORE' : 'OK'}

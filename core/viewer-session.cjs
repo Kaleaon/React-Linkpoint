@@ -1544,6 +1544,306 @@ class ViewerSession {
     );
   }
 
+  /**
+   * Download an LSL/SLua script source asset (`AssetType.LSLText = 10`) via `ViewerAsset`
+   * capability, falling back to `TransferRequest`. Capability URLs are preserved verbatim
+   * and failures are never persistently negative-cached.
+   */
+  async downloadScript(assetId) {
+    if (!assetId) throw new Error('A script asset ID is required');
+    const cleanId = String(assetId).trim();
+    const caps = this.currentRegion()?.caps;
+    if (caps?.getCapability) {
+      try {
+        const capUrl = await caps.getCapability('ViewerAsset');
+        if (capUrl && typeof caps.requestGet === 'function') {
+          const base = String(capUrl);
+          const sep = base.includes('?') ? '&' : '?';
+          const url = `${base}${sep}lsl_id=${encodeURIComponent(cleanId)}`;
+          const response = await caps.requestGet(url, { responseType: 'buffer' });
+          if (response?.body) {
+            return Buffer.isBuffer(response.body) ? response.body : Buffer.from(response.body);
+          }
+        }
+      } catch (capErr) {
+        const regionName = this.currentRegion()?.regionName || 'unknown';
+        console.warn(
+          `[SL Session] ViewerAsset script download failed (region=${regionName}):`,
+          capErr?.message || capErr,
+        );
+      }
+    }
+    if (this.bot?.clientCommands?.asset?.transfer) {
+      try {
+        const {
+          TransferChannelType,
+        } = require('@caspertech/node-metaverse/dist/lib/enums/TransferChannelType');
+        const {
+          TransferSourceType,
+        } = require('@caspertech/node-metaverse/dist/lib/enums/TransferSourceTypes');
+        const params = Buffer.alloc(20);
+        new UUID(cleanId).writeToBuffer(params, 0);
+        params.writeInt32LE(AssetType.LSLText ?? 10, 16);
+        const buffer = await this.bot.clientCommands.asset.transfer(
+          TransferChannelType.Asset,
+          TransferSourceType.Asset,
+          false,
+          params,
+        );
+        if (buffer && buffer.length > 0) return Buffer.from(buffer);
+      } catch (transferErr) {
+        console.warn(
+          `[SL Session] Script TransferRequest fallback failed for ${cleanId}:`,
+          transferErr?.message || transferErr,
+        );
+      }
+    }
+    throw new Error(`Script ${cleanId} unavailable: ViewerAsset and TransferRequest failed`);
+  }
+
+  async fetchScript({ id, itemId, taskId } = {}) {
+    const assetId = id || itemId;
+    if (!assetId) throw new Error('A script asset ID or item ID is required');
+    this.requireBot();
+    const buffer = await this.queueAssetDownload(() => this.downloadScript(assetId));
+    const source = buffer.toString('utf-8');
+    return {
+      id: assetId,
+      itemId: itemId || id,
+      ...(taskId ? { taskId } : {}),
+      source,
+      data: source,
+      size: buffer.length,
+    };
+  }
+
+  /**
+   * Fetch active-region compiler syntax metadata via the `LSLSyntax` HTTP capability.
+   * Capability URLs are opaque and preserved verbatim; never logged on error.
+   */
+  async fetchLslSyntax() {
+    this.requireBot();
+    const region = this.currentRegion();
+    const caps = region?.caps;
+    if (!caps) return { available: false, syntax: null };
+    try {
+      if (typeof caps.capsGet === 'function') {
+        const syntax = await caps.capsGet('LSLSyntax');
+        return {
+          available: Boolean(syntax),
+          regionName: region?.regionName || null,
+          syntax: syntax || null,
+        };
+      }
+      if (typeof caps.getCapability === 'function' && typeof caps.requestGet === 'function') {
+        const capUrl = await caps.getCapability('LSLSyntax');
+        if (!capUrl) return { available: false, syntax: null };
+        const response = await caps.requestGet(String(capUrl));
+        return {
+          available: Boolean(response?.body),
+          regionName: region?.regionName || null,
+          syntax: response?.body || null,
+        };
+      }
+    } catch (capErr) {
+      console.warn(
+        `[SL Session] LSLSyntax capability failed (region=${region?.regionName || 'unknown'}):`,
+        capErr?.message || capErr,
+      );
+    }
+    return { available: false, syntax: null };
+  }
+
+  /**
+   * Upload and compile an LSL or SLua script via `UpdateScriptAgent` (agent inventory)
+   * or `UpdateScriptTask` (in-world task inventory, with `UpdateTaskInventory` fallback).
+   * Enforces the 65,536-byte payload ceiling and supports `mono`, `lsl2`, and `luau` targets.
+   */
+  async saveScript({ itemId, taskId, source, data, target = 'mono', isRunning = true } = {}) {
+    if (!itemId) throw new Error('An inventory item ID is required to save script');
+    const allowedTargets = new Set(['mono', 'lsl2', 'luau']);
+    const normalizedTarget = String(target || 'mono').toLowerCase();
+    if (!allowedTargets.has(normalizedTarget)) {
+      throw new Error(`Unsupported script compiler target: ${target}`);
+    }
+    const rawSource = source !== undefined ? source : data;
+    if (rawSource === undefined || rawSource === null) {
+      throw new Error('Script source is required');
+    }
+    const payload = Buffer.isBuffer(rawSource)
+      ? rawSource
+      : Buffer.from(String(rawSource), 'utf-8');
+    if (payload.length > 65536) {
+      throw new Error('Script exceeds 65536 byte limit');
+    }
+    this.requireBot();
+    const region = this.currentRegion();
+    const caps = region?.caps;
+    if (!caps?.capsPostXML || !caps?.capsRequestUpload) {
+      throw new Error('Script upload capabilities are unavailable on this region');
+    }
+    const LLSD = require('@caspertech/llsd');
+    const isTask = Boolean(taskId);
+    const capCandidates = isTask
+      ? ['UpdateScriptTask', 'UpdateTaskInventory']
+      : ['UpdateScriptAgent'];
+    let lastError = null;
+    for (const capName of capCandidates) {
+      try {
+        const xmlPayload = isTask
+          ? {
+              item_id: new LLSD.UUID(String(itemId)),
+              task_id: new LLSD.UUID(String(taskId)),
+              is_script_running: isRunning ? 1 : 0,
+              target: normalizedTarget,
+            }
+          : {
+              item_id: new LLSD.UUID(String(itemId)),
+              target: normalizedTarget,
+            };
+        const result = await caps.capsPostXML(capName, xmlPayload);
+        if (result && result.uploader) {
+          const uploadResult = await caps.capsRequestUpload(result.uploader, payload);
+          const errors = Array.isArray(uploadResult?.errors) ? uploadResult.errors.map(String) : [];
+          const compiled =
+            typeof uploadResult?.compiled === 'boolean'
+              ? uploadResult.compiled
+              : errors.length === 0 &&
+                Boolean(uploadResult?.state === 'complete' || uploadResult?.new_asset_id);
+          const newAssetId = uploadResult?.new_asset_id ? String(uploadResult.new_asset_id) : null;
+          return {
+            success: compiled && errors.length === 0,
+            compiled,
+            errors,
+            itemId: String(itemId),
+            ...(isTask ? { taskId: String(taskId) } : {}),
+            newAssetId,
+            target: normalizedTarget,
+            capability: capName,
+          };
+        }
+      } catch (capErr) {
+        lastError = capErr;
+        console.warn(
+          `[SL Session] ${capName} capability failed (region=${region?.regionName || 'unknown'}):`,
+          capErr?.message || capErr,
+        );
+      }
+    }
+    throw new Error(
+      `Failed to save script: ${lastError?.message || 'UpdateScript capability unavailable'}`,
+    );
+  }
+
+  /**
+   * Query whether a task script is currently running via `GetScriptRunning` (Low 243).
+   * Receives `ScriptRunningReply` (Low 244) from the simulator; never sends `ScriptRunningReply`.
+   */
+  async getScriptRunning({ objectId, itemId } = {}) {
+    if (!objectId || !itemId) {
+      throw new Error('Both objectId and itemId are required for GetScriptRunning');
+    }
+    const bot = this.requireBot();
+    const circuit = this.currentRegion()?.circuit || bot.circuit;
+    if (!circuit || typeof circuit.sendMessage !== 'function') {
+      throw new Error('Simulator circuit unavailable');
+    }
+    const {
+      GetScriptRunningMessage,
+    } = require('@caspertech/node-metaverse/dist/lib/classes/messages/GetScriptRunning');
+    const msg = new GetScriptRunningMessage();
+    msg.Script = {
+      ObjectID: new UUID(String(objectId)),
+      ItemID: new UUID(String(itemId)),
+    };
+    circuit.sendMessage(msg, PacketFlags.Reliable);
+    if (typeof circuit.waitForMessage === 'function') {
+      try {
+        const reply = await circuit.waitForMessage(Message.ScriptRunningReply, 5000, (packet) => {
+          const m = packet?.message || packet;
+          return (
+            m?.Script?.ObjectID?.toString?.() === String(objectId) &&
+            m?.Script?.ItemID?.toString?.() === String(itemId)
+          );
+        });
+        const replyMsg = reply?.message || reply;
+        return {
+          objectId: String(objectId),
+          itemId: String(itemId),
+          running: Boolean(replyMsg?.Script?.Running),
+        };
+      } catch {
+        // Fall through and let asynchronous ScriptRunningReply update the UI when it arrives
+      }
+    }
+    return { objectId: String(objectId), itemId: String(itemId), running: null };
+  }
+
+  /**
+   * Start or stop a task script via `SetScriptRunning` (Low 245).
+   */
+  async setScriptRunning({ objectId, itemId, running = true } = {}) {
+    if (!objectId || !itemId) {
+      throw new Error('Both objectId and itemId are required for SetScriptRunning');
+    }
+    const bot = this.requireBot();
+    const circuit = this.currentRegion()?.circuit || bot.circuit;
+    if (!circuit || typeof circuit.sendMessage !== 'function') {
+      throw new Error('Simulator circuit unavailable');
+    }
+    const {
+      SetScriptRunningMessage,
+    } = require('@caspertech/node-metaverse/dist/lib/classes/messages/SetScriptRunning');
+    const agentId =
+      bot.agent?.agentID ||
+      (this.identity?.agentId ? new UUID(this.identity.agentId) : UUID.zero());
+    const sessionId = circuit.sessionID || UUID.zero();
+    const msg = new SetScriptRunningMessage();
+    msg.AgentData = {
+      AgentID: agentId instanceof UUID ? agentId : new UUID(String(agentId)),
+      SessionID: sessionId instanceof UUID ? sessionId : new UUID(String(sessionId)),
+    };
+    msg.Script = {
+      ObjectID: new UUID(String(objectId)),
+      ItemID: new UUID(String(itemId)),
+      Running: Boolean(running),
+    };
+    circuit.sendMessage(msg, PacketFlags.Reliable);
+    return { objectId: String(objectId), itemId: String(itemId), running: Boolean(running) };
+  }
+
+  /**
+   * Reset a task script via `ScriptReset` (Low 246).
+   */
+  async resetScript({ objectId, itemId } = {}) {
+    if (!objectId || !itemId) {
+      throw new Error('Both objectId and itemId are required for ScriptReset');
+    }
+    const bot = this.requireBot();
+    const circuit = this.currentRegion()?.circuit || bot.circuit;
+    if (!circuit || typeof circuit.sendMessage !== 'function') {
+      throw new Error('Simulator circuit unavailable');
+    }
+    const {
+      ScriptResetMessage,
+    } = require('@caspertech/node-metaverse/dist/lib/classes/messages/ScriptReset');
+    const agentId =
+      bot.agent?.agentID ||
+      (this.identity?.agentId ? new UUID(this.identity.agentId) : UUID.zero());
+    const sessionId = circuit.sessionID || UUID.zero();
+    const msg = new ScriptResetMessage();
+    msg.AgentData = {
+      AgentID: agentId instanceof UUID ? agentId : new UUID(String(agentId)),
+      SessionID: sessionId instanceof UUID ? sessionId : new UUID(String(sessionId)),
+    };
+    msg.Script = {
+      ObjectID: new UUID(String(objectId)),
+      ItemID: new UUID(String(itemId)),
+    };
+    circuit.sendMessage(msg, PacketFlags.Reliable);
+    return { reset: true, objectId: String(objectId), itemId: String(itemId) };
+  }
+
   loadTexture(assetId) {
     if (!assetId) return;
     const normalized = String(assetId).toLowerCase();
@@ -1821,6 +2121,31 @@ class ViewerSession {
         this.send(type, data),
       ),
     );
+    // Raw circuit subscriptions for ScriptQuestion (188), ScriptControlChange (189),
+    // LoadURL (194), ScriptTeleportRequest (195), and receive-only ScriptRunningReply (244).
+    const activeCircuit = this.currentRegion()?.circuit || this.bot?.circuit;
+    if (activeCircuit) {
+      this.subscriptions.push(
+        ...interactions.subscribeCircuitInteractions(activeCircuit, this.pending, (type, data) =>
+          this.send(type, data),
+        ),
+      );
+      if (typeof activeCircuit.subscribeToMessages === 'function') {
+        const runningSub = activeCircuit.subscribeToMessages(
+          [Message.ScriptRunningReply],
+          (packet) => {
+            const msg = packet?.message || packet;
+            if (!msg?.Script) return;
+            this.send('script-running-reply', {
+              objectId: msg.Script.ObjectID?.toString?.() || null,
+              itemId: msg.Script.ItemID?.toString?.() || null,
+              running: Boolean(msg.Script.Running),
+            });
+          },
+        );
+        if (runningSub) this.subscriptions.push(runningSub);
+      }
+    }
     if (events?.onBalanceUpdated) {
       this.subscriptions.push(
         events.onBalanceUpdated.subscribe((event) => {
@@ -2443,11 +2768,15 @@ class ViewerSession {
       ControlFlags.AGENT_CONTROL_LEFT_NEG,
       ControlFlags.AGENT_CONTROL_UP_POS,
       ControlFlags.AGENT_CONTROL_UP_NEG,
+      ControlFlags.AGENT_CONTROL_YAW_POS,
+      ControlFlags.AGENT_CONTROL_YAW_NEG,
       ControlFlags.AGENT_CONTROL_TURN_LEFT,
       ControlFlags.AGENT_CONTROL_TURN_RIGHT,
       ControlFlags.AGENT_CONTROL_FAST_AT,
       ControlFlags.AGENT_CONTROL_FAST_LEFT,
       ControlFlags.AGENT_CONTROL_FAST_UP,
+      ControlFlags.AGENT_CONTROL_LBUTTON_DOWN,
+      ControlFlags.AGENT_CONTROL_ML_LBUTTON_DOWN,
     ];
     for (const flag of directional) agent.clearControlFlag(flag);
     const choose = (value, positive, negative) => {
@@ -2463,14 +2792,28 @@ class ViewerSession {
       ControlFlags.AGENT_CONTROL_TURN_RIGHT,
       ControlFlags.AGENT_CONTROL_TURN_LEFT,
     );
+    // Scripted vehicles and HUDs listen for CONTROL_ROT_LEFT (YAW_POS 0x100) and CONTROL_ROT_RIGHT (YAW_NEG 0x200).
+    choose(params.turn, ControlFlags.AGENT_CONTROL_YAW_NEG, ControlFlags.AGENT_CONTROL_YAW_POS);
     if (params.run && params.forward) agent.setControlFlag(ControlFlags.AGENT_CONTROL_FAST_AT);
     if (params.run && params.right) agent.setControlFlag(ControlFlags.AGENT_CONTROL_FAST_LEFT);
     if (params.run && params.up) agent.setControlFlag(ControlFlags.AGENT_CONTROL_FAST_UP);
+    if (params.leftButton) agent.setControlFlag(ControlFlags.AGENT_CONTROL_LBUTTON_DOWN);
+    if (params.mouselookLeftButton)
+      agent.setControlFlag(ControlFlags.AGENT_CONTROL_ML_LBUTTON_DOWN);
     agent.sendAgentUpdate();
-    return { moving: Boolean(params.forward || params.right || params.up || params.turn) };
+    return {
+      moving: Boolean(
+        params.forward ||
+        params.right ||
+        params.up ||
+        params.turn ||
+        params.leftButton ||
+        params.mouselookLeftButton,
+      ),
+    };
   }
   // Flags the client owns when it sends a full flag word: everything except what the library sets itself.
-  // One-shot flags (stop, stand up, sit on ground, nudges) are cleared right after the update that carries them.
+  // One-shot flags (stop, stand up, sit on ground, nudges, mouse button releases) are cleared right after the update that carries them.
   setControlFlags(agent, requested) {
     const flags = Number(requested);
     if (!Number.isInteger(flags) || flags < 0 || flags > 0xffffffff)
@@ -2485,7 +2828,7 @@ class ViewerSession {
     agent.sendAgentUpdate();
     for (let bit = 0; bit < 32; bit++)
       if ((oneShot >>> bit) & 1) agent.clearControlFlag((1 << bit) | 0);
-    return { moving: Boolean(flags & 0x0600003f), flags };
+    return { moving: Boolean(flags & 0x0600033f), flags };
   }
   async grantUserRights(params = {}) {
     const bot = this.requireBot();
@@ -2743,6 +3086,21 @@ class ViewerSession {
   }
   respondScriptDialog(params = {}) {
     return interactions.respondScriptDialog(this.requireBot(), this.pending, params);
+  }
+  answerScriptQuestion(params = {}) {
+    return interactions.answerScriptQuestion(this.requireBot(), this.pending, params);
+  }
+  revokePermissions(params = {}) {
+    return interactions.revokePermissions(this.requireBot(), params);
+  }
+  forceReleaseScriptControls() {
+    return interactions.forceReleaseScriptControls(this.requireBot());
+  }
+  confirmLoadURL(params = {}) {
+    return interactions.confirmLoadURL(this.pending, params);
+  }
+  acceptScriptTeleport(params = {}) {
+    return interactions.acceptScriptTeleport(this.requireBot(), this.pending, params);
   }
   acceptLure(params = {}) {
     return interactions.acceptLure(this.requireBot(), this.pending, params);

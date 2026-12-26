@@ -13,6 +13,7 @@ import { InventoryManager } from './inventory';
 import { PreferencesManager } from './preferences';
 import { NotificationsManager } from './notifications';
 import { InteractionsManager } from './interactions';
+import { ScriptDebugManager } from './script-debug';
 import { TeleportHistoryManager } from './teleport-history';
 import { ContactsStore } from './contacts';
 import { NoticeStore } from './notices';
@@ -65,6 +66,7 @@ export class LinkpointApp {
   public preferences: PreferencesManager;
   public notifications: NotificationsManager;
   public interactions: InteractionsManager;
+  public scriptDebug: ScriptDebugManager;
   public teleportHistory: TeleportHistoryManager;
   public contacts: ContactsStore;
   public notices: NoticeStore;
@@ -120,6 +122,7 @@ export class LinkpointApp {
     this.world.setAnimationInterceptor(this.ao.interceptAnimations);
     this.notifications = new NotificationsManager(this.protocol);
     this.interactions = new InteractionsManager(this.protocol);
+    this.scriptDebug = new ScriptDebugManager(this.chat);
     this.teleportHistory = new TeleportHistoryManager({
       protocol: this.protocol,
       world: this.world,
@@ -215,6 +218,10 @@ export class LinkpointApp {
         slBridge.connected ? slBridge.requestMuteList() : Promise.resolve({ requested: false }),
     });
     this.chatExtended.attachGridMuteList(this.muteList, (id) => this.nameOfObjectOrAvatar(id));
+    this.interactions.setMuteChecker(
+      (id, name = '') =>
+        this.muteList.isMuted(id, name) || (name ? this.muteList.isMutedByName(name) : false),
+    );
     this.audio.setPolicy({
       // LLViewerParcelMgr::canHearSound; a position outside the current region is in a parcel we know nothing about
       canHearAt: (global) => {
