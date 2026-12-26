@@ -55,7 +55,8 @@ function patchCapsSeedRetry(content) {
             console.error('Error getting seed capability');
             console.error(err);
         });`;
-  const replacement = `        const requestSeed = async () => {
+  const replacement = `        this.seedURL = seedURL;
+        const requestSeed = async () => {
             const maxAttempts = 30;
             let lastError;
             for (let attempt = 0; attempt < maxAttempts && this.active; attempt++) {
@@ -87,7 +88,15 @@ function patchCapsSeedRetry(content) {
             console.warn('[Caps] Seed capability unavailable after retries' + (status ? ' (HTTP ' + status + ')' : '') + ': ' + ((lastError && lastError.message) || lastError));
         };
         void requestSeed();`;
-  if (content.includes('const requestSeed = async () => {')) return content;
+  if (content.includes('const requestSeed = async () => {')) {
+    if (!content.includes('this.seedURL = seedURL;')) {
+      return content.replace(
+        'const requestSeed = async () => {',
+        'this.seedURL = seedURL;\n        const requestSeed = async () => {',
+      );
+    }
+    return content;
+  }
   if (!content.includes(original)) return null;
   return content.replace(original, replacement);
 }
@@ -246,6 +255,25 @@ function applyPatches(options = {}) {
       modified = true;
     }
 
+    // Request canonical AISv3 and UpdateAgentAppearance capabilities in seed cap
+    const legacyUpdateCap = "        req.push('UpdateAvatarAppearance');";
+    const modernUpdateCap = "        req.push('UpdateAgentAppearance');";
+    if (capsContent.includes(legacyUpdateCap)) {
+      capsContent = capsContent.replace(legacyUpdateCap, modernUpdateCap);
+      modified = true;
+    }
+    const incrementCofCap = "        req.push('IncrementCOFVersion');";
+    if (
+      capsContent.includes(incrementCofCap) &&
+      !capsContent.includes("req.push('InventoryAPIv3');")
+    ) {
+      capsContent = capsContent.replace(
+        incrementCofCap,
+        `${incrementCofCap}\n        req.push('InventoryAPIv3');`,
+      );
+      modified = true;
+    }
+
     if (modified) {
       fs.writeFileSync(capsPath, capsContent, 'utf8');
       console.log(
@@ -333,154 +361,196 @@ function applyPatches(options = {}) {
     }
   }
 
-  // 8. AgentTyping.js: register AgentTyping packet serializer in node-metaverse
-  const messagesDir = path.join(
+  // 8. Clean up any legacy AgentTyping patch that previously collided with
+  // SetSimStatusInDatabase (Low 22 = 0xFFFF0016 = 4294901782). Standard Second Life
+  // local typing uses ChatFromViewer (Type 4 = StartTyping, Type 5 = StopTyping)
+  // and AgentAnimation (ANIM_AGENT_TYPE).
+  const messageEnumPath = path.join(
     __dirname,
-    '../node_modules/@caspertech/node-metaverse/dist/lib/classes/messages',
+    '../node_modules/@caspertech/node-metaverse/dist/lib/enums/Message.js',
   );
-  if (fs.existsSync(messagesDir)) {
-    const agentTypingPath = path.join(messagesDir, 'AgentTyping.js');
-    const agentTypingCode = `"use strict";
-Object.defineProperty(exports, "__esModule", { value: true });
-exports.AgentTypingMessage = void 0;
-const UUID_1 = require("../UUID");
-const MessageFlags_1 = require("../../enums/MessageFlags");
-const Message_1 = require("../../enums/Message");
-class AgentTypingMessage {
-    constructor() {
-        this.name = 'AgentTyping';
-        this.messageFlags = MessageFlags_1.MessageFlags.FrequencyLow;
-        this.id = Message_1.Message.AgentTyping || 4294901782;
+  if (fs.existsSync(messageEnumPath)) {
+    let enumCode = fs.readFileSync(messageEnumPath, 'utf8');
+    const legacyLine = '\n    Message[Message["AgentTyping"] = 4294901782] = "AgentTyping";';
+    if (enumCode.includes(legacyLine)) {
+      enumCode = enumCode.replace(legacyLine, '');
+      fs.writeFileSync(messageEnumPath, enumCode, 'utf8');
     }
-    getSize() {
-        return 33;
+  }
+
+  const messageEnumDtsPath = path.join(
+    __dirname,
+    '../node_modules/@caspertech/node-metaverse/dist/lib/enums/Message.d.ts',
+  );
+  if (fs.existsSync(messageEnumDtsPath)) {
+    let enumDtsCode = fs.readFileSync(messageEnumDtsPath, 'utf8');
+    const legacyDtsLine = '\n    AgentTyping = 4294901782,';
+    if (enumDtsCode.includes(legacyDtsLine)) {
+      enumDtsCode = enumDtsCode.replace(legacyDtsLine, '');
+      fs.writeFileSync(messageEnumDtsPath, enumDtsCode, 'utf8');
     }
-    writeToBuffer(buf, pos) {
-        const startPos = pos;
-        if (this.AgentData && this.AgentData['AgentID'] && typeof this.AgentData['AgentID'].writeToBuffer === 'function') {
-            this.AgentData['AgentID'].writeToBuffer(buf, pos);
-        } else {
-            new UUID_1.UUID(this.AgentData?.AgentID || UUID_1.UUID.zero()).writeToBuffer(buf, pos);
+  }
+
+  const messageClassesPath = path.join(
+    __dirname,
+    '../node_modules/@caspertech/node-metaverse/dist/lib/classes/MessageClasses.js',
+  );
+  if (fs.existsSync(messageClassesPath)) {
+    let mcCode = fs.readFileSync(messageClassesPath, 'utf8');
+    let mcModified = false;
+    if (mcCode.includes('\n__exportStar(require("./messages/AgentTyping"), exports);')) {
+      mcCode = mcCode.replace('\n__exportStar(require("./messages/AgentTyping"), exports);', '');
+      mcModified = true;
+    }
+    if (mcCode.includes('messages[4294901782] = "AgentTypingMessage";\n')) {
+      mcCode = mcCode.replace('messages[4294901782] = "AgentTypingMessage";\n', '');
+      mcModified = true;
+    }
+    if (mcModified) {
+      fs.writeFileSync(messageClassesPath, mcCode, 'utf8');
+    }
+  }
+
+  const messageClassesDtsPath = path.join(
+    __dirname,
+    '../node_modules/@caspertech/node-metaverse/dist/lib/classes/MessageClasses.d.ts',
+  );
+  if (fs.existsSync(messageClassesDtsPath)) {
+    let mcDtsCode = fs.readFileSync(messageClassesDtsPath, 'utf8');
+    if (mcDtsCode.includes('\nexport * from "./messages/AgentTyping";\n')) {
+      mcDtsCode = mcDtsCode.replace('\nexport * from "./messages/AgentTyping";\n', '');
+      fs.writeFileSync(messageClassesDtsPath, mcDtsCode, 'utf8');
+    }
+  }
+
+  // 8. TextureEntry.js: use BigInt face bitfields so BoM avatar texture slots 32..43+ do not overflow 32-bit shifts
+  const tePath = path.join(
+    __dirname,
+    '../node_modules/@caspertech/node-metaverse/dist/lib/classes/TextureEntry.js',
+  );
+  if (fs.existsSync(tePath)) {
+    let teContent = fs.readFileSync(tePath, 'utf8');
+    let teModified = false;
+    if (teContent.includes('result.faceBits = (result.faceBits << 7) | (b & 0x7F);')) {
+      teContent = teContent
+        .replace('faceBits: 0,', 'faceBits: 0n,')
+        .replace(
+          'result.faceBits = (result.faceBits << 7) | (b & 0x7F);',
+          'result.faceBits = (result.faceBits << 7n) | BigInt(b & 0x7F);',
+        )
+        .replace(
+          'result.result = (result.faceBits !== 0);',
+          'result.result = (result.faceBits !== 0n);',
+        )
+        .replaceAll(
+          'for (let face = 0, bit = 1; face < result.bitfieldSize; face++, bit <<= 1) {\n                            if ((result.faceBits & bit) !== 0) {',
+          'for (let face = 0, bit = 1n; face < result.bitfieldSize; face++, bit <<= 1n) {\n                            if ((result.faceBits & bit) !== 0n) {',
+        )
+        .replaceAll(
+          'for (let face = 0, bit = 1; face < result.bitfieldSize; face++, bit <<= 1) {\n                                if ((result.faceBits & bit) !== 0) {',
+          'for (let face = 0, bit = 1n; face < result.bitfieldSize; face++, bit <<= 1n) {\n                                if ((result.faceBits & bit) !== 0n) {',
+        )
+        .replace(
+          `    static getFaceBitfieldBuffer(bitfield) {
+        let byteLength = 0;
+        let tmpBitfield = bitfield;
+        while (tmpBitfield !== 0) {
+            tmpBitfield >>= 7;
+            byteLength++;
         }
-        pos += 16;
-        if (this.AgentData && this.AgentData['SessionID'] && typeof this.AgentData['SessionID'].writeToBuffer === 'function') {
-            this.AgentData['SessionID'].writeToBuffer(buf, pos);
-        } else {
-            new UUID_1.UUID(this.AgentData?.SessionID || UUID_1.UUID.zero()).writeToBuffer(buf, pos);
+        if (byteLength === 0) {
+            const buf = Buffer.allocUnsafe(1);
+            buf[0] = 0;
+            return buf;
         }
-        pos += 16;
-        buf.writeUInt8((this.Data && this.Data['Typing']) ? 1 : 0, pos++);
-        return pos - startPos;
-    }
-    readFromBuffer(buf, pos) {
-        const startPos = pos;
-        this.AgentData = {
-            AgentID: new UUID_1.UUID(buf, pos),
-            SessionID: new UUID_1.UUID(buf, pos + 16)
-        };
-        pos += 32;
-        this.Data = {
-            Typing: (buf.readUInt8(pos++) !== 0)
-        };
-        return pos - startPos;
-    }
-}
-exports.AgentTypingMessage = AgentTypingMessage;
-`;
-    try {
-      fs.writeFileSync(agentTypingPath, agentTypingCode, 'utf8');
-    } catch (err) {
-      if (!fs.existsSync(agentTypingPath)) throw err;
-    }
-
-    const agentTypingDtsPath = path.join(messagesDir, 'AgentTyping.d.ts');
-    const agentTypingDtsCode = `import { UUID } from "../UUID";
-import { MessageFlags } from "../../enums/MessageFlags";
-import { Message } from "../../enums/Message";
-export class AgentTypingMessage {
-    name: string;
-    messageFlags: MessageFlags;
-    id: Message;
-    AgentData: {
-        AgentID: UUID | string;
-        SessionID: UUID | string;
-    };
-    Data: {
-        Typing: boolean;
-    };
-    getSize(): number;
-    writeToBuffer(buf: Buffer, pos: number): number;
-    readFromBuffer(buf: Buffer, pos: number): number;
-}
-`;
-    try {
-      fs.writeFileSync(agentTypingDtsPath, agentTypingDtsCode, 'utf8');
-    } catch (err) {
-      if (!fs.existsSync(agentTypingDtsPath)) throw err;
-    }
-
-    const messageEnumPath = path.join(
-      __dirname,
-      '../node_modules/@caspertech/node-metaverse/dist/lib/enums/Message.js',
-    );
-    if (fs.existsSync(messageEnumPath)) {
-      let enumCode = fs.readFileSync(messageEnumPath, 'utf8');
-      if (!enumCode.includes('"AgentTyping"')) {
-        enumCode = enumCode.replace(
-          'Message[Message["SetSimStatusInDatabase"] = 4294901782] = "SetSimStatusInDatabase";',
-          'Message[Message["SetSimStatusInDatabase"] = 4294901782] = "SetSimStatusInDatabase";\n    Message[Message["AgentTyping"] = 4294901782] = "AgentTyping";',
+        const bytes = Buffer.allocUnsafe(byteLength);
+        for (let i = 0; i < byteLength; i++) {
+            bytes[i] = ((bitfield >> (7 * (byteLength - i - 1))) & 0x7F);
+            if (i < byteLength - 1) {
+                bytes[i] |= 0x80;
+            }
+        }
+        return bytes;
+    }`,
+          `    static getFaceBitfieldBuffer(bitfield) {
+        let big = typeof bitfield === 'bigint' ? bitfield : BigInt(bitfield >>> 0);
+        let byteLength = 0;
+        let tmpBitfield = big;
+        while (tmpBitfield !== 0n) {
+            tmpBitfield >>= 7n;
+            byteLength++;
+        }
+        if (byteLength === 0) {
+            const buf = Buffer.allocUnsafe(1);
+            buf[0] = 0;
+            return buf;
+        }
+        const bytes = Buffer.allocUnsafe(byteLength);
+        for (let i = 0; i < byteLength; i++) {
+            bytes[i] = Number((big >> BigInt(7 * (byteLength - i - 1))) & 0x7Fn);
+            if (i < byteLength - 1) {
+                bytes[i] |= 0x80;
+            }
+        }
+        return bytes;
+    }`,
+        )
+        .replaceAll(
+          '= 0;\n                }\n                textures[i] |= (1 << i);',
+          '= 0n;\n                }\n                textures[i] |= (1n << BigInt(i));',
+        )
+        .replaceAll(
+          '= 0;\n                }\n                rgbas[i] |= (1 << i);',
+          '= 0n;\n                }\n                rgbas[i] |= (1n << BigInt(i));',
+        )
+        .replaceAll(
+          '= 0;\n                }\n                repeatus[i] |= (1 << i);',
+          '= 0n;\n                }\n                repeatus[i] |= (1n << BigInt(i));',
+        )
+        .replaceAll(
+          '= 0;\n                }\n                repeatvs[i] |= (1 << i);',
+          '= 0n;\n                }\n                repeatvs[i] |= (1n << BigInt(i));',
+        )
+        .replaceAll(
+          '= 0;\n                }\n                offsetus[i] |= (1 << i);',
+          '= 0n;\n                }\n                offsetus[i] |= (1n << BigInt(i));',
+        )
+        .replaceAll(
+          '= 0;\n                }\n                offsetvs[i] |= (1 << i);',
+          '= 0n;\n                }\n                offsetvs[i] |= (1n << BigInt(i));',
+        )
+        .replaceAll(
+          '= 0;\n                }\n                rotations[i] |= (1 << i);',
+          '= 0n;\n                }\n                rotations[i] |= (1n << BigInt(i));',
+        )
+        .replaceAll(
+          '= 0;\n                }\n                materials[i] |= (1 << i);',
+          '= 0n;\n                }\n                materials[i] |= (1n << BigInt(i));',
+        )
+        .replaceAll(
+          '= 0;\n                }\n                medias[i] |= (1 << i);',
+          '= 0n;\n                }\n                medias[i] |= (1n << BigInt(i));',
+        )
+        .replaceAll(
+          '= 0;\n                }\n                glows[i] |= (1 << i);',
+          '= 0n;\n                }\n                glows[i] |= (1n << BigInt(i));',
+        )
+        .replaceAll(
+          '= 0;\n                }\n                materialIDs[i] |= (1 << i);',
+          '= 0n;\n                }\n                materialIDs[i] |= (1n << BigInt(i));',
+        )
+        .replace(
+          "        if (face > 32) {\n            console.error('Warning: Face number exceeds maximum number of faces: 32');\n        }",
+          "        if (face > 44) {\n            console.error('Warning: Face number exceeds maximum number of faces: 44');\n        }",
         );
-        fs.writeFileSync(messageEnumPath, enumCode, 'utf8');
-      }
+      teModified = true;
     }
-
-    const messageEnumDtsPath = path.join(
-      __dirname,
-      '../node_modules/@caspertech/node-metaverse/dist/lib/enums/Message.d.ts',
-    );
-    if (fs.existsSync(messageEnumDtsPath)) {
-      let enumDtsCode = fs.readFileSync(messageEnumDtsPath, 'utf8');
-      if (!enumDtsCode.includes('AgentTyping')) {
-        enumDtsCode = enumDtsCode.replace(
-          'SetSimStatusInDatabase = 4294901782,',
-          'SetSimStatusInDatabase = 4294901782,\n    AgentTyping = 4294901782,',
-        );
-        fs.writeFileSync(messageEnumDtsPath, enumDtsCode, 'utf8');
-      }
+    if (teModified) {
+      fs.writeFileSync(tePath, teContent, 'utf8');
+      console.log(
+        '[patch-metaverse] Patched TextureEntry.js successfully for 64-bit BoM face bitfields.',
+      );
     }
-
-    const messageClassesPath = path.join(
-      __dirname,
-      '../node_modules/@caspertech/node-metaverse/dist/lib/classes/MessageClasses.js',
-    );
-    if (fs.existsSync(messageClassesPath)) {
-      let mcCode = fs.readFileSync(messageClassesPath, 'utf8');
-      if (!mcCode.includes('AgentTyping')) {
-        mcCode = mcCode.replace(
-          '__exportStar(require("./messages/TestMessage"), exports);',
-          '__exportStar(require("./messages/TestMessage"), exports);\n__exportStar(require("./messages/AgentTyping"), exports);',
-        );
-        mcCode = mcCode.replace(
-          'function nameFromID(id) {',
-          'messages[4294901782] = "AgentTypingMessage";\nfunction nameFromID(id) {',
-        );
-        fs.writeFileSync(messageClassesPath, mcCode, 'utf8');
-      }
-    }
-
-    const messageClassesDtsPath = path.join(
-      __dirname,
-      '../node_modules/@caspertech/node-metaverse/dist/lib/classes/MessageClasses.d.ts',
-    );
-    if (fs.existsSync(messageClassesDtsPath)) {
-      let mcDtsCode = fs.readFileSync(messageClassesDtsPath, 'utf8');
-      if (!mcDtsCode.includes('AgentTyping')) {
-        mcDtsCode += '\nexport * from "./messages/AgentTyping";\n';
-        fs.writeFileSync(messageClassesDtsPath, mcDtsCode, 'utf8');
-      }
-    }
-
-    console.log('[patch-metaverse] Patched AgentTyping.js successfully in node-metaverse.');
   }
 }
 

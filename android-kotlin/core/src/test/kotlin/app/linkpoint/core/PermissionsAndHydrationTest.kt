@@ -1,17 +1,23 @@
 package app.linkpoint.core
 
 import app.linkpoint.core.inventory.UdpInventoryDataSource
+import app.linkpoint.core.login.LoginResult
 import app.linkpoint.core.model.AssetPermissions
 import app.linkpoint.core.model.InventoryItem
 import app.linkpoint.core.model.PermissionMasks
+import app.linkpoint.core.net.HttpResponse
 import app.linkpoint.core.net.Messages
 import app.linkpoint.core.net.Msg
-import app.linkpoint.core.net.Outgoing
 import app.linkpoint.core.net.Received
 import app.linkpoint.core.net.WireWriter
 import app.linkpoint.core.scene.ObjectChange
 import app.linkpoint.core.scene.ObjectDecoder
 import app.linkpoint.core.scene.SceneStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -102,27 +108,57 @@ class PermissionsAndHydrationTest {
 
     @Test
     fun testUdpInventoryDataSourceDispatchesRealPacketsWhenWired() = runBlocking {
-        val dispatched = mutableListOf<Outgoing>()
-        val agentId = UUID.randomUUID()
-        val sessionId = UUID.randomUUID()
-        val itemId = UUID.randomUUID().toString()
-        val folderId = UUID.randomUUID().toString()
-        val trashId = UUID.randomUUID().toString()
+        FakeSim().use { sim ->
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val session = ViewerSession(FakeHttp { _, _ -> HttpResponse(404, ByteArray(0)) }, scope)
+            session.connect(
+                LoginResult(
+                    agentId = sim.agent.toString(),
+                    sessionId = UUID.randomUUID().toString(),
+                    secureSessionId = "",
+                    circuitCode = 99,
+                    simIp = "127.0.0.1",
+                    simPort = sim.socket.localPort,
+                    seedCapability = "",
+                    firstName = "Test",
+                    lastName = "Resident",
+                    regionX = 256000,
+                    regionY = 256256,
+                    message = "",
+                    buddies = emptyList(),
+                    inventoryRootId = null,
+                    mfaHash = null,
+                    raw = emptyMap(),
+                ),
+            )
 
-        val udp = UdpInventoryDataSource(
-            agentIdProvider = { agentId },
-            sessionIdProvider = { sessionId },
-            sendPacket = { packet -> dispatched.add(packet) }
-        )
+            val itemId = UUID.randomUUID().toString()
+            val folderId = UUID.randomUUID().toString()
+            val trashId = UUID.randomUUID().toString()
 
-        udp.moveItem(itemId, trashId)
-        udp.moveFolder(folderId, trashId)
-        udp.purgeFolder(trashId)
+            val udp = UdpInventoryDataSource(
+                circuitProvider = { session.currentCircuit },
+                agentIdProvider = { session.selfId },
+                sessionIdProvider = { session.currentSessionId },
+            )
 
-        assertEquals(3, dispatched.size)
-        assertEquals(Msg.MoveInventoryItem, dispatched[0].id)
-        assertEquals(Msg.MoveInventoryFolder, dispatched[1].id)
-        assertEquals(Msg.PurgeInventoryDescendents, dispatched[2].id)
+            udp.moveItem(itemId, trashId)
+            udp.moveFolder(folderId, trashId)
+            udp.purgeFolder(trashId)
+
+            val deadline = System.currentTimeMillis() + 5000
+            while (sim.inventoryPackets.size < 3 && System.currentTimeMillis() < deadline) {
+                delay(25)
+            }
+
+            assertEquals(3, sim.inventoryPackets.size)
+            assertEquals(Msg.MoveInventoryItem, sim.inventoryPackets[0].first)
+            assertEquals(Msg.MoveInventoryFolder, sim.inventoryPackets[1].first)
+            assertEquals(Msg.PurgeInventoryDescendents, sim.inventoryPackets[2].first)
+
+            session.logout()
+            scope.cancel()
+        }
     }
 
     @Test

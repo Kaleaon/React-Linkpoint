@@ -174,26 +174,33 @@ export function ActionRemapRow({ action, label, description, currentBinding, onS
           Shift
         </label>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-          <span style={{ fontSize: '12px', opacity: 0.8 }}>+ Key:</span>
-          <input
-            type="text"
-            aria-label={`Key for ${label}`}
-            value={keyInput}
-            onChange={(e) => setKeyInput(e.target.value)}
-            style={{
-              width: '60px',
-              padding: '4px 6px',
-              fontSize: '13px',
-              borderRadius: V.rs,
-              border: `1px solid ${V.outv}`,
-              background: V.surf,
-              color: V.ink,
-              textAlign: 'center',
-              textTransform: 'uppercase',
-            }}
-          />
-        </div>
+        <FormField
+          aria-label={`Key for ${label}`}
+          error={error || undefined}
+          errorAs="span"
+          style={{ gap: '4px' }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <span style={{ fontSize: '12px', opacity: 0.8 }}>+ Key:</span>
+            <input
+              type="text"
+              aria-label={`Key for ${label}`}
+              value={keyInput}
+              onChange={(e) => setKeyInput(e.target.value)}
+              style={{
+                width: '60px',
+                padding: '4px 6px',
+                fontSize: '13px',
+                borderRadius: V.rs,
+                border: `1px solid ${V.outv}`,
+                background: V.surf,
+                color: V.ink,
+                textAlign: 'center',
+                textTransform: 'uppercase',
+              }}
+            />
+          </div>
+        </FormField>
 
         <button
           type="button"
@@ -208,8 +215,6 @@ export function ActionRemapRow({ action, label, description, currentBinding, onS
           Update
         </button>
       </div>
-
-      {error && <span style={{ color: V.err, fontSize: '12px' }}>{error}</span>}
     </div>
   );
 }

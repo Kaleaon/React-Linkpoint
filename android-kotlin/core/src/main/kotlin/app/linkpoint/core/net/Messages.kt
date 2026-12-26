@@ -114,63 +114,6 @@ object Messages {
         return Outgoing(Msg.ObjectDeselect, w.toByteArray(), true)
     }
 
-    fun moveInventoryItem(agentId: UUID, sessionId: UUID, itemId: UUID, targetFolderId: UUID, newName: String = ""): Outgoing =
-        Outgoing(
-            Msg.MoveInventoryItem,
-            agentData(agentId, sessionId)
-                .bool(true) // Stamp
-                .u8(1)
-                .uuid(itemId)
-                .uuid(targetFolderId)
-                .str1(newName)
-                .toByteArray(),
-            true,
-        )
-
-    fun moveInventoryFolder(agentId: UUID, sessionId: UUID, folderId: UUID, targetFolderId: UUID): Outgoing =
-        Outgoing(
-            Msg.MoveInventoryFolder,
-            agentData(agentId, sessionId)
-                .bool(true) // Stamp
-                .u8(1)
-                .uuid(folderId)
-                .uuid(targetFolderId)
-                .toByteArray(),
-            true,
-        )
-
-    fun createInventoryFolder(agentId: UUID, sessionId: UUID, folderId: UUID, parentId: UUID, folderType: Int, name: String): Outgoing =
-        Outgoing(
-            Msg.CreateInventoryFolder,
-            agentData(agentId, sessionId)
-                .uuid(folderId)
-                .uuid(parentId)
-                .u8(folderType and 0xFF)
-                .str1(name)
-                .toByteArray(),
-            true,
-        )
-
-    fun removeInventoryFolder(agentId: UUID, sessionId: UUID, folderId: UUID): Outgoing =
-        Outgoing(
-            Msg.RemoveInventoryFolder,
-            agentData(agentId, sessionId)
-                .u8(1)
-                .uuid(folderId)
-                .toByteArray(),
-            true,
-        )
-
-    fun removeInventoryItem(agentId: UUID, sessionId: UUID, itemId: UUID): Outgoing =
-        Outgoing(
-            Msg.RemoveInventoryItem,
-            agentData(agentId, sessionId)
-                .u8(1)
-                .uuid(itemId)
-                .toByteArray(),
-            true,
-        )
-
     fun purgeInventoryDescendents(agentId: UUID, sessionId: UUID, folderId: UUID): Outgoing =
         Outgoing(
             Msg.PurgeInventoryDescendents,
@@ -249,6 +192,42 @@ object Messages {
     fun logoutRequest(agentId: UUID, sessionId: UUID) =
         Outgoing(Msg.LogoutRequest, agentData(agentId, sessionId).toByteArray(), true)
 
+    fun closeCircuit() = Outgoing(Msg.CloseCircuit, ByteArray(0), false)
+
+    fun createInventoryFolder(agentId: UUID, sessionId: UUID, folderId: UUID, parentId: UUID, folderType: Int, name: String) =
+        Outgoing(
+            Msg.CreateInventoryFolder,
+            agentData(agentId, sessionId).uuid(folderId).uuid(parentId).u8(folderType and 0xFF).str1(name).toByteArray(),
+            true,
+        )
+
+    fun moveInventoryFolder(agentId: UUID, sessionId: UUID, folderId: UUID, parentId: UUID, stamp: Boolean = false) =
+        Outgoing(
+            Msg.MoveInventoryFolder,
+            agentData(agentId, sessionId).bool(stamp).u8(1).uuid(folderId).uuid(parentId).toByteArray(),
+            true,
+        )
+
+    fun moveInventoryItem(agentId: UUID, sessionId: UUID, itemId: UUID, folderId: UUID, newName: String = "", stamp: Boolean = false) =
+        Outgoing(
+            Msg.MoveInventoryItem,
+            agentData(agentId, sessionId).bool(stamp).u8(1).uuid(itemId).uuid(folderId).str1(newName).toByteArray(),
+            true,
+        )
+
+    fun removeInventoryFolder(agentId: UUID, sessionId: UUID, folderId: UUID) =
+        Outgoing(
+            Msg.RemoveInventoryFolder,
+            agentData(agentId, sessionId).u8(1).uuid(folderId).toByteArray(),
+            true,
+        )
+
+    fun removeInventoryItem(agentId: UUID, sessionId: UUID, itemId: UUID) =
+        Outgoing(
+            Msg.RemoveInventoryItem,
+            agentData(agentId, sessionId).u8(1).uuid(itemId).toByteArray(),
+            true,
+        )
     fun completePingCheck(pingId: Int) = Outgoing(Msg.CompletePingCheck, WireWriter().u8(pingId).toByteArray(), false)
 
     fun packetAck(sequences: List<Int>): Outgoing {

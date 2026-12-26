@@ -37,7 +37,7 @@ describe('ViewerSession Notecard Capabilities', () => {
     const result = await session.downloadNotecard(assetId);
     expect(result.toString('utf-8')).toBe(notecardText);
     expect(mockRequestGet).toHaveBeenCalledWith(
-      `https://caps.agni.lindenlab.com/ViewerAsset/?notecard_id=${assetId}`,
+      `https://caps.agni.lindenlab.com/ViewerAsset?notecard_id=${assetId}`,
       { responseType: 'buffer' },
     );
   });

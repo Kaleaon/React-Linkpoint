@@ -237,4 +237,104 @@ describe('avatar body in the world', () => {
     });
     expect(scene.objects.get('av:body:upperBody').faces[0].texture).toBe('texture:good-bake');
   });
+
+  it('substitutes all 11 IMG_USE_BAKED_* sentinels on diffuse and glTF attachment faces using wearer bakes', () => {
+    const { protocol, world, scene } = setup(true);
+    const channels: Array<[string, number, string]> = [
+      ['5a9f4a74-30f2-821c-b88d-70499d3e7183', 8, 'bake-head'],
+      ['ae2de45c-d252-50b8-5c6e-19f39ce79317', 9, 'bake-upper'],
+      ['24daea5f-0539-cfcf-047f-fbc40b2786ba', 10, 'bake-lower'],
+      ['52cc6bb6-2ee5-e632-d3ad-50197b1dcb8a', 11, 'bake-eyes'],
+      ['43529ce8-7faa-ad92-165a-bc4078371687', 19, 'bake-skirt'],
+      ['09aac1fb-6bce-0bee-7d44-caac6dbb6c63', 20, 'bake-hair'],
+      ['ff62763f-d60a-9855-890b-0c96f8f8cd98', 39, 'bake-leftarm'],
+      ['8e915e25-31d1-cc95-ae08-d58a47488251', 40, 'bake-leftleg'],
+      ['9742065b-19b5-297c-858a-29711d539043', 41, 'bake-aux1'],
+      ['03642e83-2bd1-4eb9-34b4-4c47ed586d2d', 42, 'bake-aux2'],
+      ['edd51b77-fc10-ce7a-4b3d-011dfc349e4f', 43, 'bake-aux3'],
+    ];
+
+    const avatarFaces: any[] = Array.from({ length: 44 }, () => ({ textureId: null }));
+    for (const [, slot, bakeId] of channels) {
+      avatarFaces[slot] = { textureId: bakeId };
+      (world as any).decodedTextures.set(bakeId, {});
+    }
+
+    protocol.emit('scene:object-add', { ...avatar, faceTextures: avatarFaces });
+    protocol.emit('scene:object-add', {
+      id: 'bom-body',
+      localId: 2,
+      parentId: 1,
+      attachment: true,
+      attachmentPoint: 2,
+      position: [0, 0, 0],
+      rotation: [0, 0, 0, 1],
+      scale: [1, 1, 1],
+      textureId: channels[1][0],
+      faceTextures: [
+        // Diffuse faces for all 11 channels
+        ...channels.map(([sentinel]) => ({ textureId: sentinel })),
+        // glTF PBR override face using IMG_USE_BAKED_LEFTARM
+        {
+          textureId: null,
+          materialOverride: {
+            metallicFactor: 0.1,
+            textures: [{ textureId: channels[6][0] }],
+          },
+        },
+      ],
+    });
+
+    const rendered = scene.objects.get('bom-body');
+    expect(rendered.texture).toBe('texture:bake-upper');
+    channels.forEach(([, , bakeId], idx) => {
+      expect(rendered.faces[idx].texture).toBe(`texture:${bakeId}`);
+    });
+    expect(rendered.faces[11].pbr.baseColorTexture).toBe('texture:bake-leftarm');
+    expect(rendered.faces[11].texture).toBe('texture:bake-leftarm');
+  });
+
+  it('isolates per-avatar AppearanceManager visual params and applies HoverHeight offsets per subject', () => {
+    const { protocol, world, scene } = setup(true);
+    (protocol as any).agentId = 'av-a';
+
+    const vpA = new Array(218).fill(128);
+    vpA[33] = 255; // tall
+    const vpB = new Array(218).fill(128);
+    vpB[33] = 0; // short
+
+    protocol.emit('scene:object-add', {
+      ...avatar,
+      id: 'av-a',
+      localId: 1,
+      position: [10, 20, 31],
+      visualParams: vpA,
+      appearanceHover: [0, 0, 0.3],
+    });
+    protocol.emit('scene:object-add', {
+      ...avatar,
+      id: 'av-b',
+      localId: 2,
+      position: [15, 20, 31],
+      visualParams: vpB,
+      appearanceHover: [0, 0, -0.2],
+    });
+
+    const mgrA = world.getAppearanceManager('av-a');
+    const mgrB = world.getAppearanceManager('av-b');
+    expect(mgrA).not.toBe(mgrB);
+    expect(mgrA.getPositionOverrides().get('mPelvis')![2]).toBeGreaterThan(
+      mgrB.getPositionOverrides().get('mPelvis')![2],
+    );
+
+    // Local slider edit only affects av-a, not av-b
+    const headBeforeB = mgrB.getScaleOverrides().get('mHead');
+    world.setVisualParam(682, 1.0);
+    expect(mgrA.getScaleOverrides().get('mHead')).toBeDefined();
+    expect(mgrB.getScaleOverrides().get('mHead')).toEqual(headBeforeB);
+
+    // HoverHeight offsets are applied per avatar
+    expect(scene.objects.get('av-a:body:head').position[2]).toBeCloseTo(31 - 0.95 + 0.3, 5);
+    expect(scene.objects.get('av-b:body:head').position[2]).toBeCloseTo(31 - 0.95 - 0.2, 5);
+  });
 });

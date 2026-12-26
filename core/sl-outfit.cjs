@@ -47,6 +47,61 @@ const BODY_PART = new Set([0, 1, 2, 3]);
 const wearableType = (item) => Number(item.flags) & 0xff;
 const idOf = (value) => String(value?.toString?.() ?? value ?? '').toLowerCase();
 
+/** Canonical AvatarTextureIndex slots for all 11 server-baked Bakes-on-Mesh channels. */
+const BAKED_TEXTURE_SLOTS = {
+  head: 8,
+  upper: 9,
+  lower: 10,
+  eyes: 11,
+  skirt: 19,
+  hair: 20,
+  leftarm: 39,
+  leftleg: 40,
+  aux1: 41,
+  aux2: 42,
+  aux3: 43,
+};
+
+function regionLabel(region) {
+  return String(region?.name || region?.regionName || region?.simName || 'unknown');
+}
+
+/** Log capability failures by capability name, region, and LLSD error body without logging URLs. */
+function logCapFailure(capName, region, errorOrBody) {
+  let detail = '';
+  if (errorOrBody && typeof errorOrBody === 'object') {
+    if (errorOrBody.response?.body !== undefined) {
+      detail =
+        typeof errorOrBody.response.body === 'string'
+          ? errorOrBody.response.body
+          : JSON.stringify(errorOrBody.response.body);
+    } else if (errorOrBody instanceof Error) {
+      detail = errorOrBody.message;
+    } else {
+      try {
+        detail = JSON.stringify(errorOrBody);
+      } catch {
+        detail = String(errorOrBody);
+      }
+    }
+  } else if (errorOrBody !== undefined) {
+    detail = String(errorOrBody);
+  }
+  console.warn(
+    `[sl-outfit] Capability ${capName} failed in region ${regionLabel(region)}: ${detail || 'unknown error'}`,
+  );
+}
+
+async function resolveCapability(region, capName) {
+  const caps = region?.caps;
+  if (!caps?.getCapability) return null;
+  try {
+    return (await caps.getCapability(capName)) || null;
+  } catch {
+    return null;
+  }
+}
+
 function requireUuid(value, label) {
   if (!UUID_PATTERN.test(String(value || ''))) throw new Error(`${label} must be a UUID`);
   return String(value);
@@ -75,8 +130,41 @@ function findItem(bot, itemId) {
   return null;
 }
 
-/** Create a link to `item` in the given folder and wait for the grid to confirm it. */
+/** Create a link to `item` in the given folder via AISv3 InventoryAPIv3, with UDP fallback. */
 async function addLink(bot, region, cof, item) {
+  const folderIdStr = String(cof.folderID?.toString?.() ?? cof.folderID ?? '');
+  const itemIdStr = String(item.itemID?.toString?.() ?? item.itemID ?? '');
+  const aisUrl = await resolveCapability(region, 'InventoryAPIv3');
+  if (aisUrl && typeof region?.caps?.capsPerformXMLPost === 'function') {
+    const linkUrl = `${String(aisUrl).replace(/\/+$/, '')}/category/${folderIdStr}`;
+    const payload = {
+      links: [
+        {
+          linked_id: UUID_PATTERN.test(itemIdStr) ? new UUID(itemIdStr) : itemIdStr,
+          type: LINK_TYPE,
+          inv_type: Number(item.inventoryType) || INV_OBJECT,
+          name: item.name || '',
+          desc: item.description || '',
+        },
+      ],
+    };
+    try {
+      const response = await region.caps.capsPerformXMLPost(linkUrl, payload);
+      if (response && response.success === false) {
+        logCapFailure('InventoryAPIv3', region, response);
+      } else {
+        const created =
+          response?._embedded?.links?.[0]?.item_id ??
+          response?.links?.[0]?.item_id ??
+          response?.item_id ??
+          null;
+        return created;
+      }
+    } catch (error) {
+      logCapFailure('InventoryAPIv3', region, error);
+    }
+  }
+
   const { circuit, agentID, sessionID } = session(bot, region);
   const callbackID = Math.floor(Math.random() * 0x7fffffff);
   const message = new LinkInventoryItemMessage();
@@ -115,18 +203,54 @@ async function addLink(bot, region, cof, item) {
   return null;
 }
 
-/** Delete one link from the Current Outfit folder. */
+/** Delete one link from the Current Outfit folder via AISv3 InventoryAPIv3, with UDP fallback. */
 async function removeLink(bot, region, cof, link) {
-  const { circuit, agentID, sessionID } = session(bot, region);
-  const message = new RemoveInventoryItemMessage();
-  message.AgentData = { AgentID: agentID, SessionID: sessionID };
-  message.InventoryData = [{ ItemID: link.itemID }];
-  circuit.sendMessage(message, PacketFlags.Reliable);
+  const linkIdStr = String(link.itemID?.toString?.() ?? link.itemID ?? '');
+  const aisUrl = await resolveCapability(region, 'InventoryAPIv3');
+  let removedViaAis = false;
+  if (aisUrl && typeof region?.caps?.requestDelete === 'function') {
+    const deleteUrl = `${String(aisUrl).replace(/\/+$/, '')}/item/${linkIdStr}`;
+    try {
+      await region.caps.requestDelete(deleteUrl);
+      removedViaAis = true;
+    } catch (error) {
+      logCapFailure('InventoryAPIv3', region, error);
+    }
+  }
+  if (!removedViaAis) {
+    const { circuit, agentID, sessionID } = session(bot, region);
+    const message = new RemoveInventoryItemMessage();
+    message.AgentData = { AgentID: agentID, SessionID: sessionID };
+    message.InventoryData = [{ ItemID: link.itemID }];
+    circuit.sendMessage(message, PacketFlags.Reliable);
+  }
   try {
     await cof.removeItem(link.itemID, false);
   } catch {
     /* the cache entry is already gone */
   }
+}
+
+/** Bump the Current Outfit Folder version via IncrementCOFVersion after COF mutations. */
+async function incrementCofVersion(region, cof) {
+  const url = await resolveCapability(region, 'IncrementCOFVersion');
+  if (!url || typeof region?.caps?.capsPerformXMLPost !== 'function') return cof.version;
+  try {
+    const result = await region.caps.capsPerformXMLPost(url, {});
+    if (result && result.success === false) {
+      logCapFailure('IncrementCOFVersion', region, result);
+      return cof.version;
+    }
+    const nextVersion = Number(result?.cof_version ?? result?.version);
+    if (Number.isInteger(nextVersion)) {
+      cof.version = nextVersion;
+    } else if (Number.isFinite(Number(cof.version))) {
+      cof.version = Number(cof.version) + 1;
+    }
+  } catch (error) {
+    logCapFailure('IncrementCOFVersion', region, error);
+  }
+  return cof.version;
 }
 
 /**
@@ -135,13 +259,20 @@ async function removeLink(bot, region, cof, link) {
  */
 async function updateAppearance(region, cof) {
   const caps = region?.caps;
-  const url = await caps?.getCapability?.('UpdateAvatarAppearance');
-  if (!url) return { baked: false, reason: 'This grid has no UpdateAvatarAppearance capability' };
+  const url = await resolveCapability(region, 'UpdateAgentAppearance');
+  if (!url) return { baked: false, reason: 'This grid has no UpdateAgentAppearance capability' };
   let version = Number(cof.version) || 0;
   let reason = '';
   for (let attempt = 0; attempt < 3; attempt++) {
-    const result = await caps.capsPerformXMLPost(url, { cof_version: version });
+    let result;
+    try {
+      result = await caps.capsPerformXMLPost(url, { cof_version: version });
+    } catch (error) {
+      logCapFailure('UpdateAgentAppearance', region, error);
+      return { baked: false, reason: error?.message || 'UpdateAgentAppearance request failed' };
+    }
     if (!result || result.success !== false) return { baked: true };
+    logCapFailure('UpdateAgentAppearance', region, result);
     reason = String(result.error || 'The server did not accept the outfit version');
     const expected = Number(result.expected);
     if (!Number.isInteger(expected) || expected === version) break;
@@ -170,6 +301,7 @@ async function wearItem(bot, region, { itemId } = {}) {
   if (!item) throw new Error('That item is not loaded yet; open its folder in Inventory first');
   const cof = await currentOutfitFolder(bot);
   await wearOne(bot, region, cof, item);
+  await incrementCofVersion(region, cof);
   return { worn: item.name, ...(await updateAppearance(region, cof)) };
 }
 
@@ -193,6 +325,7 @@ async function removeWorn(bot, region, { linkId } = {}) {
   const link = (cof.items || []).find((item) => idOf(item.itemID) === id);
   if (!link) throw new Error('That item is not part of the current outfit');
   await removeOne(bot, region, cof, link);
+  await incrementCofVersion(region, cof);
   return { removed: link.name, ...(await updateAppearance(region, cof)) };
 }
 
@@ -215,6 +348,7 @@ async function wearOutfit(bot, region, { folderId } = {}) {
     if (!isBody && !keep.has(idOf(link.assetID))) await removeOne(bot, region, cof, link);
   }
   for (const item of wanted) await wearOne(bot, region, cof, item);
+  await incrementCofVersion(region, cof);
   return { worn: wanted.length, ...(await updateAppearance(region, cof)) };
 }
 
@@ -298,6 +432,7 @@ async function saveShape(bot, region, { values, name } = {}) {
     target.flags,
   );
   await wearOne(bot, region, cof, created);
+  await incrementCofVersion(region, cof);
   return { saved: title, ...(await updateAppearance(region, cof)) };
 }
 
@@ -344,9 +479,8 @@ async function setAppearance(bot, region, { visualParams = {}, bakedTextures = {
   def.materialID = UUID.zero();
   textureEntry.defaultTexture = def;
   if (bakedTextures && typeof bakedTextures === 'object') {
-    const slotMap = { head: 0, upper: 1, lower: 2, eyes: 3, skirt: 4, hair: 5 };
     for (const [slot, id] of Object.entries(bakedTextures)) {
-      const idx = slotMap[slot];
+      const idx = BAKED_TEXTURE_SLOTS[String(slot).toLowerCase()];
       if (idx !== undefined && id) {
         try {
           textureEntry.createFace(idx);
@@ -512,7 +646,9 @@ module.exports = {
   saveShape,
   saveOutfitAs,
   updateAppearance,
+  incrementCofVersion,
   setAppearance,
+  BAKED_TEXTURE_SLOTS,
   SINGLE_SLOT,
   BODY_PART,
 };

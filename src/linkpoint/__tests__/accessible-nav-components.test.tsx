@@ -4,10 +4,18 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import BottomTabs from '../../components/BottomTabs.jsx';
 import SegmentedTabs from '../../components/SegmentedTabs.jsx';
+import ScreenBody from '../../components/ScreenBody.jsx';
+import TileNav from '../../components/TileNav.jsx';
+import { PivotHead } from '../../components/Header.jsx';
+import DesktopChrome from '../../components/DesktopChrome.jsx';
 import MenuBar from '../../components/MenuBar.jsx';
 import RailNav from '../../components/RailNav.jsx';
 import ViewModeSwitcher from '../../components/ViewModeSwitcher.jsx';
 import { useRovingTabindex } from '../../hooks/useRovingTabindex';
+import { CSUB } from '../../theme/constants.js';
+import { NAV_ALL } from '../../data/content.js';
+import { PALETTES } from '@linkpoint/design-system/tokens';
+import { computeTheme } from '../../theme/computeTheme.js';
 import { mountScreen, unmount, type Mounted } from './ui-helpers.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -27,8 +35,8 @@ afterEach(async () => {
   mounted = null;
 });
 
-describe('Accessible BottomTabs Navigation Component (WCAG 2.2 SC 2.1.1 & 4.1.2)', () => {
-  it('renders HTML5 <nav aria-label="Bottom Navigation"> and role="tablist"', async () => {
+describe('Accessible BottomTabs Navigation Component (WCAG 2.2 SC 1.3.1, 2.1.1 & 4.1.2)', () => {
+  it('renders semantic <nav aria-label="Bottom Navigation"> with zero tablist, tab, or aria-controls attributes', async () => {
     mounted = await mountScreen(BottomTabs);
     await act(async () => {
       mounted!.ctx.current.actions.setDevice('ios');
@@ -36,138 +44,72 @@ describe('Accessible BottomTabs Navigation Component (WCAG 2.2 SC 2.1.1 & 4.1.2)
 
     const nav = mounted.host.querySelector('nav[aria-label="Bottom Navigation"]');
     expect(nav).not.toBeNull();
-
-    const tablist = nav?.querySelector('[role="tablist"]');
-    expect(tablist).not.toBeNull();
+    expect(nav?.querySelector('[role="tablist"]')).toBeNull();
+    expect(nav?.querySelector('[role="tab"]')).toBeNull();
+    expect(nav?.querySelector('[aria-controls]')).toBeNull();
+    expect(nav?.querySelector('[aria-selected]')).toBeNull();
   });
 
-  it('assigns role="tab", roving tabIndex, aria-selected, and aria-label to tab items', async () => {
+  it('renders TouchTarget buttons with aria-current="page" on active route and aria-label on each item', async () => {
     mounted = await mountScreen(BottomTabs);
     await act(async () => {
       mounted!.ctx.current.actions.setDevice('ios');
       mounted!.ctx.current.actions.setScreen('Chat');
     });
 
-    const tabs = [...mounted.host.querySelectorAll('[role="tab"]')];
-    expect(tabs.length).toBeGreaterThan(0);
+    const buttons = [
+      ...mounted.host.querySelectorAll('nav[aria-label="Bottom Navigation"] button'),
+    ] as HTMLButtonElement[];
+    expect(buttons.length).toBeGreaterThan(0);
 
-    for (const tab of tabs) {
-      expect(tab.getAttribute('aria-label')).toBeTruthy();
-      if (tab.getAttribute('aria-label') === 'CHAT') {
-        expect(tab.getAttribute('tabindex')).toBe('0');
-        expect(tab.getAttribute('aria-selected')).toBe('true');
+    for (const btn of buttons) {
+      expect(btn.classList.contains('touch-target')).toBe(true);
+      expect(btn.getAttribute('aria-label')).toBeTruthy();
+      expect(btn.getAttribute('aria-controls')).toBeNull();
+      expect(btn.getAttribute('role')).toBeNull();
+      if (btn.getAttribute('aria-label') === 'CHAT') {
+        expect(btn.getAttribute('aria-current')).toBe('page');
       } else {
-        expect(tab.getAttribute('tabindex')).toBe('-1');
-        expect(tab.getAttribute('aria-selected')).toBe('false');
+        expect(btn.getAttribute('aria-current')).toBeNull();
       }
     }
   });
 
-  it('activates tabs on Enter and Space keypresses', async () => {
+  it('switches routes when activating BottomTabs buttons', async () => {
     mounted = await mountScreen(BottomTabs);
     await act(async () => {
       mounted!.ctx.current.actions.setDevice('ios');
       mounted!.ctx.current.actions.setScreen('Chat');
     });
 
-    const mapTab = [...mounted.host.querySelectorAll('[role="tab"]')].find(
-      (t) => t.getAttribute('aria-label') === 'MAP',
-    ) as HTMLElement;
-    expect(mapTab).toBeDefined();
+    const mapBtn = [
+      ...mounted.host.querySelectorAll('nav[aria-label="Bottom Navigation"] button'),
+    ].find((b) => b.getAttribute('aria-label') === 'MAP') as HTMLButtonElement;
+    expect(mapBtn).toBeDefined();
 
     await act(async () => {
-      mapTab.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      mapBtn.click();
     });
     expect(mounted.ctx.current.state.screen).toBe('Map');
+    expect(mapBtn.getAttribute('aria-current')).toBe('page');
 
-    const worldTab = [...mounted.host.querySelectorAll('[role="tab"]')].find(
-      (t) =>
-        t.getAttribute('aria-label') === '3D WORLD' || t.getAttribute('aria-label') === 'WORLD',
-    ) as HTMLElement;
-    if (worldTab) {
-      await act(async () => {
-        worldTab.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
-      });
-      expect(mounted.ctx.current.state.screen).toBe('3D View');
-    }
-  });
-
-  it('exposes aria-controls on all tab elements pointing to view container IDs', async () => {
-    mounted = await mountScreen(BottomTabs);
+    const worldBtn = [
+      ...mounted.host.querySelectorAll('nav[aria-label="Bottom Navigation"] button'),
+    ].find(
+      (b) =>
+        b.getAttribute('aria-label') === '3D WORLD' || b.getAttribute('aria-label') === 'WORLD',
+    ) as HTMLButtonElement;
+    expect(worldBtn).toBeDefined();
     await act(async () => {
-      mounted!.ctx.current.actions.setDevice('ios');
-      mounted!.ctx.current.actions.setScreen('Chat');
+      worldBtn.click();
     });
-
-    const tabs = [...mounted.host.querySelectorAll('[role="tab"]')];
-    expect(tabs.length).toBeGreaterThan(0);
-    for (const tab of tabs) {
-      const controls = tab.getAttribute('aria-controls');
-      expect(controls).toBeTruthy();
-      expect(controls).toMatch(/^panel-[a-z0-9-]+$/);
-    }
-  });
-
-  it('supports roving tabindex keyboard navigation across tabs with ArrowRight, ArrowLeft, Home, and End', async () => {
-    mounted = await mountScreen(BottomTabs);
-    await act(async () => {
-      mounted!.ctx.current.actions.setDevice('ios');
-      mounted!.ctx.current.actions.setScreen('Chat');
-    });
-
-    const getTabs = () => [...mounted!.host.querySelectorAll('[role="tab"]')] as HTMLElement[];
-    let tabs = getTabs();
-    expect(tabs[0].getAttribute('tabindex')).toBe('0');
-    expect(tabs[1].getAttribute('tabindex')).toBe('-1');
-
-    // ArrowRight moves to next tab
-    await act(async () => {
-      tabs[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
-    });
-    tabs = getTabs();
-    expect(mounted.ctx.current.state.screen).toBe('Friends');
-    expect(tabs[1].getAttribute('tabindex')).toBe('0');
-    expect(tabs[0].getAttribute('tabindex')).toBe('-1');
-
-    // End moves to last tab
-    await act(async () => {
-      tabs[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
-    });
-    tabs = getTabs();
-    const lastIndex = tabs.length - 1;
-    expect(tabs[lastIndex].getAttribute('tabindex')).toBe('0');
-    expect(mounted.ctx.current.state.screen).toBe('Screens');
-
-    // ArrowRight on last tab wraps around to first tab
-    await act(async () => {
-      tabs[lastIndex].dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }),
-      );
-    });
-    tabs = getTabs();
-    expect(tabs[0].getAttribute('tabindex')).toBe('0');
-    expect(mounted.ctx.current.state.screen).toBe('Chat');
-
-    // ArrowLeft on first tab wraps around to last tab
-    await act(async () => {
-      tabs[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
-    });
-    tabs = getTabs();
-    expect(tabs[lastIndex].getAttribute('tabindex')).toBe('0');
-    expect(mounted.ctx.current.state.screen).toBe('Screens');
-
-    // Home moves directly to first tab
-    await act(async () => {
-      tabs[lastIndex].dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
-    });
-    tabs = getTabs();
-    expect(tabs[0].getAttribute('tabindex')).toBe('0');
-    expect(mounted.ctx.current.state.screen).toBe('Chat');
+    expect(mounted.ctx.current.state.screen).toBe('3D View');
+    expect(worldBtn.getAttribute('aria-current')).toBe('page');
   });
 });
 
 describe('Accessible SegmentedTabs Navigation Component (WCAG 2.2 SC 2.1.1, 2.4.3, 4.1.2)', () => {
-  it('renders role="tablist" with roving tabindex and aria-controls on tabs', async () => {
+  it('renders role="tablist" with unique tab ids, roving tabindex, and active-only aria-controls', async () => {
     mounted = await mountScreen(SegmentedTabs);
     await act(async () => {
       mounted!.ctx.current.actions.setDevice('ios');
@@ -180,19 +122,25 @@ describe('Accessible SegmentedTabs Navigation Component (WCAG 2.2 SC 2.1.1, 2.4.
     const tabs = [...mounted.host.querySelectorAll('[role="tab"]')];
     expect(tabs.length).toBeGreaterThan(0);
 
+    const seenIds = new Set<string>();
     // Active sub-tab is LOCAL by default
     for (const tab of tabs) {
       const label = tab.getAttribute('data-tab');
+      const id = tab.getAttribute('id');
       const controls = tab.getAttribute('aria-controls');
-      expect(controls).toBeTruthy();
-      expect(controls).toContain('panel-chat-');
+      expect(id).toBeTruthy();
+      expect(id).toMatch(/^tab-chat-[a-z0-9-]+$/);
+      expect(seenIds.has(id!)).toBe(false);
+      seenIds.add(id!);
 
       if (label === 'LOCAL') {
         expect(tab.getAttribute('tabindex')).toBe('0');
         expect(tab.getAttribute('aria-selected')).toBe('true');
+        expect(controls).toBe('panel-chat-local');
       } else {
         expect(tab.getAttribute('tabindex')).toBe('-1');
         expect(tab.getAttribute('aria-selected')).toBe('false');
+        expect(controls).toBeNull();
       }
     }
   });
@@ -794,5 +742,141 @@ describe('Accessible Heading Standardization and Top-Level Landmark (WCAG 2.2 SC
     expect(hiddenH1).not.toBeNull();
     expect(hiddenH1?.tagName.toLowerCase()).toBe('h1');
     expect(hiddenH1?.textContent).toBeTruthy();
+  });
+});
+
+describe('Shared TabPanel Contract Across All 20 CSUB Screens (WCAG 2.2 SC 4.1.2)', () => {
+  it('mounts a single valid role="tabpanel" linked to the active SegmentedTabs tab on all 20 CSUB screens', async () => {
+    const csubScreens = Object.keys(CSUB).filter((s) => s !== '3D View');
+    expect(csubScreens.length).toBe(20);
+
+    mounted = await mountScreen(ScreenBody);
+    await act(async () => {
+      mounted!.ctx.current.actions.setDevice('ios');
+      mounted!.ctx.current.actions.setTarget({ id: 'resident-1', name: 'Resident Test' });
+    });
+
+    for (const screenName of csubScreens) {
+      await act(async () => {
+        mounted!.ctx.current.actions.setScreen(screenName);
+      });
+
+      const tablist = mounted.host.querySelector('[role="tablist"]');
+      expect(tablist, `Expected tablist on screen ${screenName}`).not.toBeNull();
+
+      const tabs = [...mounted.host.querySelectorAll('[role="tab"]')];
+      expect(tabs.length, `Expected tabs on screen ${screenName}`).toBeGreaterThan(0);
+
+      const panels = [...mounted.host.querySelectorAll('[role="tabpanel"]')];
+      expect(panels.length, `Expected exactly 1 tabpanel on screen ${screenName}`).toBe(1);
+
+      const panel = panels[0];
+      const panelId = panel.getAttribute('id');
+      const labelledBy = panel.getAttribute('aria-labelledby');
+      expect(panelId, `Expected panel id on screen ${screenName}`).toBeTruthy();
+      expect(labelledBy, `Expected aria-labelledby on screen ${screenName}`).toBeTruthy();
+
+      const activeTab = tabs.find((t) => t.getAttribute('aria-selected') === 'true');
+      expect(activeTab, `Expected active tab on screen ${screenName}`).toBeDefined();
+      expect(activeTab?.getAttribute('id')).toBe(labelledBy);
+      expect(activeTab?.getAttribute('aria-controls')).toBe(panelId);
+
+      // Every aria-controls on the page must resolve to a mounted element
+      const controlled = [...mounted.host.querySelectorAll('[role="tab"][aria-controls]')];
+      for (const tab of controlled) {
+        const targetId = tab.getAttribute('aria-controls')!;
+        expect(
+          document.getElementById(targetId),
+          `Dangling aria-controls="${targetId}" on screen ${screenName}`,
+        ).not.toBeNull();
+      }
+    }
+  });
+});
+
+describe('TileNav Label in Name, PivotHead Contrast & DesktopChrome Group Role (WCAG 2.2 SC 2.5.3, 1.4.3 & 1.3.1)', () => {
+  it('exposes visible tile labels in accessible names for all 31 NAV_ALL tiles and uses aria-current="page"', async () => {
+    mounted = await mountScreen(TileNav);
+    await act(async () => {
+      mounted!.ctx.current.actions.setDevice('ios');
+      mounted!.ctx.current.actions.setLayout('metro');
+      mounted!.ctx.current.actions.setScreen('Friends');
+    });
+
+    const buttons = [
+      ...mounted.host.querySelectorAll('nav[aria-label="Tile Navigation"] [role="button"]'),
+    ] as HTMLElement[];
+    expect(buttons.length).toBe(NAV_ALL.length);
+
+    for (let i = 0; i < NAV_ALL.length; i++) {
+      const item = NAV_ALL[i];
+      const btn = buttons[i];
+      const ariaLabel = btn.getAttribute('aria-label');
+      const accessibleName = (ariaLabel ?? btn.textContent ?? '').trim().toLowerCase();
+      expect(
+        accessibleName,
+        `Tile "${item.tile}" (${item.id}) accessible name "${accessibleName}" must contain visible label`,
+      ).toContain(item.tile.toLowerCase());
+
+      if (item.id === 'Friends') {
+        expect(btn.getAttribute('aria-current')).toBe('page');
+      } else {
+        expect(btn.getAttribute('aria-current')).toBeNull();
+      }
+    }
+  });
+
+  it('renders PivotHead next-screen TouchTarget at full opacity with >= 3:1 contrast across all theme palettes', async () => {
+    const PivotWrapper = () =>
+      createElement(PivotHead, { title: 'CHAT', subtitle: '> local', scr: 'Chat' });
+    mounted = await mountScreen(PivotWrapper);
+
+    const pivotBtn = mounted.host.querySelector('button.touch-target') as HTMLButtonElement;
+    expect(pivotBtn).not.toBeNull();
+    expect(pivotBtn.style.opacity).toBe('1');
+    expect(parseInt(pivotBtn.style.minWidth || '0', 10)).toBeGreaterThanOrEqual(24);
+    expect(parseInt(pivotBtn.style.minHeight || '0', 10)).toBeGreaterThanOrEqual(24);
+
+    const luminance = (hex: string): number => {
+      let clean = hex.replace('#', '');
+      if (clean.length === 3) {
+        clean = clean
+          .split('')
+          .map((c) => c + c)
+          .join('');
+      }
+      const [r, g, b] = [0, 2, 4]
+        .map((idx) => parseInt(clean.slice(idx, idx + 2), 16) / 255)
+        .map((c) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const contrastRatio = (fg: string, bg: string): number => {
+      const l1 = luminance(fg);
+      const l2 = luminance(bg);
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    };
+
+    for (const paletteKey of Object.keys(PALETTES)) {
+      const { V } = computeTheme(
+        { layout: 'metro', palette: paletteKey, device: 'ios', cond: 'normal', screen: 'Chat' },
+        () => ({}),
+      );
+      expect(
+        contrastRatio(V.ink2, V.bg),
+        `Palette "${paletteKey}" PivotHead V.ink2 (${V.ink2}) vs V.bg (${V.bg}) must be >= 3:1`,
+      ).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it('renders DesktopChrome history controls with role="group" and aria-label="Navigation history"', async () => {
+    mounted = await mountScreen(DesktopChrome);
+    await act(async () => {
+      mounted!.ctx.current.actions.setDevice('desk');
+    });
+
+    const historyGroup = mounted.host.querySelector('.desktop-history-controls');
+    expect(historyGroup).not.toBeNull();
+    expect(historyGroup?.getAttribute('role')).toBe('group');
+    expect(historyGroup?.getAttribute('aria-label')).toBe('Navigation history');
   });
 });

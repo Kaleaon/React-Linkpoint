@@ -341,7 +341,9 @@ describe('Two-stage inventory soft-delete lifecycle and trash purge', () => {
     // Expand Trash folder to render Old Shoes
     const host = await mount();
     const trashNode = host.querySelector('#inventory-node-folder-trash');
-    const expandTrashBtn = trashNode?.querySelector('button[aria-label="Expand Trash"]');
+    const expandTrashBtn = trashNode?.parentElement?.querySelector(
+      'button[aria-label="Expand Trash"]',
+    );
     await click(expandTrashBtn);
 
     // Old Shoes item row

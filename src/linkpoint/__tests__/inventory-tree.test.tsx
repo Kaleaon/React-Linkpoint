@@ -137,7 +137,11 @@ describe('InventoryTree Accessibility & Single-Pointer Movement', () => {
     const clothesNode = host.querySelector('#inventory-node-folder-clothes');
     expect(clothesNode?.getAttribute('aria-expanded')).toBe('false');
 
-    const expandBtn = clothesNode?.querySelector('button[aria-label="Expand Clothing"]');
+    // Expand button is rendered as a sibling of role="treeitem", not nested inside it
+    expect(clothesNode?.querySelector('button[aria-label="Expand Clothing"]')).toBeNull();
+    const expandBtn = clothesNode?.parentElement?.querySelector(
+      'button[aria-label="Expand Clothing"]',
+    );
     expect(expandBtn).not.toBeNull();
 
     await click(expandBtn);
@@ -259,8 +263,8 @@ describe('InventoryTree Accessibility & Single-Pointer Movement', () => {
     expect(selectedRow).not.toBeNull();
     expect(selectedRow.style.backgroundColor).toBeTruthy();
 
-    // Open context menu to check popover theme tokens
-    const actionBtn = selectedRow.querySelector(
+    // Open context menu to check popover theme tokens (sibling trigger outside role="treeitem")
+    const actionBtn = selectedRow.parentElement?.querySelector(
       'button[aria-label="Actions for Clothing"]',
     ) as HTMLButtonElement;
     expect(actionBtn).not.toBeNull();
@@ -472,6 +476,268 @@ describe('InventoryTree Accessibility & Single-Pointer Movement', () => {
     expect(host.querySelector('[role="menu"]')).toBeNull();
     expect(document.activeElement).toBe(clothesNode);
     expect(clothesNode.getAttribute('tabindex')).toBe('0');
+  });
+
+  it('keeps role="treeitem" free of nested interactive controls and exposes menu ARIA state on sibling trigger', async () => {
+    const host = await mount();
+
+    const assertNoNestedInteractive = () => {
+      const treeItems = host.querySelectorAll('[role="treeitem"]');
+      expect(treeItems.length).toBeGreaterThan(0);
+      treeItems.forEach((item) => {
+        const nested = item.querySelectorAll(
+          'button, a[href], input, select, textarea, [role="menu"], [role="menuitem"]',
+        );
+        expect(nested.length).toBe(0);
+      });
+    };
+
+    assertNoNestedInteractive();
+
+    const clothesNode = host.querySelector('#inventory-node-folder-clothes') as HTMLElement;
+    const actionBtn = clothesNode.parentElement?.querySelector(
+      'button[aria-label="Actions for Clothing"]',
+    ) as HTMLButtonElement;
+    expect(actionBtn).not.toBeNull();
+    expect(actionBtn.getAttribute('tabindex')).toBe('-1');
+    expect(actionBtn.getAttribute('aria-haspopup')).toBe('menu');
+    expect(actionBtn.getAttribute('aria-expanded')).toBe('false');
+    expect(actionBtn.getAttribute('aria-controls')).toBeNull();
+
+    await click(actionBtn);
+
+    const menu = host.querySelector('[role="menu"]') as HTMLElement;
+    expect(menu).not.toBeNull();
+    expect(menu.id).toBe('inventory-menu-folder-clothes');
+    expect(actionBtn.getAttribute('aria-expanded')).toBe('true');
+    expect(actionBtn.getAttribute('aria-controls')).toBe(menu.id);
+    assertNoNestedInteractive();
+
+    // Scrolling the tree closes the open menu and restores focus to the mounted treeitem
+    const container = host.querySelector('.inventory-tree-container') as HTMLElement;
+    await act(async () => {
+      container.dispatchEvent(new Event('scroll'));
+    });
+
+    expect(host.querySelector('[role="menu"]')).toBeNull();
+    expect(actionBtn.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(clothesNode);
+  });
+
+  it('supports keyboard multi-selection with Space, Ctrl+Space, Shift+Space, and Shift+Arrow keys', async () => {
+    const onSelectionChange = vi.fn();
+    const host = await mount({ onSelectionChange });
+
+    // Expand Clothing folder so Blue Shirt and Black Pants are visible alongside Welcome Notecard
+    const expandBtn = host.querySelector('button[aria-label="Expand Clothing"]');
+    await click(expandBtn);
+
+    const shirtNode = host.querySelector('#inventory-node-item-shirt') as HTMLElement;
+    const pantsNode = host.querySelector('#inventory-node-item-pants') as HTMLElement;
+    const noteNode = host.querySelector('#inventory-node-item-note') as HTMLElement;
+    expect(shirtNode).not.toBeNull();
+    expect(pantsNode).not.toBeNull();
+    expect(noteNode).not.toBeNull();
+
+    // 1. Plain Space selects Blue Shirt and sets anchor
+    await act(async () => {
+      shirtNode.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+    });
+    expect(shirtNode.getAttribute('aria-selected')).toBe('true');
+    expect(pantsNode.getAttribute('aria-selected')).toBe('false');
+    expect(onSelectionChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({ id: 'item-shirt' }),
+    ]);
+
+    // 2. Ctrl+Space adds Welcome Notecard to multi-selection
+    await act(async () => {
+      noteNode.dispatchEvent(
+        new KeyboardEvent('keydown', { key: ' ', ctrlKey: true, bubbles: true }),
+      );
+    });
+    expect(shirtNode.getAttribute('aria-selected')).toBe('true');
+    expect(noteNode.getAttribute('aria-selected')).toBe('true');
+    expect(host.querySelector('[data-testid="inventory-multi-select-bar"]')).not.toBeNull();
+    expect(onSelectionChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({ id: 'item-shirt' }),
+      expect.objectContaining({ id: 'item-note' }),
+    ]);
+
+    // 3. Ctrl+Space again deselects Welcome Notecard
+    await act(async () => {
+      noteNode.dispatchEvent(
+        new KeyboardEvent('keydown', { key: ' ', ctrlKey: true, bubbles: true }),
+      );
+    });
+    expect(noteNode.getAttribute('aria-selected')).toBe('false');
+    expect(shirtNode.getAttribute('aria-selected')).toBe('true');
+
+    // 4. Shift+Space from Blue Shirt anchor to Welcome Notecard selects contiguous non-folder items
+    await act(async () => {
+      shirtNode.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+    });
+    await act(async () => {
+      noteNode.dispatchEvent(
+        new KeyboardEvent('keydown', { key: ' ', shiftKey: true, bubbles: true }),
+      );
+    });
+    expect(shirtNode.getAttribute('aria-selected')).toBe('true');
+    expect(pantsNode.getAttribute('aria-selected')).toBe('true');
+    expect(noteNode.getAttribute('aria-selected')).toBe('true');
+
+    // 5. Shift+ArrowDown from Blue Shirt selects Blue Shirt + Black Pants
+    await act(async () => {
+      shirtNode.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+    });
+    await act(async () => {
+      shirtNode.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', shiftKey: true, bubbles: true }),
+      );
+    });
+    expect(document.activeElement).toBe(pantsNode);
+    expect(shirtNode.getAttribute('aria-selected')).toBe('true');
+    expect(pantsNode.getAttribute('aria-selected')).toBe('true');
+
+    // 6. Shift+ArrowUp from Black Pants contracts back to Blue Shirt
+    await act(async () => {
+      pantsNode.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowUp', shiftKey: true, bubbles: true }),
+      );
+    });
+    expect(document.activeElement).toBe(shirtNode);
+    expect(shirtNode.getAttribute('aria-selected')).toBe('true');
+    expect(pantsNode.getAttribute('aria-selected')).toBe('false');
+  });
+
+  it('activates leaf items on Enter matching double-click without activating folders', async () => {
+    const onItemActivate = vi.fn();
+    const host = await mount({ onItemActivate });
+
+    const clothesNode = host.querySelector('#inventory-node-folder-clothes') as HTMLElement;
+    const noteNode = host.querySelector('#inventory-node-item-note') as HTMLElement;
+
+    // Enter on folder expands it and does not invoke onItemActivate
+    await act(async () => {
+      clothesNode.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(clothesNode.getAttribute('aria-expanded')).toBe('true');
+    expect(onItemActivate).not.toHaveBeenCalled();
+
+    // Enter on leaf item invokes onItemActivate
+    await act(async () => {
+      noteNode.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(onItemActivate).toHaveBeenCalledTimes(1);
+    expect(onItemActivate).toHaveBeenCalledWith(expect.objectContaining({ id: 'item-note' }));
+  });
+
+  it('enforces 24px and 44px TouchTarget sizing and FocusRing indicators on tree controls and modals', async () => {
+    // Add a Trash folder with a child item so Empty Trash and Delete Permanently modals can be verified
+    const rootFolder = app.inventory.folders.get('root-id');
+    const trashFolder = {
+      id: 'folder-trash',
+      name: 'Trash',
+      type: 'folder',
+      folderType: 14,
+      parent: 'root-id',
+      children: ['item-trash-old'],
+    };
+    const trashItem = {
+      id: 'item-trash-old',
+      name: 'Old Item',
+      type: 'item',
+      parent: 'folder-trash',
+    };
+    rootFolder.children.push('folder-trash');
+    app.inventory.folders.set('folder-trash', trashFolder);
+    app.inventory.items.set('item-trash-old', trashItem);
+
+    const host = await mount();
+
+    // 1. Row expand & action controls meet 24x24px TouchTarget minimum
+    const expandBtn = host.querySelector(
+      'button[aria-label="Expand Clothing"]',
+    ) as HTMLButtonElement;
+    const actionBtn = host.querySelector(
+      'button[aria-label="Actions for Clothing"]',
+    ) as HTMLButtonElement;
+    expect(expandBtn.classList.contains('touch-target')).toBe(true);
+    expect(parseInt(expandBtn.style.minWidth, 10)).toBeGreaterThanOrEqual(24);
+    expect(parseInt(expandBtn.style.minHeight, 10)).toBeGreaterThanOrEqual(24);
+    expect(actionBtn.classList.contains('touch-target')).toBe(true);
+    expect(parseInt(actionBtn.style.minWidth, 10)).toBeGreaterThanOrEqual(24);
+    expect(parseInt(actionBtn.style.minHeight, 10)).toBeGreaterThanOrEqual(24);
+
+    // 2. FocusRing applies focus indicator on treeitem focus
+    const clothesNode = host.querySelector('#inventory-node-folder-clothes') as HTMLElement;
+    await act(async () => {
+      clothesNode.focus();
+    });
+    expect(clothesNode.getAttribute('data-focused')).toBe('true');
+    expect(clothesNode.style.outline).toContain('2px solid');
+
+    // 3. Multi-selection bar buttons meet 24x24px TouchTarget minimum
+    await click(expandBtn);
+    const shirtNode = host.querySelector('#inventory-node-item-shirt') as HTMLElement;
+    const pantsNode = host.querySelector('#inventory-node-item-pants') as HTMLElement;
+    await act(async () => {
+      shirtNode.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+    });
+    await act(async () => {
+      pantsNode.dispatchEvent(
+        new KeyboardEvent('keydown', { key: ' ', ctrlKey: true, bubbles: true }),
+      );
+    });
+    const multiBar = host.querySelector(
+      '[data-testid="inventory-multi-select-bar"]',
+    ) as HTMLElement;
+    expect(multiBar).not.toBeNull();
+    const multiButtons = Array.from(multiBar.querySelectorAll('button'));
+    expect(multiButtons.length).toBe(2);
+    for (const btn of multiButtons) {
+      expect(btn.classList.contains('touch-target')).toBe(true);
+      expect(parseInt(btn.style.minWidth, 10)).toBeGreaterThanOrEqual(24);
+      expect(parseInt(btn.style.minHeight, 10)).toBeGreaterThanOrEqual(24);
+    }
+
+    // 4. Move Item modal close button meets 44x44px enhanced TouchTarget minimum
+    await click(host.querySelector('button[aria-label="Actions for Welcome Notecard"]'));
+    await click(buttonByText(host, 'Move to Folder'));
+    const moveCloseBtn = host.querySelector(
+      '[role="dialog"] button[aria-label="Close dialog"]',
+    ) as HTMLButtonElement;
+    expect(moveCloseBtn).not.toBeNull();
+    expect(moveCloseBtn.classList.contains('touch-target')).toBe(true);
+    expect(parseInt(moveCloseBtn.style.minWidth, 10)).toBeGreaterThanOrEqual(44);
+    expect(parseInt(moveCloseBtn.style.minHeight, 10)).toBeGreaterThanOrEqual(44);
+    await click(moveCloseBtn);
+
+    // 5. Empty Trash modal close button meets 44x44px enhanced TouchTarget minimum
+    await click(host.querySelector('button[aria-label="Actions for Trash"]'));
+    await click(buttonByText(host, 'Empty Trash'));
+    const emptyTrashCloseBtn = host.querySelector(
+      '[role="dialog"] button[aria-label="Close dialog"]',
+    ) as HTMLButtonElement;
+    expect(emptyTrashCloseBtn).not.toBeNull();
+    expect(emptyTrashCloseBtn.classList.contains('touch-target')).toBe(true);
+    expect(parseInt(emptyTrashCloseBtn.style.minWidth, 10)).toBeGreaterThanOrEqual(44);
+    expect(parseInt(emptyTrashCloseBtn.style.minHeight, 10)).toBeGreaterThanOrEqual(44);
+    await click(emptyTrashCloseBtn);
+
+    // 6. Delete Permanently modal close button meets 44x44px enhanced TouchTarget minimum
+    await click(host.querySelector('button[aria-label="Expand Trash"]'));
+    const trashItemNode = host.querySelector('#inventory-node-item-trash-old') as HTMLElement;
+    await act(async () => {
+      trashItemNode.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
+    });
+    const deleteCloseBtn = host.querySelector(
+      '[role="dialog"] button[aria-label="Close dialog"]',
+    ) as HTMLButtonElement;
+    expect(deleteCloseBtn).not.toBeNull();
+    expect(deleteCloseBtn.classList.contains('touch-target')).toBe(true);
+    expect(parseInt(deleteCloseBtn.style.minWidth, 10)).toBeGreaterThanOrEqual(44);
+    expect(parseInt(deleteCloseBtn.style.minHeight, 10)).toBeGreaterThanOrEqual(44);
+    await click(deleteCloseBtn);
   });
 
   it('generates visual HTML snapshot for roving focus validation', async () => {

@@ -1,108 +1,85 @@
 package app.linkpoint.core.inventory
 
+import app.linkpoint.core.net.Circuit
 import app.linkpoint.core.net.Messages
-import app.linkpoint.core.net.Outgoing
 import java.util.UUID
 
 /**
- * UDP fallback data source for inventory mutations (OpenSim or regions lacking InventoryAPIv3).
- * When wired with a circuit packet sender, dispatches canonical UDP messages
- * (MoveInventoryItem, MoveInventoryFolder, CreateInventoryFolder, RemoveInventoryFolder,
- * RemoveInventoryItem, PurgeInventoryDescendents).
+ * Dispatches real Second Life UDP inventory messages over an active [Circuit].
+ * Raises explicit errors when no active circuit/session is available or when an operation
+ * (such as folder copy) is not supported by the legacy UDP protocol.
  */
 class UdpInventoryDataSource(
-    private val sendPacket: ((Outgoing) -> Unit)? = null,
-    private val agentIdProvider: (() -> UUID)? = null,
-    private val sessionIdProvider: (() -> UUID)? = null,
+    private val circuitProvider: () -> Circuit?,
+    private val agentIdProvider: () -> UUID?,
+    private val sessionIdProvider: () -> UUID?,
+    private val uuidGenerator: () -> UUID = { UUID.randomUUID() },
 ) {
-    val operationLog = mutableListOf<String>()
-
-    private fun parseUuidOrNull(raw: String): UUID? = try {
-        UUID.fromString(raw)
-    } catch (_: IllegalArgumentException) {
-        null
+    private fun requireActiveSession(): Triple<Circuit, UUID, UUID> {
+        val circuit = circuitProvider()
+            ?: throw IllegalStateException("Cannot execute UDP inventory operation: no active UDP circuit")
+        val agentId = agentIdProvider()
+            ?: throw IllegalStateException("Cannot execute UDP inventory operation: agent ID is unavailable")
+        val sessionId = sessionIdProvider()
+            ?: throw IllegalStateException("Cannot execute UDP inventory operation: session ID is unavailable")
+        return Triple(circuit, agentId, sessionId)
     }
 
-    private fun dispatchIfConnected(build: (agentId: UUID, sessionId: UUID) -> Outgoing) {
-        val sender = sendPacket ?: return
-        val agentId = agentIdProvider?.invoke() ?: return
-        val sessionId = sessionIdProvider?.invoke() ?: return
-        sender(build(agentId, sessionId))
-    }
+    private fun parseUuid(value: String, label: String): UUID =
+        try {
+            UUID.fromString(value)
+        } catch (e: IllegalArgumentException) {
+            throw IllegalArgumentException("Invalid UUID for $label: $value", e)
+        }
 
     fun copyFolder(folderId: String, targetFolderId: String): String {
-        val resultId = "udp-copy-$folderId"
-        operationLog.add("UDP:MoveInventoryFolder(folderId=$folderId, targetFolderId=$targetFolderId, copy=true)")
-        return resultId
+        throw UnsupportedOperationException(
+            "Copying inventory folders requires the InventoryAPIv3 capability; UDP does not support CopyInventoryFolder ($folderId -> $targetFolderId)",
+        )
     }
 
     fun moveFolder(folderId: String, targetFolderId: String): String {
-        operationLog.add("UDP:MoveInventoryFolder(folderId=$folderId, targetFolderId=$targetFolderId, copy=false)")
-        val fUuid = parseUuidOrNull(folderId)
-        val tUuid = parseUuidOrNull(targetFolderId)
-        if (fUuid != null && tUuid != null) {
-            dispatchIfConnected { agentId, sessionId ->
-                Messages.moveInventoryFolder(agentId, sessionId, fUuid, tUuid)
-            }
-        }
-        return folderId
+        val (circuit, agentId, sessionId) = requireActiveSession()
+        val folderUuid = parseUuid(folderId, "folderId")
+        val targetUuid = parseUuid(targetFolderId, "targetFolderId")
+        circuit.send(Messages.moveInventoryFolder(agentId, sessionId, folderUuid, targetUuid))
+        return folderUuid.toString()
     }
 
     fun moveItem(itemId: String, targetFolderId: String, newName: String = ""): String {
-        operationLog.add("UDP:MoveInventoryItem(itemId=$itemId, targetFolderId=$targetFolderId)")
-        val iUuid = parseUuidOrNull(itemId)
-        val tUuid = parseUuidOrNull(targetFolderId)
-        if (iUuid != null && tUuid != null) {
-            dispatchIfConnected { agentId, sessionId ->
-                Messages.moveInventoryItem(agentId, sessionId, iUuid, tUuid, newName)
-            }
-        }
-        return itemId
+        val (circuit, agentId, sessionId) = requireActiveSession()
+        val itemUuid = parseUuid(itemId, "itemId")
+        val targetUuid = parseUuid(targetFolderId, "targetFolderId")
+        circuit.send(Messages.moveInventoryItem(agentId, sessionId, itemUuid, targetUuid, newName))
+        return itemUuid.toString()
     }
 
     fun createFolder(parentId: String, name: String, folderType: Int = -1): String {
-        val generatedUuid = UUID.randomUUID()
-        val pUuid = parseUuidOrNull(parentId)
-        val newFolderId = if (sendPacket != null && pUuid != null) generatedUuid.toString() else "udp-folder-$name-$parentId"
-        operationLog.add("UDP:CreateInventoryFolder(parentId=$parentId, name=$name, type=$folderType)")
-        if (pUuid != null) {
-            dispatchIfConnected { agentId, sessionId ->
-                Messages.createInventoryFolder(agentId, sessionId, generatedUuid, pUuid, folderType, name)
-            }
-        }
-        return newFolderId
+        val (circuit, agentId, sessionId) = requireActiveSession()
+        val parentUuid = parseUuid(parentId, "parentId")
+        val newFolderId = uuidGenerator()
+        circuit.send(Messages.createInventoryFolder(agentId, sessionId, newFolderId, parentUuid, folderType, name))
+        return newFolderId.toString()
     }
 
     fun deleteFolder(folderId: String): Boolean {
-        operationLog.add("UDP:RemoveInventoryFolder(folderId=$folderId)")
-        val fUuid = parseUuidOrNull(folderId)
-        if (fUuid != null) {
-            dispatchIfConnected { agentId, sessionId ->
-                Messages.removeInventoryFolder(agentId, sessionId, fUuid)
-            }
-        }
+        val (circuit, agentId, sessionId) = requireActiveSession()
+        val folderUuid = parseUuid(folderId, "folderId")
+        circuit.send(Messages.removeInventoryFolder(agentId, sessionId, folderUuid))
         return true
     }
 
     fun deleteItem(itemId: String): Boolean {
-        operationLog.add("UDP:RemoveInventoryItem(itemId=$itemId)")
-        val iUuid = parseUuidOrNull(itemId)
-        if (iUuid != null) {
-            dispatchIfConnected { agentId, sessionId ->
-                Messages.removeInventoryItem(agentId, sessionId, iUuid)
-            }
-        }
+        val (circuit, agentId, sessionId) = requireActiveSession()
+        val itemUuid = parseUuid(itemId, "itemId")
+        circuit.send(Messages.removeInventoryItem(agentId, sessionId, itemUuid))
         return true
     }
 
     fun purgeFolder(folderId: String): Boolean {
-        operationLog.add("UDP:PurgeInventoryDescendents(folderId=$folderId)")
-        val fUuid = parseUuidOrNull(folderId)
-        if (fUuid != null) {
-            dispatchIfConnected { agentId, sessionId ->
-                Messages.purgeInventoryDescendents(agentId, sessionId, fUuid)
-            }
-        }
+        val (circuit, agentId, sessionId) = requireActiveSession()
+        val folderUuid = parseUuid(folderId, "folderId")
+        circuit.send(Messages.purgeInventoryDescendents(agentId, sessionId, folderUuid))
         return true
     }
 }

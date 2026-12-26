@@ -6,7 +6,8 @@ import Icon from './Icon.jsx';
 import CrystalLoader from './CrystalLoader.jsx';
 import CrystalProgressBar from './CrystalProgressBar.jsx';
 import FocusRing from './FocusRing.tsx';
-import { deskKind, deskGeometry, floaterStyle } from '../theme/deskStyle.js';
+import FloaterChrome from './FloaterChrome.tsx';
+import { deskKind, deskGeometry } from '../theme/deskStyle.js';
 import {
   decodeLindenText,
   encodeLindenText,
@@ -23,6 +24,7 @@ import { normalizeItemPermissions } from '../linkpoint/services/inventory-proper
  *   onClose?: (() => void) | null,
  *   onSave?: ((saved: any) => Promise<any> | void) | null,
  *   onFetch?: ((item: any) => Promise<any>) | null,
+ *   onOpenLayoutDialog?: ((floaterId: string, section?: string, triggerEl?: HTMLElement | null) => void) | null,
  * }} props
  */
 export default function NotecardFloater({
@@ -31,17 +33,13 @@ export default function NotecardFloater({
   onClose: customClose = null,
   onSave: customSave = null,
   onFetch: customFetch = null,
+  onOpenLayoutDialog = null,
 }) {
   const { state, actions } = useApp();
-  const { V, t, ink } = useTheme();
+  const { V, t } = useTheme();
 
   const kind = deskKind(t);
   const G = deskGeometry(kind);
-  const DESKTOP_TOP = G.top;
-  const DESKTOP_RAIL = G.rail;
-  const btnRadius = kind === 'default' ? V.rs : 0;
-  const btnSize = kind === 'metro' ? 24 : kind === 'sweep' ? 18 : 17;
-  const btnFont = kind === 'metro' ? '700 13px/1 ' + t.dfont : '700 11px/1 ' + t.dfont;
 
   const currentItem = propItem || state.notecardItem;
   const itemPermissions = useMemo(() => normalizeItemPermissions(currentItem), [currentItem]);
@@ -55,7 +53,6 @@ export default function NotecardFloater({
   const r = actions.flR ? actions.flR('Notecard') : { x: 280, y: 70, w: 540, h: 480 };
   const isMaximized = Boolean(state.flMax?.['Notecard']);
   const act = state.screen === 'Notecard';
-  const fs = floaterStyle(kind, { V, t, act, ink });
 
   const totalW = typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1440;
   const availW = Math.max(216, totalW - G.rail);
@@ -266,288 +263,39 @@ export default function NotecardFloater({
   const title = currentItem?.name || 'Notecard';
 
   return (
-    <div
-      role="region"
-      aria-label={`Notecard: ${title}`}
-      onMouseDown={() => actions.flFocus && actions.flFocus('Notecard')}
-      style={{
-        position: 'absolute',
-        left: `${r.x + DESKTOP_RAIL}px`,
-        top: `${r.y + DESKTOP_TOP}px`,
-        width: `${r.w}px`,
-        height: `${r.h}px`,
-        zIndex: act ? 70 : 10 + Math.max(0, (state.flZ || []).indexOf('Notecard')),
-        display: 'flex',
-        flexDirection: 'column',
-        background: V.surf,
-        overflow: 'hidden',
-        boxSizing: 'border-box',
-        ...fs.frame,
-      }}
-    >
-      {/* Title Bar */}
-      <div
-        onMouseDown={(e) => actions.flDrag && actions.flDrag('Notecard', e, 'move')}
-        style={{
-          flex: 'none',
-          height: `${G.bar}px`,
-          display: 'flex',
-          alignItems: 'center',
-          gap: '7px',
-          cursor: 'move',
-          userSelect: 'none',
-          ...fs.bar,
-        }}
-      >
-        {kind === 'sweep' && (
-          <span
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              height: '100%',
-              padding: '0 8px',
-              background: act ? V.sec : V.sec2,
-              color: act ? V.bg : V.onsec,
-              borderRadius: 0,
-              font: '700 9.5px/1 ' + t.dfont,
-              letterSpacing: '.1em',
-              flex: 'none',
-              marginRight: '4px',
-            }}
-          >
-            {act ? 'NOTE' : 'SYS'}
-          </span>
-        )}
-        {kind !== 'metro' && <Icon name="file-text" size={13} />}
-
-        {/* Move Handle (Keyboard Accessible) */}
-        <span
-          role="separator"
-          tabIndex={0}
-          aria-roledescription="window move handle"
-          aria-label={`${title} move handle`}
-          aria-valuenow={r.x}
-          aria-valuemin={0}
-          aria-valuemax={Math.max(0, availW - r.w)}
-          aria-orientation="horizontal"
-          onFocus={() => {
-            if (!act && actions.flFocus) actions.flFocus('Notecard');
-          }}
-          onKeyDown={(e) => {
-            const step = e.shiftKey ? 50 : 10;
-            let handled = false;
-            if (e.key === 'ArrowLeft') {
-              actions.flMove?.('Notecard', -step, 0);
-              handled = true;
-            } else if (e.key === 'ArrowRight') {
-              actions.flMove?.('Notecard', step, 0);
-              handled = true;
-            } else if (e.key === 'ArrowUp') {
-              actions.flMove?.('Notecard', 0, -step);
-              handled = true;
-            } else if (e.key === 'ArrowDown') {
-              actions.flMove?.('Notecard', 0, step);
-              handled = true;
-            }
-            if (handled) {
-              e.preventDefault();
-              e.stopPropagation();
-            }
-          }}
-          style={{
-            flex: 1,
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-            outline: 'none',
-          }}
-        >
+    <FloaterChrome
+      floaterId="Notecard"
+      title={title}
+      titleContent={
+        <>
           {title}
           {isDirty ? ' *' : ''}
           {isReadOnly ? ' (Preview)' : ''}
-        </span>
-
-        {/* Snap Left */}
-        <FocusRing ringColor={V.pri} borderRadius={btnRadius}>
-          <button
-            type="button"
-            aria-label="Snap Left"
-            title="Snap Left"
-            onClick={(e) => {
-              e.stopPropagation();
-              actions.flSnap?.('Notecard', 'left');
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                e.stopPropagation();
-                actions.flSnap?.('Notecard', 'left');
-              }
-            }}
-            style={{
-              width: `${btnSize}px`,
-              height: `${btnSize}px`,
-              flex: 'none',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: 0,
-              margin: 0,
-              ...fs.control,
-              font: btnFont,
-              cursor: 'pointer',
-              opacity: 0.85,
-            }}
-          >
-            &#x25E7;
-          </button>
-        </FocusRing>
-
-        {/* Snap Right */}
-        <FocusRing ringColor={V.pri} borderRadius={btnRadius}>
-          <button
-            type="button"
-            aria-label="Snap Right"
-            title="Snap Right"
-            onClick={(e) => {
-              e.stopPropagation();
-              actions.flSnap?.('Notecard', 'right');
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                e.stopPropagation();
-                actions.flSnap?.('Notecard', 'right');
-              }
-            }}
-            style={{
-              width: `${btnSize}px`,
-              height: `${btnSize}px`,
-              flex: 'none',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: 0,
-              margin: 0,
-              ...fs.control,
-              font: btnFont,
-              cursor: 'pointer',
-              opacity: 0.85,
-            }}
-          >
-            &#x25E8;
-          </button>
-        </FocusRing>
-
-        {/* Maximize / Restore */}
-        <FocusRing ringColor={V.pri} borderRadius={btnRadius}>
-          <button
-            type="button"
-            aria-label={isMaximized ? 'Restore' : 'Maximize'}
-            title={isMaximized ? 'Restore' : 'Maximize'}
-            onClick={(e) => {
-              e.stopPropagation();
-              actions.flSnap?.('Notecard', isMaximized ? 'restore' : 'maximize');
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                e.stopPropagation();
-                actions.flSnap?.('Notecard', isMaximized ? 'restore' : 'maximize');
-              }
-            }}
-            style={{
-              width: `${btnSize}px`,
-              height: `${btnSize}px`,
-              flex: 'none',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: 0,
-              margin: 0,
-              ...fs.control,
-              font: btnFont,
-              cursor: 'pointer',
-              opacity: 0.85,
-            }}
-          >
-            {isMaximized ? '\u274F' : '\u25A1'}
-          </button>
-        </FocusRing>
-
-        {/* Minimize */}
-        <FocusRing ringColor={V.pri} borderRadius={btnRadius}>
-          <button
-            type="button"
-            aria-label="Minimize"
-            title="Minimize"
-            onClick={(e) => {
-              e.stopPropagation();
-              actions.flToggle?.('Notecard');
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                e.stopPropagation();
-                actions.flToggle?.('Notecard');
-              }
-            }}
-            style={{
-              width: `${btnSize}px`,
-              height: `${btnSize}px`,
-              flex: 'none',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: 0,
-              margin: 0,
-              ...fs.control,
-              font: btnFont,
-              cursor: 'pointer',
-              opacity: 0.85,
-            }}
-          >
-            &minus;
-          </button>
-        </FocusRing>
-
-        {/* Close */}
-        <FocusRing ringColor={V.pri} borderRadius={btnRadius}>
-          <button
-            type="button"
-            aria-label="Close"
-            title="Close"
-            onClick={(e) => {
-              e.stopPropagation();
-              handleClose();
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                e.stopPropagation();
-                handleClose();
-              }
-            }}
-            style={{
-              width: `${btnSize}px`,
-              height: `${btnSize}px`,
-              flex: 'none',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: 0,
-              margin: 0,
-              ...fs.control,
-              font: btnFont,
-              cursor: 'pointer',
-              opacity: 0.85,
-            }}
-          >
-            &times;
-          </button>
-        </FocusRing>
-      </div>
-
+        </>
+      }
+      icon="file-text"
+      active={act}
+      isMaximized={isMaximized}
+      rect={r}
+      availW={availW}
+      minWidth={216}
+      zIndex={act ? 70 : 10 + Math.max(0, (state.flZ || []).indexOf('Notecard'))}
+      role="region"
+      ariaLabel={`Notecard: ${title}`}
+      sweepBadge={act ? 'NOTE' : 'SYS'}
+      resizeRoleDescription="window resize handle"
+      resizeAriaLabel="Notecard resize handle"
+      resizeCursor="se-resize"
+      onFocus={() => actions.flFocus?.('Notecard')}
+      onStartDrag={(e) => actions.flDrag?.('Notecard', e, 'move')}
+      onMove={(dx, dy) => actions.flMove?.('Notecard', dx, dy)}
+      onSnap={(mode) => actions.flSnap?.('Notecard', mode)}
+      onMinimize={() => actions.flToggle?.('Notecard')}
+      onClose={handleClose}
+      onStartResize={(e) => actions.flDrag?.('Notecard', e, 'se')}
+      onResize={(dw, dh) => actions.flResize?.('Notecard', dw, dh)}
+      onOpenLayoutDialog={onOpenLayoutDialog}
+    >
       {/* Floater Body Content */}
       <div
         style={{
@@ -866,46 +614,6 @@ export default function NotecardFloater({
           </>
         )}
       </div>
-
-      {/* Resize Handle (Bottom-Right Corner) */}
-      <div
-        onMouseDown={(e) => actions.flDrag && actions.flDrag('Notecard', e, 'se')}
-        tabIndex={0}
-        role="separator"
-        aria-roledescription="window resize handle"
-        aria-label="Notecard resize handle"
-        onKeyDown={(e) => {
-          const step = e.shiftKey ? 50 : 10;
-          let handled = false;
-          if (e.key === 'ArrowRight') {
-            actions.flResize?.('Notecard', step, 0);
-            handled = true;
-          } else if (e.key === 'ArrowLeft') {
-            actions.flResize?.('Notecard', -step, 0);
-            handled = true;
-          } else if (e.key === 'ArrowDown') {
-            actions.flResize?.('Notecard', 0, step);
-            handled = true;
-          } else if (e.key === 'ArrowUp') {
-            actions.flResize?.('Notecard', 0, -step);
-            handled = true;
-          }
-          if (handled) {
-            e.preventDefault();
-            e.stopPropagation();
-          }
-        }}
-        style={{
-          position: 'absolute',
-          right: 0,
-          bottom: 0,
-          width: '14px',
-          height: '14px',
-          cursor: 'se-resize',
-          zIndex: 80,
-          outline: 'none',
-        }}
-      />
-    </div>
+    </FloaterChrome>
   );
 }

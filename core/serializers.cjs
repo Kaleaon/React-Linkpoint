@@ -162,9 +162,9 @@ function primAppearance(object) {
         : [];
   const overrideFaces = Math.max(-1, ...overrideKeys);
   // Generated prims have up to nine faces; each inherits the full default TE,
-  // including repeat/offset/rotation/fullbright. Avatars need all legacy bake slots.
+  // including repeat/offset/rotation/fullbright. Avatars need all 44 AvatarTextureIndex slots (0..43).
   const faceCount = Math.max(
-    object.PCode === PCode.Avatar ? 21 : asset ? 8 : 9,
+    object.PCode === PCode.Avatar ? 44 : asset ? 8 : 9,
     object.TextureEntry?.faces?.length || 0,
     materialFaces + 1,
     overrideFaces + 1,
@@ -340,6 +340,11 @@ function serializeObject(event) {
           ownerMask: 0,
           canModify: false,
         }),
+    ...(Array.isArray(object.VisualParam) ? { visualParams: object.VisualParam } : {}),
+    ...(Array.isArray(object.AppearanceHover) ? { appearanceHover: object.AppearanceHover } : {}),
+    ...(object.AppearanceData && typeof object.AppearanceData === 'object'
+      ? { appearanceData: object.AppearanceData }
+      : {}),
     ...primAppearance(object),
   };
 }

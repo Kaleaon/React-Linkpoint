@@ -14,6 +14,7 @@ import { app } from '../linkpoint/app';
 import { AppContext } from '../context/AppContext.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
 import FocusTrap from './FocusTrap';
+import FocusRing from './FocusRing';
 import TouchTarget from './TouchTarget';
 import CreateFolderModal from './CreateFolderModal';
 import type { InspectableInventoryItem } from '../linkpoint/services/inventory-properties-service';
@@ -53,28 +54,37 @@ const ROW_HEIGHT = 36; // Fixed row height in pixels for efficient index calcula
 const OVERSCAN = 5; // Buffer rows rendered above and below the viewport
 
 const TREE_ROW_STYLES = `
-.inventory-node-row {
+.inventory-tree-row-container {
   display: flex;
   align-items: center;
   padding-right: 0.5rem;
   height: ${ROW_HEIGHT}px;
   box-sizing: border-box;
+  border-radius: 4px;
+  position: relative;
+}
+.inventory-node-row {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 4px;
+  box-sizing: border-box;
   cursor: pointer;
   border-radius: 4px;
   position: relative;
-  outline-offset: -2px;
 }
 .inv-tree-expand-btn {
   background: none;
   border: none;
   cursor: pointer;
-  display: flex;
-  align-items: center;
-  padding: 2px;
   margin-right: 4px;
+  border-radius: 4px;
 }
 .inv-tree-leaf-spacer {
-  width: 20px;
+  width: 24px;
+  margin-right: 4px;
   display: inline-block;
   flex-shrink: 0;
 }
@@ -91,14 +101,15 @@ const TREE_ROW_STYLES = `
 }
 .inv-tree-menu-wrap {
   position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin-left: 4px;
 }
 .inv-tree-action-trigger {
   background: none;
   border: none;
   cursor: pointer;
-  padding: 2px 4px;
-  display: flex;
-  align-items: center;
   border-radius: 4px;
 }
 `;
@@ -174,6 +185,7 @@ const srOnlyStyle: React.CSSProperties = {
 };
 
 interface TreeNodeActionMenuProps {
+  menuId: string;
   flatNode: FlatTreeNode;
   V: ReturnType<typeof useSafeTheme>['V'];
   setOpenMenuId: (id: string | null) => void;
@@ -187,6 +199,7 @@ interface TreeNodeActionMenuProps {
 }
 
 const TreeNodeActionMenu: React.FC<TreeNodeActionMenuProps> = ({
+  menuId,
   flatNode,
   V,
   setOpenMenuId,
@@ -205,6 +218,45 @@ const TreeNodeActionMenu: React.FC<TreeNodeActionMenuProps> = ({
     const firstItem = menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]');
     firstItem?.focus();
   }, []);
+
+  const handleMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      setOpenMenuId(null);
+      document.getElementById(`inventory-node-${id}`)?.focus();
+      return;
+    }
+
+    const menuItems = Array.from(
+      menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') || [],
+    );
+    if (menuItems.length === 0) return;
+
+    const target = e.target as HTMLElement;
+    const idx = menuItems.indexOf(target);
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      e.stopPropagation();
+      const nextIdx = idx === -1 ? 0 : (idx + 1) % menuItems.length;
+      menuItems[nextIdx]?.focus();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      e.stopPropagation();
+      const prevIdx =
+        idx === -1 ? menuItems.length - 1 : (idx - 1 + menuItems.length) % menuItems.length;
+      menuItems[prevIdx]?.focus();
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      e.stopPropagation();
+      menuItems[0]?.focus();
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      e.stopPropagation();
+      menuItems[menuItems.length - 1]?.focus();
+    }
+  };
 
   const isProtected = isFolder ? app.inventory.isProtectedFolder(node) : false;
   const canCreateSubfolder = isFolder ? app.inventory.canCreateFolderIn(node) : false;
@@ -238,8 +290,10 @@ const TreeNodeActionMenu: React.FC<TreeNodeActionMenuProps> = ({
   return (
     <div
       ref={menuRef}
+      id={menuId}
       role="menu"
       aria-label={`Actions menu for ${node.name}`}
+      onKeyDown={handleMenuKeyDown}
       style={{
         position: 'absolute',
         right: 0,
@@ -427,6 +481,8 @@ const TreeNodeRow: React.FC<TreeNodeRowProps> = React.memo(
     const isSelected = isSelectedProp !== undefined ? isSelectedProp : !!flatNode.isSelected;
     const isMenuOpen = openMenuId === id;
     const labelId = `inventory-label-${id}`;
+    const menuId = `inventory-menu-${id}`;
+    const focusRingColor = V.pri || '#2563eb';
 
     const handleSelect = (e: React.MouseEvent | React.KeyboardEvent) => {
       e.stopPropagation();
@@ -510,108 +566,128 @@ const TreeNodeRow: React.FC<TreeNodeRowProps> = React.memo(
 
     return (
       <div
-        role="treeitem"
-        id={`inventory-node-${id}`}
-        aria-labelledby={labelId}
-        aria-expanded={isFolder ? isOpen : undefined}
-        aria-selected={isSelected}
-        aria-level={depth + 1}
-        tabIndex={isFocused ? 0 : -1}
-        onClick={handleSelect}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          onFocusNode(id);
-          setOpenMenuId(isMenuOpen ? null : id);
-        }}
-        onDoubleClick={() => {
-          if (!isFolder) {
-            onItemActivate?.(node);
-          }
-        }}
-        onFocus={(e) => {
-          if (e.target === e.currentTarget) {
-            onFocusNode(id);
-          }
-        }}
-        onKeyDown={handleKeyDown}
-        className={`inventory-node-row inventory-row ${isSelected ? 'selected' : ''} ${isFocused ? 'focused' : ''}`}
+        className="inventory-tree-row-container"
         style={{
           paddingLeft: `${depth * 1.25 + 0.5}rem`,
-          outline: isFocused ? `2px solid ${V.pri || '#2563eb'}` : 'none',
-          backgroundColor: isSelected ? V.priC || 'rgba(52, 118, 255, 0.15)' : 'transparent',
           color: isSelected ? V.onpriC || '#ffffff' : V.ink || '#e2e8f0',
         }}
       >
         {isFolder ? (
-          <button
-            type="button"
-            className="inv-tree-expand-btn"
-            aria-label={isOpen ? `Collapse ${node.name}` : `Expand ${node.name}`}
-            onClick={handleToggleExpand}
-            tabIndex={-1}
-            style={{ color: V.ink2 || '#94a3b8' }}
-          >
-            {isOpen ? CHEVRON_DOWN_SVG : CHEVRON_RIGHT_SVG}
-          </button>
+          <FocusRing ringColor={focusRingColor} ringOffset={-2} borderRadius={4}>
+            <TouchTarget
+              type="button"
+              minSize={24}
+              padding="2px"
+              className="inv-tree-expand-btn"
+              aria-label={isOpen ? `Collapse ${node.name}` : `Expand ${node.name}`}
+              onClick={handleToggleExpand}
+              tabIndex={-1}
+              style={{ color: V.ink2 || '#94a3b8' }}
+            >
+              {isOpen ? CHEVRON_DOWN_SVG : CHEVRON_RIGHT_SVG}
+            </TouchTarget>
+          </FocusRing>
         ) : (
-          <span className="inv-tree-leaf-spacer" />
+          <span className="inv-tree-leaf-spacer" aria-hidden="true" />
         )}
 
-        {isFolder ? (
-          <svg
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke={V.sec || '#38bdf8'}
-            strokeWidth="2"
-            aria-hidden="true"
-            className="inv-tree-node-icon"
+        <FocusRing ringColor={focusRingColor} ringOffset={-2} borderRadius={4}>
+          <div
+            role="treeitem"
+            id={`inventory-node-${id}`}
+            aria-labelledby={labelId}
+            aria-expanded={isFolder ? isOpen : undefined}
+            aria-selected={isSelected}
+            aria-level={depth + 1}
+            tabIndex={isFocused ? 0 : -1}
+            onClick={handleSelect}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onFocusNode(id);
+              setOpenMenuId(isMenuOpen ? null : id);
+            }}
+            onDoubleClick={() => {
+              if (!isFolder) {
+                onItemActivate?.(node);
+              }
+            }}
+            onFocus={(e) => {
+              if (e.target === e.currentTarget) {
+                onFocusNode(id);
+              }
+            }}
+            onKeyDown={handleKeyDown}
+            className={`inventory-node-row inventory-row ${isSelected ? 'selected' : ''} ${isFocused ? 'focused' : ''}`}
+            style={{
+              backgroundColor: isSelected ? V.priC || 'rgba(52, 118, 255, 0.15)' : 'transparent',
+              color: isSelected ? V.onpriC || '#ffffff' : V.ink || '#e2e8f0',
+            }}
           >
-            <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
-          </svg>
-        ) : (
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke={V.ok || V.sec2 || '#4ade80'}
-            strokeWidth="2"
-            aria-hidden="true"
-            className="inv-tree-node-icon"
-          >
-            <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" />
-          </svg>
-        )}
+            {isFolder ? (
+              <svg
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke={V.sec || '#38bdf8'}
+                strokeWidth="2"
+                aria-hidden="true"
+                className="inv-tree-node-icon"
+              >
+                <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
+              </svg>
+            ) : (
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke={V.ok || V.sec2 || '#4ade80'}
+                strokeWidth="2"
+                aria-hidden="true"
+                className="inv-tree-node-icon"
+              >
+                <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" />
+              </svg>
+            )}
 
-        <span
-          id={labelId}
-          className="inv-tree-node-label"
-          style={isFolder ? { fontWeight: 600 } : undefined}
-        >
-          {node.name || 'Unnamed item'}
-        </span>
+            <span
+              id={labelId}
+              className="inv-tree-node-label"
+              style={isFolder ? { fontWeight: 600 } : undefined}
+            >
+              {node.name || 'Unnamed item'}
+            </span>
+          </div>
+        </FocusRing>
 
         {/* Action Menu Trigger (Single-Pointer Alternative) */}
         <div className="inv-tree-menu-wrap">
-          <button
-            type="button"
-            className="inv-tree-action-trigger"
-            aria-label={`Actions for ${node.name}`}
-            tabIndex={-1}
-            onClick={(e) => {
-              e.stopPropagation();
-              setOpenMenuId(isMenuOpen ? null : id);
-            }}
-            style={{ color: V.ink2 || '#94a3b8' }}
-          >
-            {MORE_VERTICAL_SVG}
-          </button>
+          <FocusRing ringColor={focusRingColor} ringOffset={-2} borderRadius={4}>
+            <TouchTarget
+              type="button"
+              minSize={24}
+              padding="2px 4px"
+              className="inv-tree-action-trigger"
+              aria-label={`Actions for ${node.name}`}
+              aria-haspopup="menu"
+              aria-expanded={isMenuOpen}
+              aria-controls={isMenuOpen ? menuId : undefined}
+              tabIndex={-1}
+              onClick={(e) => {
+                e.stopPropagation();
+                setOpenMenuId(isMenuOpen ? null : id);
+              }}
+              style={{ color: V.ink2 || '#94a3b8' }}
+            >
+              {MORE_VERTICAL_SVG}
+            </TouchTarget>
+          </FocusRing>
 
           {isMenuOpen && (
             <TreeNodeActionMenu
+              menuId={menuId}
               flatNode={flatNode}
               V={V}
               setOpenMenuId={setOpenMenuId}
@@ -650,6 +726,8 @@ export const InventoryTree: React.FC<InventoryTreeProps> = ({
   const anchorNodeIdRef = useRef<string | null>(null);
   const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const openMenuIdRef = useRef<string | null>(null);
+  openMenuIdRef.current = openMenuId;
   const [moveTargetItem, setMoveTargetItem] = useState<any | null>(null);
   const [createFolderParentId, setCreateFolderParentId] = useState<string | null>(null);
   const [folderErrorAlert, setFolderErrorAlert] = useState<string>('');
@@ -733,6 +811,11 @@ export const InventoryTree: React.FC<InventoryTreeProps> = ({
 
   const handleScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
     setScrollTop(e.currentTarget.scrollTop);
+    const activeMenuId = openMenuIdRef.current;
+    if (activeMenuId) {
+      setOpenMenuId(null);
+      document.getElementById(`inventory-node-${activeMenuId}`)?.focus();
+    }
   }, []);
 
   // Construct flat linear array of expanded tree nodes for virtual rendering
@@ -1058,26 +1141,120 @@ export const InventoryTree: React.FC<InventoryTreeProps> = ({
     setFocusedId(id);
   }, []);
 
+  const effectiveSelectedIds = useMemo(() => {
+    if (Array.isArray(controlledSelectedIds)) {
+      return controlledSelectedIds;
+    }
+    if (internalSelectedIds.length > 0) {
+      return internalSelectedIds;
+    }
+    return selectedId ? [selectedId] : EMPTY_IDS;
+  }, [controlledSelectedIds, internalSelectedIds, selectedId]);
+
+  const effectiveSelectedSet = useMemo(() => new Set(effectiveSelectedIds), [effectiveSelectedIds]);
+
+  const selectedItemNodes = useMemo(() => {
+    void revision;
+    if (effectiveSelectedIds.length <= 1) {
+      return EMPTY_ITEMS;
+    }
+    const items: InspectableInventoryItem[] = [];
+    for (const id of effectiveSelectedIds) {
+      const item = app.inventory.items.get(id) as InspectableInventoryItem | undefined;
+      if (item && !item.folder && item.type !== 'folder') {
+        items.push(item);
+      }
+    }
+    return items;
+  }, [effectiveSelectedIds, revision]);
+
+  const selectionStateRef = useRef({
+    effectiveSelectedIds,
+    effectiveSelectedSet,
+    selectedItemNodes,
+  });
+  selectionStateRef.current = {
+    effectiveSelectedIds,
+    effectiveSelectedSet,
+    selectedItemNodes,
+  };
+
+  const applySelectedIds = useCallback(
+    (nextIds: string[]) => {
+      if (!Array.isArray(controlledSelectedIds)) {
+        selectionStateRef.current = {
+          ...selectionStateRef.current,
+          effectiveSelectedIds: nextIds,
+          effectiveSelectedSet: new Set(nextIds),
+        };
+        setInternalSelectedIds((prev) =>
+          prev.length === 0 && nextIds.length === 0 ? prev : nextIds,
+        );
+      }
+      if (onSelectionChange) {
+        const items: InspectableInventoryItem[] = [];
+        for (const id of nextIds) {
+          const item = app.inventory.items.get(id) as InspectableInventoryItem | undefined;
+          if (item && !item.folder && item.type !== 'folder') {
+            items.push(item);
+          }
+        }
+        onSelectionChange(items);
+      }
+    },
+    [controlledSelectedIds, onSelectionChange],
+  );
+
   const handleNodeKeyDown = useCallback(
     (e: React.KeyboardEvent, flatNode: FlatTreeNode) => {
       const nodes = flatNodesRef.current;
       const currentIndex = nodes.findIndex((n) => n.id === flatNode.id);
       if (currentIndex === -1) return;
 
+      const selectRangeToIndex = (targetIdx: number) => {
+        if (!anchorNodeIdRef.current) {
+          anchorNodeIdRef.current = flatNode.id;
+        }
+        const aIdx = nodes.findIndex((n) => n.id === anchorNodeIdRef.current);
+        if (aIdx === -1) return false;
+        const [lo, hi] = aIdx <= targetIdx ? [aIdx, targetIdx] : [targetIdx, aIdx];
+        const rangeItemIds = nodes
+          .slice(lo, hi + 1)
+          .filter((n) => !n.isFolder)
+          .map((n) => n.id);
+        applySelectedIds(rangeItemIds);
+        const targetNode = nodes[targetIdx];
+        onSelect?.(targetNode.node);
+        announce(
+          rangeItemIds.length > 0
+            ? `Selected ${rangeItemIds.length} items`
+            : `Selected ${targetNode.node.name || 'Unnamed item'}`,
+        );
+        return true;
+      };
+
       switch (e.key) {
         case 'ArrowDown': {
           e.preventDefault();
           if (currentIndex < nodes.length - 1) {
-            const nextNode = nodes[currentIndex + 1];
-            scrollAndFocus(nextNode.id, currentIndex + 1);
+            const nextIndex = currentIndex + 1;
+            const nextNode = nodes[nextIndex];
+            scrollAndFocus(nextNode.id, nextIndex);
+            if (e.shiftKey) {
+              selectRangeToIndex(nextIndex);
+            }
           }
           break;
         }
         case 'ArrowUp': {
           e.preventDefault();
           if (currentIndex > 0) {
-            const prevNode = nodes[currentIndex - 1];
-            scrollAndFocus(prevNode.id, currentIndex - 1);
+            const prevIndex = currentIndex - 1;
+            const prevNode = nodes[prevIndex];
+            scrollAndFocus(prevNode.id, prevIndex);
+            if (e.shiftKey) {
+              selectRangeToIndex(prevIndex);
+            }
           }
           break;
         }
@@ -1131,15 +1308,51 @@ export const InventoryTree: React.FC<InventoryTreeProps> = ({
           }
           break;
         }
-        case 'Enter':
         case ' ': {
           e.preventDefault();
-          if (onSelect) {
-            onSelect(flatNode.node);
+          const { effectiveSelectedSet: curSet, effectiveSelectedIds: curIds } =
+            selectionStateRef.current;
+          const isModifier = e.ctrlKey || e.metaKey;
+
+          if (!flatNode.isFolder && isModifier) {
+            const exists = curSet.has(flatNode.id);
+            const nextIds = exists
+              ? curIds.filter((id) => id !== flatNode.id)
+              : [...curIds, flatNode.id];
+            applySelectedIds(nextIds);
+            anchorNodeIdRef.current = flatNode.id;
+            onSelect?.(flatNode.node);
+            announce(
+              `${exists ? 'Deselected' : 'Selected'} ${flatNode.node.name || 'Unnamed item'} (${nextIds.length} selected)`,
+            );
+            break;
           }
+
+          if (!flatNode.isFolder && e.shiftKey && anchorNodeIdRef.current) {
+            if (selectRangeToIndex(currentIndex)) {
+              break;
+            }
+          }
+
+          anchorNodeIdRef.current = flatNode.id;
+          applySelectedIds(flatNode.isFolder ? EMPTY_IDS : [flatNode.id]);
+          onSelect?.(flatNode.node);
           announce(`Selected ${flatNode.node.name || 'Unnamed item'}`);
           if (flatNode.isFolder) {
             toggleExpand(flatNode.id);
+          }
+          break;
+        }
+        case 'Enter': {
+          e.preventDefault();
+          anchorNodeIdRef.current = flatNode.id;
+          applySelectedIds(flatNode.isFolder ? EMPTY_IDS : [flatNode.id]);
+          onSelect?.(flatNode.node);
+          announce(`Selected ${flatNode.node.name || 'Unnamed item'}`);
+          if (flatNode.isFolder) {
+            toggleExpand(flatNode.id);
+          } else {
+            onItemActivate?.(flatNode.node);
           }
           break;
         }
@@ -1153,66 +1366,15 @@ export const InventoryTree: React.FC<InventoryTreeProps> = ({
           break;
       }
     },
-    [announce, onSelect, scrollAndFocus, toggleExpand],
-  );
-
-  const effectiveSelectedIds = useMemo(() => {
-    if (Array.isArray(controlledSelectedIds)) {
-      return controlledSelectedIds;
-    }
-    if (internalSelectedIds.length > 0) {
-      return internalSelectedIds;
-    }
-    return selectedId ? [selectedId] : EMPTY_IDS;
-  }, [controlledSelectedIds, internalSelectedIds, selectedId]);
-
-  const effectiveSelectedSet = useMemo(() => new Set(effectiveSelectedIds), [effectiveSelectedIds]);
-
-  const selectedItemNodes = useMemo(() => {
-    void revision;
-    if (effectiveSelectedIds.length <= 1) {
-      return EMPTY_ITEMS;
-    }
-    const items: InspectableInventoryItem[] = [];
-    for (const id of effectiveSelectedIds) {
-      const item = app.inventory.items.get(id) as InspectableInventoryItem | undefined;
-      if (item && !item.folder && item.type !== 'folder') {
-        items.push(item);
-      }
-    }
-    return items;
-  }, [effectiveSelectedIds, revision]);
-
-  const selectionStateRef = useRef({
-    effectiveSelectedIds,
-    effectiveSelectedSet,
-    selectedItemNodes,
-  });
-  selectionStateRef.current = {
-    effectiveSelectedIds,
-    effectiveSelectedSet,
-    selectedItemNodes,
-  };
-
-  const applySelectedIds = useCallback(
-    (nextIds: string[]) => {
-      if (!Array.isArray(controlledSelectedIds)) {
-        setInternalSelectedIds((prev) =>
-          prev.length === 0 && nextIds.length === 0 ? prev : nextIds,
-        );
-      }
-      if (onSelectionChange) {
-        const items: InspectableInventoryItem[] = [];
-        for (const id of nextIds) {
-          const item = app.inventory.items.get(id) as InspectableInventoryItem | undefined;
-          if (item && !item.folder && item.type !== 'folder') {
-            items.push(item);
-          }
-        }
-        onSelectionChange(items);
-      }
-    },
-    [controlledSelectedIds, onSelectionChange],
+    [
+      announce,
+      applySelectedIds,
+      handleDeleteNode,
+      onItemActivate,
+      onSelect,
+      scrollAndFocus,
+      toggleExpand,
+    ],
   );
 
   const triggerOpenProperties = useCallback(
@@ -1376,44 +1538,44 @@ export const InventoryTree: React.FC<InventoryTreeProps> = ({
         >
           <span style={{ fontWeight: 600 }}>{selectedItemNodes.length} items selected</span>
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <button
-              type="button"
-              onClick={() => triggerOpenProperties(selectedItemNodes)}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px',
-                padding: '4px 10px',
-                borderRadius: '4px',
-                border: 'none',
-                backgroundColor: V.pri || '#38bdf8',
-                color: V.onpri || '#0f172a',
-                fontWeight: 700,
-                fontSize: '0.75rem',
-                cursor: 'pointer',
-              }}
-            >
-              <SlidersHorizontal size={13} />
-              Properties
-            </button>
-            <button
-              type="button"
-              aria-label="Clear multi-selection"
-              onClick={() => applySelectedIds([])}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                padding: '4px 6px',
-                borderRadius: '4px',
-                border: `1px solid ${V.bdg || '#334155'}`,
-                backgroundColor: 'transparent',
-                color: V.ink2 || '#94a3b8',
-                fontSize: '0.75rem',
-                cursor: 'pointer',
-              }}
-            >
-              Clear
-            </button>
+            <FocusRing ringColor={V.pri || '#38bdf8'} borderRadius={4}>
+              <TouchTarget
+                type="button"
+                minSize={24}
+                padding="4px 10px"
+                onClick={() => triggerOpenProperties(selectedItemNodes)}
+                style={{
+                  gap: '5px',
+                  borderRadius: '4px',
+                  border: 'none',
+                  backgroundColor: V.pri || '#38bdf8',
+                  color: V.onpri || '#0f172a',
+                  fontWeight: 700,
+                  fontSize: '0.75rem',
+                }}
+              >
+                <SlidersHorizontal size={13} aria-hidden="true" />
+                Properties
+              </TouchTarget>
+            </FocusRing>
+            <FocusRing ringColor={V.pri || '#38bdf8'} borderRadius={4}>
+              <TouchTarget
+                type="button"
+                minSize={24}
+                padding="4px 8px"
+                aria-label="Clear multi-selection"
+                onClick={() => applySelectedIds([])}
+                style={{
+                  borderRadius: '4px',
+                  border: `1px solid ${V.bdg || '#334155'}`,
+                  backgroundColor: 'transparent',
+                  color: V.ink2 || '#94a3b8',
+                  fontSize: '0.75rem',
+                }}
+              >
+                Clear
+              </TouchTarget>
+            </FocusRing>
           </div>
         </div>
       )}
@@ -1519,19 +1681,23 @@ export const InventoryTree: React.FC<InventoryTreeProps> = ({
               <h3 id="move-modal-title" style={{ margin: 0, fontSize: '1rem', fontWeight: 600 }}>
                 Move Item
               </h3>
-              <button
-                type="button"
-                aria-label="Close dialog"
-                onClick={() => setMoveTargetItem(null)}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  color: V.ink2 || '#94a3b8',
-                  cursor: 'pointer',
-                }}
-              >
-                <X size={18} />
-              </button>
+              <FocusRing ringColor={V.pri || '#38bdf8'} borderRadius={4}>
+                <TouchTarget
+                  type="button"
+                  minSize={44}
+                  enhanced
+                  aria-label="Close dialog"
+                  onClick={() => setMoveTargetItem(null)}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: V.ink2 || '#94a3b8',
+                    borderRadius: '4px',
+                  }}
+                >
+                  <X size={18} />
+                </TouchTarget>
+              </FocusRing>
             </div>
 
             <p style={{ fontSize: '0.875rem', color: V.ink2 || '#cbd5e1', marginBottom: '1rem' }}>
@@ -1642,19 +1808,23 @@ export const InventoryTree: React.FC<InventoryTreeProps> = ({
               >
                 Empty Trash
               </h3>
-              <button
-                type="button"
-                aria-label="Close dialog"
-                onClick={() => setEmptyTrashModalOpen(false)}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  color: V.ink2 || '#94a3b8',
-                  cursor: 'pointer',
-                }}
-              >
-                <X size={18} />
-              </button>
+              <FocusRing ringColor={V.pri || '#38bdf8'} borderRadius={4}>
+                <TouchTarget
+                  type="button"
+                  minSize={44}
+                  enhanced
+                  aria-label="Close dialog"
+                  onClick={() => setEmptyTrashModalOpen(false)}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: V.ink2 || '#94a3b8',
+                    borderRadius: '4px',
+                  }}
+                >
+                  <X size={18} />
+                </TouchTarget>
+              </FocusRing>
             </div>
 
             <p
@@ -1746,19 +1916,23 @@ export const InventoryTree: React.FC<InventoryTreeProps> = ({
               >
                 Delete Permanently
               </h3>
-              <button
-                type="button"
-                aria-label="Close dialog"
-                onClick={() => setDeleteConfirmItem(null)}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  color: V.ink2 || '#94a3b8',
-                  cursor: 'pointer',
-                }}
-              >
-                <X size={18} />
-              </button>
+              <FocusRing ringColor={V.pri || '#38bdf8'} borderRadius={4}>
+                <TouchTarget
+                  type="button"
+                  minSize={44}
+                  enhanced
+                  aria-label="Close dialog"
+                  onClick={() => setDeleteConfirmItem(null)}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: V.ink2 || '#94a3b8',
+                    borderRadius: '4px',
+                  }}
+                >
+                  <X size={18} />
+                </TouchTarget>
+              </FocusRing>
             </div>
 
             <p

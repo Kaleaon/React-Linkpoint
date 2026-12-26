@@ -5,6 +5,7 @@ import {
   ChatSourceType,
   ChatType,
   InstantMessageDialog,
+  LLQuaternion,
   MessageIDs,
 } from '../sl-message-types';
 
@@ -105,5 +106,29 @@ describe('Second Life UDP message template compatibility', () => {
   it('rejects truncated variable-length payloads', () => {
     const decoded = new ChatFromSimulatorMessage();
     expect(() => decoded.unpackPayload(new Uint8Array([20, 1, 2]).buffer)).toThrow(RangeError);
+  });
+
+  it('unpacks 12-byte packed Second Life unit quaternions and reconstructs w', () => {
+    const buf = new ArrayBuffer(12);
+    const view = new DataView(buf);
+    // 90-degree rotation around Z: (0, 0, sin(pi/4), cos(pi/4))
+    const sin45 = Math.SQRT1_2;
+    view.setFloat32(0, 0, true);
+    view.setFloat32(4, 0, true);
+    view.setFloat32(8, sin45, true);
+
+    const q = LLQuaternion.unpack(buf);
+    expect(q.x).toBeCloseTo(0, 5);
+    expect(q.y).toBeCloseTo(0, 5);
+    expect(q.z).toBeCloseTo(sin45, 5);
+    expect(q.w).toBeCloseTo(sin45, 5);
+
+    // Identity quaternion (0, 0, 0) -> w = 1
+    const idBuf = new ArrayBuffer(12);
+    const idQ = LLQuaternion.unpack(idBuf);
+    expect(idQ.w).toBeCloseTo(1, 5);
+
+    // Rejects buffers shorter than 12 bytes
+    expect(() => LLQuaternion.unpack(new ArrayBuffer(8))).toThrow(RangeError);
   });
 });
