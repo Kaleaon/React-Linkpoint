@@ -7,6 +7,7 @@ import { localCache, COMMON_FLASHDRIVE_PRESETS, validateMountPath } from '../lin
 import Icon from '../components/Icon.jsx';
 import SyncActionButton from '../components/SyncActionButton.tsx';
 import FormField from '../components/FormField.jsx';
+import StatusMessage from '../components/StatusMessage.jsx';
 
 export default function CacheScreen() {
   const { V, t } = useTheme();
@@ -312,6 +313,10 @@ export default function CacheScreen() {
     gap: 8,
   });
 
+  const mountPathValidation = customPath ? validateMountPath(customPath) : null;
+  const mountPathError =
+    mountPathValidation && !mountPathValidation.valid ? mountPathValidation.message : undefined;
+
   return (
     <div
       style={{
@@ -361,7 +366,9 @@ export default function CacheScreen() {
       </div>
 
       {message && (
-        <div
+        <StatusMessage
+          channel="status"
+          announcement={message}
           style={{
             background: V.priC,
             color: V.pri,
@@ -373,7 +380,7 @@ export default function CacheScreen() {
           }}
         >
           ✓ {message}
-        </div>
+        </StatusMessage>
       )}
 
       {/* Interactive Error Recovery Card */}
@@ -692,7 +699,12 @@ export default function CacheScreen() {
                 </div>
 
                 <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
-                  <FormField label="Flashdrive Mount Path" style={{ flex: 1 }}>
+                  <FormField
+                    label="Flashdrive Mount Path"
+                    error={mountPathError}
+                    errorTestId="mount-path-validation-status"
+                    style={{ flex: 1 }}
+                  >
                     <input
                       aria-label="Custom cache mount path"
                       type="text"
@@ -720,26 +732,23 @@ export default function CacheScreen() {
                   </button>
                 </div>
 
-                {customPath && (
-                  <div
+                {mountPathValidation?.valid && (
+                  <StatusMessage
                     data-testid="mount-path-validation-status"
+                    channel="status"
+                    announcement={mountPathValidation.message}
                     style={{
                       fontSize: 11,
                       fontWeight: 600,
                       display: 'flex',
                       alignItems: 'center',
                       gap: 6,
-                      color: validateMountPath(customPath).valid
-                        ? V.pri || '#10b981'
-                        : V.err || '#ef4444',
+                      color: V.pri || '#10b981',
                     }}
                   >
-                    <Icon
-                      name={validateMountPath(customPath).valid ? 'check-circle' : 'alert-triangle'}
-                      size={14}
-                    />
-                    <span>{validateMountPath(customPath).message}</span>
-                  </div>
+                    <Icon name="check-circle" size={14} aria-hidden="true" />
+                    <span>{mountPathValidation.message}</span>
+                  </StatusMessage>
                 )}
               </div>
             </div>

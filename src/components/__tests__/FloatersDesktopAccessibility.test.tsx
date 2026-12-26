@@ -295,7 +295,7 @@ describe('FloatersDesktop Accessibility & Keyboard Navigation (WCAG 2.2 SC 2.1.1
     expect(announceSpy).toHaveBeenCalledWith('Local Chat snapped right', 'polite', 'status');
   });
 
-  it('adapts titlebar action buttons to layout family geometry tokens', async () => {
+  it('adapts titlebar action buttons to layout family styling while preserving >= 24px target sizes', async () => {
     const { host, getCtx } = await mountDesktop();
     const getChatButtons = () =>
       host
@@ -305,21 +305,25 @@ describe('FloatersDesktop Accessibility & Keyboard Navigation (WCAG 2.2 SC 2.1.1
     // Test with default layout family
     const defaultButtons = getChatButtons();
     expect(defaultButtons.length).toBeGreaterThanOrEqual(5);
-    expect(defaultButtons[0].style.width).toBe('17px');
+    expect(parseInt(defaultButtons[0].style.width, 10)).toBeGreaterThanOrEqual(24);
+    expect(parseInt(defaultButtons[0].style.minWidth, 10)).toBeGreaterThanOrEqual(24);
+    expect(parseInt(defaultButtons[0].style.minHeight, 10)).toBeGreaterThanOrEqual(24);
 
     // Switch to sweep layout family
     await act(async () => {
       getCtx().actions.setLayout('sweep');
     });
     const sweepButtons = getChatButtons();
-    expect(sweepButtons[0].style.width).toBe('18px');
+    expect(parseInt(sweepButtons[0].style.width, 10)).toBeGreaterThanOrEqual(24);
+    expect(sweepButtons[0].style.borderRadius).toBe('0px');
 
     // Switch to metro (tiles) layout family
     await act(async () => {
       getCtx().actions.setLayout('tiles');
     });
     const metroButtons = getChatButtons();
-    expect(metroButtons[0].style.width).toBe('24px');
+    expect(parseInt(metroButtons[0].style.width, 10)).toBeGreaterThanOrEqual(24);
+    expect(metroButtons[0].style.background).toBe('transparent');
   });
 
   it('resets floater geometry to initial defaults with flReset', async () => {

@@ -82,6 +82,22 @@ function appendCapabilityQuery(capabilityUrl, paramName, paramValue) {
   return `${base}${separator}${encodeURIComponent(paramName)}=${encodeURIComponent(paramValue)}`;
 }
 
+// Canonical IMG_USE_BAKED_* sentinel UUIDs (Bakes-on-Mesh). These are resolved locally from
+// the wearer avatar's baked texture slots and must never be fetched over HTTP.
+const BAKED_SENTINEL_UUIDS = new Set([
+  '5a9f4a74-30f2-821c-b88d-70499d3e7183', // IMG_USE_BAKED_HEAD
+  'ae2de45c-d252-50b8-5c6e-19f39ce79317', // IMG_USE_BAKED_UPPER
+  '24daea5f-0539-cfcf-047f-fbc40b2786ba', // IMG_USE_BAKED_LOWER
+  '52cc6bb6-2ee5-e632-d3ad-50197b1dcb8a', // IMG_USE_BAKED_EYES
+  '43529ce8-7faa-ad92-165a-bc4078371687', // IMG_USE_BAKED_SKIRT
+  '09aac1fb-6bce-0bee-7d44-caac6dbb6c63', // IMG_USE_BAKED_HAIR
+  'ff62763f-d60a-9855-890b-0c96f8f8cd98', // IMG_USE_BAKED_LEFTARM
+  '8e915e25-31d1-cc95-ae08-d58a47488251', // IMG_USE_BAKED_LEFTLEG
+  '9742065b-19b5-297c-858a-29711d539043', // IMG_USE_BAKED_AUX1
+  '03642e83-2bd1-4eb9-34b4-4c47ed586d2d', // IMG_USE_BAKED_AUX2
+  'edd51b77-fc10-ce7a-4b3d-011dfc349e4f', // IMG_USE_BAKED_AUX3
+]);
+
 /**
  * Second Life events directory search uses DirFindQuery (Low 31 = 0xFFFF001F) with
  * DirFindFlags.Events (0x00000008) and QueryText formatted as "<date>|<category>|<search>".
@@ -1551,6 +1567,8 @@ class ViewerSession {
 
   loadTexture(assetId) {
     if (!assetId) return;
+    const normalized = String(assetId).toLowerCase();
+    if (BAKED_SENTINEL_UUIDS.has(normalized)) return;
     this.streamAsset(
       `texture:${assetId}`,
       AssetType.Texture,
@@ -1631,7 +1649,8 @@ class ViewerSession {
         ...overrideTextures,
       ]
         .filter(Boolean)
-        .map(String),
+        .map(String)
+        .filter((id) => !BAKED_SENTINEL_UUIDS.has(id.toLowerCase())),
     );
     for (const assetId of ids) this.loadTexture(assetId);
   }

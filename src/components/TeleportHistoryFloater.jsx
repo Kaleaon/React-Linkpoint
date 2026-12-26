@@ -6,7 +6,8 @@ import { buildSecondLifeSlurl } from '../linkpoint/indexeddb-store';
 import Icon from './Icon.jsx';
 import FocusRing from './FocusRing.tsx';
 import FocusTrap from './FocusTrap.jsx';
-import { deskKind, deskGeometry, floaterStyle } from '../theme/deskStyle.js';
+import FloaterChrome from './FloaterChrome.tsx';
+import { deskKind, deskGeometry } from '../theme/deskStyle.js';
 
 const FLOATER_ID = 'Teleport History';
 
@@ -67,16 +68,11 @@ export default function TeleportHistoryFloater({
 
   const kind = deskKind(t);
   const G = deskGeometry(kind);
-  const DESKTOP_TOP = G.top;
-  const DESKTOP_RAIL = G.rail;
   const btnRadius = kind === 'default' ? V.rs : 0;
-  const btnSize = kind === 'metro' ? 24 : kind === 'sweep' ? 18 : 17;
-  const btnFont = kind === 'metro' ? '700 13px/1 ' + t.dfont : '700 11px/1 ' + t.dfont;
 
   const r = actions.flR ? actions.flR(FLOATER_ID) : { x: 350, y: 110, w: 520, h: 440 };
   const isMaximized = Boolean(state.flMax?.[FLOATER_ID]);
   const act = state.screen === FLOATER_ID;
-  const fs = floaterStyle(kind, { V, t, act, ink });
 
   const totalW = typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1440;
   const availW = Math.max(216, totalW - G.rail);
@@ -1059,334 +1055,29 @@ export default function TeleportHistoryFloater({
   }
 
   return (
-    <div
+    <FloaterChrome
+      floaterId={FLOATER_ID}
+      title="Teleport History"
+      icon="history"
+      active={act}
+      isMaximized={isMaximized}
+      rect={r}
+      availW={availW}
+      minWidth={216}
+      zIndex={act ? 65 : 10 + Math.max(0, (state.flZ || []).indexOf(FLOATER_ID))}
       role="region"
-      aria-label="Teleport History"
-      onMouseDown={() => actions.flFocus && actions.flFocus(FLOATER_ID)}
-      style={{
-        position: 'absolute',
-        left: `${r.x + DESKTOP_RAIL}px`,
-        top: `${r.y + DESKTOP_TOP}px`,
-        width: `${r.w}px`,
-        height: `${r.h}px`,
-        zIndex: act ? 65 : 10 + Math.max(0, (state.flZ || []).indexOf(FLOATER_ID)),
-        display: 'flex',
-        flexDirection: 'column',
-        background: V.surf,
-        overflow: 'hidden',
-        boxSizing: 'border-box',
-        ...fs.frame,
-      }}
+      ariaLabel="Teleport History"
+      onFocus={() => actions.flFocus?.(FLOATER_ID)}
+      onStartDrag={(e) => actions.flDrag?.(FLOATER_ID, e, 'move')}
+      onMove={(dx, dy) => actions.flMove?.(FLOATER_ID, dx, dy)}
+      onSnap={(mode) => actions.flSnap?.(FLOATER_ID, mode)}
+      onMinimize={() => actions.flToggle?.(FLOATER_ID)}
+      onClose={handleClose}
+      onStartResize={(e) => actions.flDrag?.(FLOATER_ID, e, 'size')}
+      onResize={(dw, dh) => actions.flResize?.(FLOATER_ID, dw, dh)}
+      onOpenLayoutDialog={onOpenLayoutDialog}
     >
-      {/* Window Title Bar */}
-      <div
-        onMouseDown={(e) => actions.flDrag && actions.flDrag(FLOATER_ID, e, 'move')}
-        style={{
-          flex: 'none',
-          height: `${G.bar}px`,
-          display: 'flex',
-          alignItems: 'center',
-          gap: '7px',
-          cursor: 'move',
-          userSelect: 'none',
-          ...fs.bar,
-        }}
-      >
-        {kind === 'sweep' && (
-          <span
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              height: '100%',
-              padding: '0 8px',
-              background: act ? V.sec : V.sec2,
-              color: act ? V.bg : V.onsec,
-              borderRadius: 0,
-              font: '700 9.5px/1 ' + t.dfont,
-              letterSpacing: '.1em',
-              flex: 'none',
-              marginRight: '4px',
-            }}
-          >
-            {act ? 'LCARS' : 'SYS'}
-          </span>
-        )}
-        {kind !== 'metro' && <Icon name="history" size={13} />}
-
-        {/* Keyboard Accessible Window Move Handle */}
-        <span
-          role="separator"
-          tabIndex={0}
-          aria-roledescription="window move handle"
-          aria-label="Teleport History move handle"
-          aria-valuenow={r.x}
-          aria-valuemin={0}
-          aria-valuemax={Math.max(0, availW - r.w)}
-          aria-orientation="horizontal"
-          onFocus={() => {
-            if (!act && actions.flFocus) actions.flFocus(FLOATER_ID);
-          }}
-          onKeyDown={(e) => {
-            const step = e.shiftKey ? 50 : 10;
-            let handled = false;
-            if (e.key === 'ArrowLeft') {
-              actions.flMove?.(FLOATER_ID, -step, 0);
-              handled = true;
-            } else if (e.key === 'ArrowRight') {
-              actions.flMove?.(FLOATER_ID, step, 0);
-              handled = true;
-            } else if (e.key === 'ArrowUp') {
-              actions.flMove?.(FLOATER_ID, 0, -step);
-              handled = true;
-            } else if (e.key === 'ArrowDown') {
-              actions.flMove?.(FLOATER_ID, 0, step);
-              handled = true;
-            }
-            if (handled) {
-              e.preventDefault();
-              e.stopPropagation();
-            }
-          }}
-          style={{
-            flex: 1,
-            minWidth: 0,
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-            outline: 'none',
-          }}
-        >
-          Teleport History
-        </span>
-
-        {/* Snap Left */}
-        <FocusRing ringColor={V.pri} borderRadius={btnRadius}>
-          <button
-            type="button"
-            aria-label="Snap Left"
-            title="Snap Left"
-            onClick={(e) => {
-              e.stopPropagation();
-              actions.flSnap?.(FLOATER_ID, 'left');
-            }}
-            style={{
-              width: `${btnSize}px`,
-              height: `${btnSize}px`,
-              flex: 'none',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: 0,
-              margin: 0,
-              ...fs.control,
-              font: btnFont,
-              cursor: 'pointer',
-              opacity: 0.85,
-            }}
-          >
-            &#x25E7;
-          </button>
-        </FocusRing>
-
-        {/* Snap Right */}
-        <FocusRing ringColor={V.pri} borderRadius={btnRadius}>
-          <button
-            type="button"
-            aria-label="Snap Right"
-            title="Snap Right"
-            onClick={(e) => {
-              e.stopPropagation();
-              actions.flSnap?.(FLOATER_ID, 'right');
-            }}
-            style={{
-              width: `${btnSize}px`,
-              height: `${btnSize}px`,
-              flex: 'none',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: 0,
-              margin: 0,
-              ...fs.control,
-              font: btnFont,
-              cursor: 'pointer',
-              opacity: 0.85,
-            }}
-          >
-            &#x25E8;
-          </button>
-        </FocusRing>
-
-        {/* Maximize / Restore */}
-        <FocusRing ringColor={V.pri} borderRadius={btnRadius}>
-          <button
-            type="button"
-            aria-label={isMaximized ? 'Restore' : 'Maximize'}
-            title={isMaximized ? 'Restore' : 'Maximize'}
-            onClick={(e) => {
-              e.stopPropagation();
-              actions.flSnap?.(FLOATER_ID, isMaximized ? 'restore' : 'maximize');
-            }}
-            style={{
-              width: `${btnSize}px`,
-              height: `${btnSize}px`,
-              flex: 'none',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: 0,
-              margin: 0,
-              ...fs.control,
-              font: btnFont,
-              cursor: 'pointer',
-              opacity: 0.85,
-            }}
-          >
-            {isMaximized ? '\u274F' : '\u25A1'}
-          </button>
-        </FocusRing>
-
-        {/* Layout & Position */}
-        {onOpenLayoutDialog ? (
-          <FocusRing ringColor={V.pri} borderRadius={btnRadius}>
-            <button
-              type="button"
-              aria-haspopup="dialog"
-              aria-label="Layout & Position"
-              title="Layout & Position"
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpenLayoutDialog(FLOATER_ID, 'all', e.currentTarget);
-              }}
-              style={{
-                width: `${btnSize}px`,
-                height: `${btnSize}px`,
-                flex: 'none',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                padding: 0,
-                margin: 0,
-                ...fs.control,
-                font: btnFont,
-                cursor: 'pointer',
-                opacity: 0.85,
-              }}
-            >
-              <Icon name="move" size={11} />
-            </button>
-          </FocusRing>
-        ) : null}
-
-        {/* Minimize */}
-        <FocusRing ringColor={V.pri} borderRadius={btnRadius}>
-          <button
-            type="button"
-            aria-label="Minimize"
-            title="Minimize"
-            onClick={(e) => {
-              e.stopPropagation();
-              actions.flToggle?.(FLOATER_ID);
-            }}
-            style={{
-              width: `${btnSize}px`,
-              height: `${btnSize}px`,
-              flex: 'none',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: 0,
-              margin: 0,
-              ...fs.control,
-              font: btnFont,
-              cursor: 'pointer',
-              opacity: 0.85,
-            }}
-          >
-            &minus;
-          </button>
-        </FocusRing>
-
-        {/* Close */}
-        <FocusRing ringColor={V.pri} borderRadius={btnRadius}>
-          <button
-            type="button"
-            aria-label="Close"
-            title="Close"
-            onClick={(e) => {
-              e.stopPropagation();
-              handleClose();
-            }}
-            style={{
-              width: `${btnSize}px`,
-              height: `${btnSize}px`,
-              flex: 'none',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: 0,
-              margin: 0,
-              ...fs.control,
-              font: btnFont,
-              cursor: 'pointer',
-              opacity: 0.85,
-            }}
-          >
-            &times;
-          </button>
-        </FocusRing>
-      </div>
-
       {bodyContent}
-
-      {/* Bottom-Right Resize Grip */}
-      <div
-        role="separator"
-        tabIndex={0}
-        aria-roledescription="window resize grip"
-        aria-label="Teleport History resize grip"
-        aria-valuenow={r.w}
-        aria-valuemin={216}
-        aria-valuemax={availW}
-        aria-orientation="horizontal"
-        onMouseDown={(e) => actions.flDrag && actions.flDrag(FLOATER_ID, e, 'size')}
-        onKeyDown={(e) => {
-          const step = e.shiftKey ? 50 : 10;
-          let handled = false;
-          if (e.key === 'ArrowRight') {
-            actions.flResize?.(FLOATER_ID, step, 0);
-            handled = true;
-          } else if (e.key === 'ArrowLeft') {
-            actions.flResize?.(FLOATER_ID, -step, 0);
-            handled = true;
-          } else if (e.key === 'ArrowDown') {
-            actions.flResize?.(FLOATER_ID, 0, step);
-            handled = true;
-          } else if (e.key === 'ArrowUp') {
-            actions.flResize?.(FLOATER_ID, 0, -step);
-            handled = true;
-          }
-          if (handled) {
-            e.preventDefault();
-            e.stopPropagation();
-          } else if ((e.key === 'Enter' || e.key === ' ') && onOpenLayoutDialog) {
-            e.preventDefault();
-            e.stopPropagation();
-            onOpenLayoutDialog(FLOATER_ID, 'dimensions', e.currentTarget);
-          }
-        }}
-        style={{
-          position: 'absolute',
-          right: 0,
-          bottom: 0,
-          width: '15px',
-          height: '15px',
-          zIndex: 80,
-          cursor: 'nwse-resize',
-          background: 'linear-gradient(135deg,transparent 0 52%,' + fs.grip + ' 52% 100%)',
-          outline: 'none',
-        }}
-      />
-    </div>
+    </FloaterChrome>
   );
 }

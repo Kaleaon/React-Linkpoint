@@ -5,6 +5,9 @@ import { deskGeometry, deskKind, floaterStyle } from '../theme/deskStyle.js';
 import { app } from '../linkpoint/app';
 import Icon from './Icon.jsx';
 import CrystalProgressBar from './CrystalProgressBar.jsx';
+import FloaterChrome from './FloaterChrome';
+import FocusRing from './FocusRing';
+import TouchTarget from './TouchTarget';
 import {
   buildItemPermissionUpdate,
   computeBatchPermissionStates,
@@ -1193,305 +1196,92 @@ export default function ItemPropertiesFloater({
   const act = state.screen === windowId;
   const fs = floaterStyle(kind, { V, t, act, ink });
   const barStyle = fs.bar as React.CSSProperties;
+  const controlStyle = fs.control as React.CSSProperties;
   const isMaximized = Boolean(state.flMax?.[windowId]);
   const totalW = typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1440;
   const availW = Math.max(216, totalW - G.rail);
-  const btnSize = kind === 'metro' ? 24 : kind === 'sweep' ? 18 : 17;
+  const btnRadius = kind === 'default' ? V.rs : 0;
   const btnFont = kind === 'metro' ? `700 13px/1 ${t.dfont}` : `700 11px/1 ${t.dfont}`;
+  const headerRingColor =
+    act && kind !== 'metro' ? String(barStyle.color || V.onpri || V.ink) : V.pri;
 
   const zIdx = act ? 62 : 14 + Math.max(0, (state.flZ || []).indexOf(windowId));
 
-  return (
-    <div
-      role="dialog"
-      aria-label={windowTitle}
-      data-floater-id={windowId}
-      onMouseDown={() => actions.flFocus(windowId)}
-      style={{
-        position: 'absolute',
-        left: `${r.x + G.rail}px`,
-        top: `${r.y + G.top}px`,
-        width: `${r.w}px`,
-        height: `${r.h}px`,
-        minWidth: '216px',
-        minHeight: '96px',
-        zIndex: zIdx,
-        display: 'flex',
-        flexDirection: 'column',
-        background: V.surf,
-        overflow: 'hidden',
-        boxSizing: 'border-box',
-        ...(fs.frame as React.CSSProperties),
-      }}
-    >
-      {/* Desktop Floater Titlebar */}
-      <div
-        onMouseDown={(e) => actions.flDrag(windowId, e, 'move')}
-        style={{
-          flex: 'none',
-          height: `${G.bar}px`,
-          display: 'flex',
-          alignItems: 'center',
-          gap: kind === 'sweep' ? '6px' : '7px',
-          userSelect: 'none',
-          cursor: 'grab',
-          ...barStyle,
-        }}
-      >
-        {kind === 'sweep' ? (
-          <span
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              height: '100%',
-              padding: '0 8px',
-              background: act ? V.sec : V.sec2,
-              color: act ? V.bg : V.onsec,
-              borderRadius: 0,
-              font: `700 9.5px/1 ${t.dfont}`,
-              letterSpacing: '0.1em',
-              flex: 'none',
-              marginRight: '4px',
-            }}
-          >
-            {act ? 'LCARS' : 'SYS'}
-          </span>
-        ) : null}
-        {kind !== 'metro' ? (
-          <Icon name="sliders-horizontal" size={12} color={String(barStyle.color || V.ink)} />
-        ) : null}
-
-        <div
-          role="separator"
+  const compareWindowControl =
+    selectedItems.length > 0 && typeof actions.openItemProperties === 'function' ? (
+      <FocusRing ringColor={headerRingColor} ringOffset={-2} borderRadius={btnRadius}>
+        <TouchTarget
+          minSize={24}
+          padding={0}
+          role="button"
           tabIndex={0}
-          aria-roledescription="window move handle"
-          aria-label={`${windowTitle} move handle`}
-          aria-valuenow={r.x}
-          aria-valuemin={0}
-          aria-valuemax={Math.max(0, availW - r.w)}
+          data-testid={`${windowId}-compare-window-button`}
+          aria-label={`Open comparison window for ${windowTitle}`}
+          title="Pin to New Comparison Window"
+          onClick={(e) => {
+            e.stopPropagation();
+            actions.openItemProperties(selectedItems, { newWindow: true });
+          }}
           onKeyDown={(e) => {
-            const step = e.shiftKey ? 50 : 10;
-            let handled = false;
-            if (e.key === 'ArrowRight') {
-              actions.flMove(windowId, step, 0);
-              handled = true;
-            } else if (e.key === 'ArrowLeft') {
-              actions.flMove(windowId, -step, 0);
-              handled = true;
-            } else if (e.key === 'ArrowDown') {
-              actions.flMove(windowId, 0, step);
-              handled = true;
-            } else if (e.key === 'ArrowUp') {
-              actions.flMove(windowId, 0, -step);
-              handled = true;
-            }
-            if (handled) {
+            if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault();
-              e.stopPropagation();
-            } else if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              e.stopPropagation();
-              onOpenLayoutDialog?.(windowId, 'position', e.currentTarget);
-            }
-          }}
-          style={{
-            flex: 1,
-            minWidth: 0,
-            overflow: 'hidden',
-            whiteSpace: 'nowrap',
-            textOverflow: 'ellipsis',
-            font: barStyle.font,
-            letterSpacing: barStyle.letterSpacing,
-            textTransform: barStyle.textTransform,
-            color: barStyle.color,
-            outline: 'none',
-          }}
-        >
-          {windowTitle}
-        </div>
-
-        {selectedItems.length > 0 && typeof actions.openItemProperties === 'function' ? (
-          <button
-            type="button"
-            data-testid={`${windowId}-compare-window-button`}
-            aria-label={`Open comparison window for ${windowTitle}`}
-            title="Pin to New Comparison Window"
-            onClick={(e) => {
               e.stopPropagation();
               actions.openItemProperties(selectedItems, { newWindow: true });
-            }}
-            style={{
-              width: `${btnSize}px`,
-              height: `${btnSize}px`,
-              flex: 'none',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: 0,
-              ...fs.control,
-              font: btnFont,
-              cursor: 'pointer',
-              opacity: 0.85,
-            }}
-          >
-            +
-          </button>
-        ) : null}
-
-        <button
-          type="button"
-          aria-label={`Snap ${windowTitle} left`}
-          title="Snap Left"
-          onClick={(e) => {
-            e.stopPropagation();
-            actions.flSnap(windowId, 'left');
+            }
           }}
           style={{
-            width: `${btnSize}px`,
-            height: `${btnSize}px`,
+            width: '24px',
+            height: '24px',
             flex: 'none',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 0,
-            ...fs.control,
+            margin: 0,
+            ...controlStyle,
             font: btnFont,
-            cursor: 'pointer',
             opacity: 0.85,
           }}
         >
-          &#x25E7;
-        </button>
+          +
+        </TouchTarget>
+      </FocusRing>
+    ) : null;
 
-        <button
-          type="button"
-          aria-label={`Snap ${windowTitle} right`}
-          title="Snap Right"
-          onClick={(e) => {
-            e.stopPropagation();
-            actions.flSnap(windowId, 'right');
-          }}
-          style={{
-            width: `${btnSize}px`,
-            height: `${btnSize}px`,
-            flex: 'none',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 0,
-            ...fs.control,
-            font: btnFont,
-            cursor: 'pointer',
-            opacity: 0.85,
-          }}
-        >
-          &#x25E8;
-        </button>
-
-        <button
-          type="button"
-          aria-label={isMaximized ? `Restore ${windowTitle}` : `Maximize ${windowTitle}`}
-          title={isMaximized ? 'Restore' : 'Maximize'}
-          onClick={(e) => {
-            e.stopPropagation();
-            actions.flSnap(windowId, isMaximized ? 'restore' : 'maximize');
-          }}
-          style={{
-            width: `${btnSize}px`,
-            height: `${btnSize}px`,
-            flex: 'none',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 0,
-            ...fs.control,
-            font: btnFont,
-            cursor: 'pointer',
-            opacity: 0.85,
-          }}
-        >
-          {isMaximized ? '\u2750' : '\u25A1'}
-        </button>
-
-        {onOpenLayoutDialog ? (
-          <button
-            type="button"
-            aria-haspopup="dialog"
-            aria-label={`Layout & Position for ${windowTitle}`}
-            title="Layout & Position"
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpenLayoutDialog(windowId, 'all', e.currentTarget);
-            }}
-            style={{
-              width: `${btnSize}px`,
-              height: `${btnSize}px`,
-              flex: 'none',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: 0,
-              ...fs.control,
-              font: btnFont,
-              cursor: 'pointer',
-              opacity: 0.85,
-            }}
-          >
-            <Icon name="move" size={11} />
-          </button>
-        ) : null}
-
-        <button
-          type="button"
-          aria-label={`Minimize ${windowTitle}`}
-          title="Minimize"
-          onClick={(e) => {
-            e.stopPropagation();
-            actions.flToggle(windowId);
-          }}
-          style={{
-            width: `${btnSize}px`,
-            height: `${btnSize}px`,
-            flex: 'none',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 0,
-            ...fs.control,
-            font: btnFont,
-            cursor: 'pointer',
-            opacity: 0.85,
-          }}
-        >
-          &ndash;
-        </button>
-
-        <button
-          type="button"
-          aria-label={`Close ${windowTitle}`}
-          title="Close"
-          onClick={(e) => {
-            e.stopPropagation();
-            handleClose();
-          }}
-          style={{
-            width: `${btnSize}px`,
-            height: `${btnSize}px`,
-            flex: 'none',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 0,
-            ...fs.control,
-            font: btnFont,
-            cursor: 'pointer',
-            opacity: 0.85,
-          }}
-        >
-          &times;
-        </button>
-      </div>
-
+  return (
+    <FloaterChrome
+      floaterId={windowId}
+      title={windowTitle}
+      icon="sliders-horizontal"
+      iconSize={12}
+      active={act}
+      isMaximized={isMaximized}
+      rect={r}
+      availW={availW}
+      minWidth={216}
+      zIndex={zIdx}
+      role="dialog"
+      ariaLabel={windowTitle}
+      dataFloaterId={windowId}
+      frameStyle={{ minWidth: '216px', minHeight: '96px' }}
+      headerCursor="grab"
+      resizeZIndex={10}
+      extraHeaderControls={compareWindowControl}
+      buttonLabels={{
+        snapLeft: `Snap ${windowTitle} left`,
+        snapRight: `Snap ${windowTitle} right`,
+        maximize: `Maximize ${windowTitle}`,
+        restore: `Restore ${windowTitle}`,
+        layout: `Layout & Position for ${windowTitle}`,
+        minimize: `Minimize ${windowTitle}`,
+        close: `Close ${windowTitle}`,
+      }}
+      onFocus={() => actions.flFocus(windowId)}
+      onStartDrag={(e) => actions.flDrag(windowId, e, 'move')}
+      onMove={(dx, dy) => actions.flMove(windowId, dx, dy)}
+      onSnap={(mode) => actions.flSnap(windowId, mode)}
+      onMinimize={() => actions.flToggle(windowId)}
+      onClose={handleClose}
+      onStartResize={(e) => actions.flDrag(windowId, e, 'size')}
+      onResize={(dw, dh) => actions.flResize(windowId, dw, dh)}
+      onOpenLayoutDialog={onOpenLayoutDialog}
+    >
       {/* Interactive Floater Body */}
       <div
         style={{
@@ -1506,55 +1296,6 @@ export default function ItemPropertiesFloater({
       >
         {bodyContent}
       </div>
-
-      {/* Corner Resize Grip */}
-      <div
-        role="separator"
-        tabIndex={0}
-        aria-roledescription="window resize grip"
-        aria-label={`${windowTitle} resize grip`}
-        aria-valuenow={r.w}
-        aria-valuemin={216}
-        aria-valuemax={availW}
-        aria-orientation="horizontal"
-        onMouseDown={(e) => actions.flDrag(windowId, e, 'size')}
-        onKeyDown={(e) => {
-          const step = e.shiftKey ? 50 : 10;
-          let handled = false;
-          if (e.key === 'ArrowRight') {
-            actions.flResize(windowId, step, 0);
-            handled = true;
-          } else if (e.key === 'ArrowLeft') {
-            actions.flResize(windowId, -step, 0);
-            handled = true;
-          } else if (e.key === 'ArrowDown') {
-            actions.flResize(windowId, 0, step);
-            handled = true;
-          } else if (e.key === 'ArrowUp') {
-            actions.flResize(windowId, 0, -step);
-            handled = true;
-          }
-          if (handled) {
-            e.preventDefault();
-            e.stopPropagation();
-          } else if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            e.stopPropagation();
-            onOpenLayoutDialog?.(windowId, 'dimensions', e.currentTarget);
-          }
-        }}
-        style={{
-          position: 'absolute',
-          right: 0,
-          bottom: 0,
-          width: '15px',
-          height: '15px',
-          zIndex: 10,
-          cursor: 'nwse-resize',
-          background: `linear-gradient(135deg,transparent 0 52%,${fs.grip} 52% 100%)`,
-          outline: 'none',
-        }}
-      />
-    </div>
+    </FloaterChrome>
   );
 }

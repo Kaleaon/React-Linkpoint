@@ -174,4 +174,45 @@ describe('WorldViewer subject cache & hierarchy invalidation', () => {
 
     expect(world.subjectCache.size).toBe(0);
   });
+
+  it('resolves multi-prim Animesh child prims to the root animatedMesh object ID and invalidates when animatedMesh changes', () => {
+    const protocol = new ProtocolStub();
+    const world = new WorldViewer(protocol) as any;
+
+    protocol.emit('scene:object-add', {
+      id: 'animesh-root',
+      localId: 100,
+      avatar: false,
+      animatedMesh: true,
+    });
+    protocol.emit('scene:object-add', {
+      id: 'animesh-child-1',
+      localId: 101,
+      parentId: 100,
+      avatar: false,
+      animatedMesh: false,
+    });
+    protocol.emit('scene:object-add', {
+      id: 'animesh-child-2',
+      localId: 102,
+      parentId: 101,
+      avatar: false,
+      animatedMesh: false,
+    });
+
+    expect(world.animationSubject(world.sceneObjects.get('animesh-root'))).toBe('animesh-root');
+    expect(world.animationSubject(world.sceneObjects.get('animesh-child-1'))).toBe('animesh-root');
+    expect(world.animationSubject(world.sceneObjects.get('animesh-child-2'))).toBe('animesh-root');
+
+    // Toggling animatedMesh off invalidates the cached subjects
+    protocol.emit('scene:object-update', {
+      id: 'animesh-root',
+      localId: 100,
+      animatedMesh: false,
+    });
+    expect(world.subjectCache.has('animesh-child-1')).toBe(false);
+    expect(world.animationSubject(world.sceneObjects.get('animesh-child-1'))).toBe(
+      'animesh-child-1',
+    );
+  });
 });

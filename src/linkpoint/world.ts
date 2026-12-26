@@ -386,7 +386,27 @@ export class WorldViewer extends Utils.EventEmitter {
   private resizeAttached = false;
   private readonly handleResize = () => this.resizeCanvas();
   public use3D: boolean = true;
-  public readonly appearanceManager = new AppearanceManager();
+  public readonly appearanceManagers = new Map<string, AppearanceManager>();
+  private readonly avatarHoverHeights = new Map<string, [number, number, number]>();
+
+  public getAppearanceManager(subjectId?: string): AppearanceManager {
+    const key = String(subjectId || this.protocol?.agentId || 'self').toLowerCase();
+    let manager = this.appearanceManagers.get(key);
+    if (!manager) {
+      manager = new AppearanceManager();
+      this.appearanceManagers.set(key, manager);
+    }
+    return manager;
+  }
+
+  public get appearanceManager(): AppearanceManager {
+    return this.getAppearanceManager(this.protocol?.agentId);
+  }
+
+  public getAvatarHoverHeight(subjectId?: string): [number, number, number] {
+    if (!subjectId) return [0, 0, 0];
+    return this.avatarHoverHeights.get(String(subjectId).toLowerCase()) || [0, 0, 0];
+  }
   public interactionMode: 'navigate' | 'interact' = 'navigate';
   private dragVelocityThreshold = 0.05;
   private dragDisplacementThreshold = 3;
@@ -798,6 +818,8 @@ export class WorldViewer extends Utils.EventEmitter {
       this.lostAssetWarned.clear();
       this.renderedParticles.clear();
       this.avatarBakes.clear();
+      this.appearanceManagers.clear();
+      this.avatarHoverHeights.clear();
       this.localObjectIds.clear();
       this.subjectCache.clear();
       this.animator.clear();
@@ -1197,11 +1219,12 @@ export class WorldViewer extends Utils.EventEmitter {
   private avatarWorldMatrices(subject: string, pose = this.animator.pose(subject)) {
     this.skeleton ||= new AvatarSkeleton();
     const deformation = this.avatarDeformation(subject);
-    const combinedOverrides = new Map(this.appearanceManager.getPositionOverrides());
+    const manager = this.appearanceManagers.get(String(subject).toLowerCase());
+    const combinedOverrides = new Map(manager ? manager.getPositionOverrides() : []);
     for (const [k, v] of deformation.overrides) {
       combinedOverrides.set(k, v);
     }
-    const scaleOverrides = this.appearanceManager.getScaleOverrides();
+    const scaleOverrides = manager ? manager.getScaleOverrides() : new Map();
     return this.skeleton.worldMatrices(
       pose,
       combinedOverrides,
@@ -1210,20 +1233,30 @@ export class WorldViewer extends Utils.EventEmitter {
     );
   }
 
-  public setVisualParam(paramId: number | string, value: number) {
-    this.appearanceManager.setVisualParam(paramId, value);
-    this.updateAvatarGeometry();
+  public setVisualParam(paramId: number | string, value: number, subjectId?: string) {
+    const target = subjectId || this.protocol?.agentId || 'self';
+    this.getAppearanceManager(target).setVisualParam(paramId, value);
+    this.updateAvatarGeometry(subjectId || this.protocol?.agentId);
   }
 
-  public setVisualParams(params: Map<number | string, number> | Record<string | number, number>) {
-    this.appearanceManager.setVisualParams(params);
-    this.updateAvatarGeometry();
+  public setVisualParams(
+    params: Map<number | string, number> | Record<string | number, number>,
+    subjectId?: string,
+  ) {
+    const target = subjectId || this.protocol?.agentId || 'self';
+    this.getAppearanceManager(target).setVisualParams(params);
+    this.updateAvatarGeometry(subjectId || this.protocol?.agentId);
   }
 
-  public updateAvatarGeometry() {
+  public updateAvatarGeometry(subjectId?: string) {
+    if (subjectId) {
+      this.reapplyAvatarSubject(subjectId);
+      return;
+    }
     const self = this.protocol?.agentId;
     if (self) {
       this.reapplyAvatarSubject(self);
+      return;
     }
     for (const object of this.sceneObjects.values()) {
       if (object.avatar) {
@@ -1232,14 +1265,14 @@ export class WorldViewer extends Utils.EventEmitter {
     }
   }
 
-  /** The avatar a rigged attachment is worn by, or the object itself (an animated object is its own subject). */
+  /** The avatar or Animesh root a rigged attachment/child prim belongs to, or the object itself. */
   private animationSubject(object: any): string {
     if (!object?.id) return '';
     const cached = this.subjectCache.get(object.id);
     if (cached !== undefined) return cached;
     let current = object;
     for (let depth = 0; depth < 16 && current; depth++) {
-      if (current.avatar) {
+      if (current.avatar || current.animatedMesh) {
         this.subjectCache.set(object.id, current.id);
         return current.id;
       }
@@ -1337,8 +1370,13 @@ export class WorldViewer extends Utils.EventEmitter {
   private avatarRootTransform(avatar: any): { position: number[]; rotation: number[] } {
     const transform = this.worldTransform(avatar);
     const height = Array.isArray(avatar.scale) && avatar.scale[2] > 0.5 ? avatar.scale[2] : 1.9;
+    const hover = this.getAvatarHoverHeight(avatar?.id);
     return {
-      position: [transform.position[0], transform.position[1], transform.position[2] - height / 2],
+      position: [
+        transform.position[0] + hover[0],
+        transform.position[1] + hover[1],
+        transform.position[2] - height / 2 + hover[2],
+      ],
       rotation: transform.rotation,
     };
   }
@@ -1390,6 +1428,7 @@ export class WorldViewer extends Utils.EventEmitter {
     const binary = atob(asset.rgba);
     const rgba = Uint8Array.from(binary, (character) => character.charCodeAt(0));
     const texture = this.scene3d.addAssetTexture(assetIdStr, asset.width, asset.height, rgba);
+    const updatedAvatars = new Set<string>();
     for (const object of this.sceneObjects.values()) {
       const usedByFace = object.faceTextures?.some((face: any) =>
         [
@@ -1401,9 +1440,20 @@ export class WorldViewer extends Utils.EventEmitter {
       if (!this.sameId(object.textureId, assetIdStr) && !usedByFace) continue;
       if (this.sameId(object.textureId, assetIdStr)) object.decodedTexture = texture;
       object.decodedFaceTextures = (object.faceTextures || []).map((face: any) =>
-        this.resolveFace(face),
+        this.resolveFace(face, object),
       );
       this.applySceneObject(object);
+      if (object.avatar) updatedAvatars.add(object.id);
+    }
+    // Re-apply attachments worn by any avatar whose baked texture just finished decoding
+    // so IMG_USE_BAKED_* sentinel faces bind immediately.
+    for (const avatarId of updatedAvatars) {
+      for (const object of this.sceneObjects.values()) {
+        if (object.avatar) continue;
+        if (this.wearerAvatar(object)?.id === avatarId) {
+          this.applySceneObject(object);
+        }
+      }
     }
   }
 
@@ -1455,7 +1505,37 @@ export class WorldViewer extends Utils.EventEmitter {
     }
   }
 
-  private resolveFace(face: any) {
+  /** Walk up parent links to find the avatar wearing this object, if any. */
+  private wearerAvatar(object: any): any | null {
+    let current = object;
+    for (let depth = 0; depth < 16 && current; depth++) {
+      if (current.avatar) return current;
+      const parentId = this.localObjectIds.get(Number(current.parentId));
+      current = parentId ? this.sceneObjects.get(parentId) : null;
+    }
+    return null;
+  }
+
+  /**
+   * Substitute an IMG_USE_BAKED_* sentinel UUID with the wearer avatar's decoded baked texture.
+   * Returns `{ isSentinel: true, texture }` for sentinel UUIDs (never falling back to the sentinel).
+   */
+  private substituteBakedTexture(
+    id: string | undefined,
+    object?: any,
+  ): { isSentinel: boolean; texture?: string } {
+    if (!id) return { isSentinel: false };
+    const normalized = String(id)
+      .replace(/^texture:/, '')
+      .toLowerCase();
+    const channel = WorldViewer.BAKED_SENTINEL_TO_CHANNEL[normalized];
+    if (!channel) return { isSentinel: false };
+    const wearer = object ? this.wearerAvatar(object) : null;
+    const baked = wearer ? this.bakedTexture(wearer, channel) : null;
+    return { isSentinel: true, texture: baked || undefined };
+  }
+
+  private resolveFace(face: any, object?: any) {
     const materialIdStr = face.materialId ? String(face.materialId) : '';
     const base = materialIdStr
       ? this.decodedMaterials.get(materialIdStr) ||
@@ -1463,6 +1543,8 @@ export class WorldViewer extends Utils.EventEmitter {
       : undefined;
     const findTexture = (id?: string) => {
       if (!id) return undefined;
+      const substituted = this.substituteBakedTexture(id, object);
+      if (substituted.isSentinel) return substituted.texture;
       const str = String(id)
         .replace(/^texture:/, '')
         .toLowerCase();
@@ -1471,6 +1553,12 @@ export class WorldViewer extends Utils.EventEmitter {
         : undefined;
     };
     const rawTexId = this.faceTextureId(face);
+    const rawTexSubstituted = this.substituteBakedTexture(rawTexId, object);
+    const rawTexFallback = rawTexSubstituted.isSentinel
+      ? rawTexSubstituted.texture
+      : rawTexId
+        ? `texture:${rawTexId}`
+        : face.texture;
     const override = face.materialOverride || {};
     // Preserve texture slot indices even when an override arrives as a sparse object.
     const overrideTextures = override.textures || [];
@@ -1490,9 +1578,7 @@ export class WorldViewer extends Utils.EventEmitter {
       Object.keys(overrideTextures).length > 0;
     if (!base && !hasPbrOverride) {
       const resolvedTexture =
-        findTexture(overrideTextureId(0)) ||
-        findTexture(rawTexId) ||
-        (rawTexId ? `texture:${rawTexId}` : face.texture);
+        findTexture(overrideTextureId(0)) || findTexture(rawTexId) || rawTexFallback;
       return { ...face, texture: resolvedTexture };
     }
     const textureTransforms = Object.fromEntries(
@@ -1536,8 +1622,7 @@ export class WorldViewer extends Utils.EventEmitter {
       emissiveTexture: emissiveTex,
       textureTransforms,
     };
-    const resolvedTexture =
-      baseColorTex || findTexture(rawTexId) || (rawTexId ? `texture:${rawTexId}` : face.texture);
+    const resolvedTexture = baseColorTex || findTexture(rawTexId) || rawTexFallback;
     return {
       ...face,
       color: override.baseColor || base?.baseColor || face.color,
@@ -2385,9 +2470,23 @@ export class WorldViewer extends Utils.EventEmitter {
       if (
         previous.parentId !== merged.parentId ||
         Boolean(previous.avatar) !== Boolean(merged.avatar) ||
+        Boolean(previous.animatedMesh) !== Boolean(merged.animatedMesh) ||
         previous.localId !== merged.localId
       ) {
         this.invalidateSubjectCache(merged.id);
+      }
+    }
+    if (merged.avatar) {
+      if (Array.isArray(object.visualParams) && object.visualParams.length > 0) {
+        this.getAppearanceManager(merged.id).setVisualParamBytes(object.visualParams);
+      }
+      if (Array.isArray(object.appearanceHover) && object.appearanceHover.length >= 3) {
+        const hover: [number, number, number] = [
+          Number(object.appearanceHover[0]) || 0,
+          Number(object.appearanceHover[1]) || 0,
+          Number(object.appearanceHover[2]) || 0,
+        ];
+        this.avatarHoverHeights.set(String(merged.id).toLowerCase(), hover);
       }
     }
     const flexi = parseFlexibleParams(object) || previous?.flexi;
@@ -2822,8 +2921,17 @@ export class WorldViewer extends Utils.EventEmitter {
     const objectScale = Array.isArray(object.scale) ? object.scale : [1, 1, 1];
     const scale = skin && !object.animatedMesh ? [1, 1, 1] : objectScale;
     object.decodedFaceTextures = (object.faceTextures || []).map((face: any) =>
-      this.resolveFace(face),
+      this.resolveFace(face, object),
     );
+    const substitutedObjTex = this.substituteBakedTexture(object.textureId, object);
+    const resolvedObjTex = substitutedObjTex.isSentinel
+      ? substitutedObjTex.texture
+      : object.decodedTexture ||
+        (object.textureId &&
+        (this.decodedTextures.has(String(object.textureId)) ||
+          this.decodedTextures.has(String(object.textureId).toLowerCase()))
+          ? `texture:${String(object.textureId).toLowerCase()}`
+          : undefined);
     const config = {
       mesh: object.avatar
         ? 'sphere'
@@ -2835,13 +2943,7 @@ export class WorldViewer extends Utils.EventEmitter {
       rotation: this.quaternionToEuler(rotation),
       scale,
       color: object.avatar ? [0.3, 0.65, 1, 1] : object.color || [0.8, 0.8, 0.8, 1],
-      texture:
-        object.decodedTexture ||
-        (object.textureId &&
-        (this.decodedTextures.has(String(object.textureId)) ||
-          this.decodedTextures.has(String(object.textureId).toLowerCase()))
-          ? `texture:${String(object.textureId).toLowerCase()}`
-          : undefined),
+      texture: resolvedObjTex,
       faces: object.decodedFaceTextures,
       reflectionProbe: object.reflectionProbe,
       skin,
@@ -3012,7 +3114,7 @@ export class WorldViewer extends Utils.EventEmitter {
   }
 
   /** Draw an avatar as the skinned base body, standing with its feet at the ground under the reported position. */
-  /** Texture-entry faces that hold an avatar's baked textures. */
+  /** Texture-entry faces that hold an avatar's 11 server-baked Bakes-on-Mesh channels. */
   private static readonly BAKED_FACE: Record<string, number> = {
     head: 8,
     upper: 9,
@@ -3020,6 +3122,25 @@ export class WorldViewer extends Utils.EventEmitter {
     eyes: 11,
     skirt: 19,
     hair: 20,
+    leftarm: 39,
+    leftleg: 40,
+    aux1: 41,
+    aux2: 42,
+    aux3: 43,
+  };
+  /** Canonical IMG_USE_BAKED_* sentinel UUIDs mapped to their baked channel key. */
+  private static readonly BAKED_SENTINEL_TO_CHANNEL: Record<string, string> = {
+    '5a9f4a74-30f2-821c-b88d-70499d3e7183': 'head',
+    'ae2de45c-d252-50b8-5c6e-19f39ce79317': 'upper',
+    '24daea5f-0539-cfcf-047f-fbc40b2786ba': 'lower',
+    '52cc6bb6-2ee5-e632-d3ad-50197b1dcb8a': 'eyes',
+    '43529ce8-7faa-ad92-165a-bc4078371687': 'skirt',
+    '09aac1fb-6bce-0bee-7d44-caac6dbb6c63': 'hair',
+    'ff62763f-d60a-9855-890b-0c96f8f8cd98': 'leftarm',
+    '8e915e25-31d1-cc95-ae08-d58a47488251': 'leftleg',
+    '9742065b-19b5-297c-858a-29711d539043': 'aux1',
+    '03642e83-2bd1-4eb9-34b4-4c47ed586d2d': 'aux2',
+    'edd51b77-fc10-ce7a-4b3d-011dfc349e4f': 'aux3',
   };
   /** Placeholder textures the simulator uses before a bake exists. */
   private static readonly UNBAKED_TEXTURES = new Set([
@@ -3058,6 +3179,7 @@ export class WorldViewer extends Utils.EventEmitter {
     const [x, y, z] = config.position;
     // The simulator reports the avatar's bounding box centre and its height in scale.z.
     const height = Array.isArray(config.scale) && config.scale[2] > 0.5 ? config.scale[2] : 1.9;
+    const hover = this.getAvatarHoverHeight(id);
     const rows = this.avatarBodyRows(id);
     for (const { part, instance, color, bake } of BODY_PARTS) {
       if (!rows.has(instance)) continue;
@@ -3066,7 +3188,7 @@ export class WorldViewer extends Utils.EventEmitter {
       const part3d = {
         mesh: 'cube',
         meshes: [{ mesh: `avatar-body:${part}`, materialIndex: 0 }],
-        position: [x, y, z - height / 2],
+        position: [x + hover[0], y + hover[1], z - height / 2 + hover[2]],
         rotation: config.rotation,
         scale: [1, 1, 1],
         // A baked texture replaces the flat fallback colour; hair blends, skin and eyes are cut out.
@@ -3205,6 +3327,8 @@ export class WorldViewer extends Utils.EventEmitter {
     this.lostAssetWarned.delete(id);
     for (const key of this.avatarBakes.keys())
       if (key.startsWith(`${id}:`)) this.avatarBakes.delete(key);
+    this.appearanceManagers.delete(String(id).toLowerCase());
+    this.avatarHoverHeights.delete(String(id).toLowerCase());
     this.posedObjects.delete(id);
     this.scene3d?.removeObject(id);
     for (const suffix of [

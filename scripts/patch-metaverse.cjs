@@ -255,6 +255,25 @@ function applyPatches(options = {}) {
       modified = true;
     }
 
+    // Request canonical AISv3 and UpdateAgentAppearance capabilities in seed cap
+    const legacyUpdateCap = "        req.push('UpdateAvatarAppearance');";
+    const modernUpdateCap = "        req.push('UpdateAgentAppearance');";
+    if (capsContent.includes(legacyUpdateCap)) {
+      capsContent = capsContent.replace(legacyUpdateCap, modernUpdateCap);
+      modified = true;
+    }
+    const incrementCofCap = "        req.push('IncrementCOFVersion');";
+    if (
+      capsContent.includes(incrementCofCap) &&
+      !capsContent.includes("req.push('InventoryAPIv3');")
+    ) {
+      capsContent = capsContent.replace(
+        incrementCofCap,
+        `${incrementCofCap}\n        req.push('InventoryAPIv3');`,
+      );
+      modified = true;
+    }
+
     if (modified) {
       fs.writeFileSync(capsPath, capsContent, 'utf8');
       console.log(
@@ -401,6 +420,136 @@ function applyPatches(options = {}) {
     if (mcDtsCode.includes('\nexport * from "./messages/AgentTyping";\n')) {
       mcDtsCode = mcDtsCode.replace('\nexport * from "./messages/AgentTyping";\n', '');
       fs.writeFileSync(messageClassesDtsPath, mcDtsCode, 'utf8');
+    }
+  }
+
+  // 8. TextureEntry.js: use BigInt face bitfields so BoM avatar texture slots 32..43+ do not overflow 32-bit shifts
+  const tePath = path.join(
+    __dirname,
+    '../node_modules/@caspertech/node-metaverse/dist/lib/classes/TextureEntry.js',
+  );
+  if (fs.existsSync(tePath)) {
+    let teContent = fs.readFileSync(tePath, 'utf8');
+    let teModified = false;
+    if (teContent.includes('result.faceBits = (result.faceBits << 7) | (b & 0x7F);')) {
+      teContent = teContent
+        .replace('faceBits: 0,', 'faceBits: 0n,')
+        .replace(
+          'result.faceBits = (result.faceBits << 7) | (b & 0x7F);',
+          'result.faceBits = (result.faceBits << 7n) | BigInt(b & 0x7F);',
+        )
+        .replace(
+          'result.result = (result.faceBits !== 0);',
+          'result.result = (result.faceBits !== 0n);',
+        )
+        .replaceAll(
+          'for (let face = 0, bit = 1; face < result.bitfieldSize; face++, bit <<= 1) {\n                            if ((result.faceBits & bit) !== 0) {',
+          'for (let face = 0, bit = 1n; face < result.bitfieldSize; face++, bit <<= 1n) {\n                            if ((result.faceBits & bit) !== 0n) {',
+        )
+        .replaceAll(
+          'for (let face = 0, bit = 1; face < result.bitfieldSize; face++, bit <<= 1) {\n                                if ((result.faceBits & bit) !== 0) {',
+          'for (let face = 0, bit = 1n; face < result.bitfieldSize; face++, bit <<= 1n) {\n                                if ((result.faceBits & bit) !== 0n) {',
+        )
+        .replace(
+          `    static getFaceBitfieldBuffer(bitfield) {
+        let byteLength = 0;
+        let tmpBitfield = bitfield;
+        while (tmpBitfield !== 0) {
+            tmpBitfield >>= 7;
+            byteLength++;
+        }
+        if (byteLength === 0) {
+            const buf = Buffer.allocUnsafe(1);
+            buf[0] = 0;
+            return buf;
+        }
+        const bytes = Buffer.allocUnsafe(byteLength);
+        for (let i = 0; i < byteLength; i++) {
+            bytes[i] = ((bitfield >> (7 * (byteLength - i - 1))) & 0x7F);
+            if (i < byteLength - 1) {
+                bytes[i] |= 0x80;
+            }
+        }
+        return bytes;
+    }`,
+          `    static getFaceBitfieldBuffer(bitfield) {
+        let big = typeof bitfield === 'bigint' ? bitfield : BigInt(bitfield >>> 0);
+        let byteLength = 0;
+        let tmpBitfield = big;
+        while (tmpBitfield !== 0n) {
+            tmpBitfield >>= 7n;
+            byteLength++;
+        }
+        if (byteLength === 0) {
+            const buf = Buffer.allocUnsafe(1);
+            buf[0] = 0;
+            return buf;
+        }
+        const bytes = Buffer.allocUnsafe(byteLength);
+        for (let i = 0; i < byteLength; i++) {
+            bytes[i] = Number((big >> BigInt(7 * (byteLength - i - 1))) & 0x7Fn);
+            if (i < byteLength - 1) {
+                bytes[i] |= 0x80;
+            }
+        }
+        return bytes;
+    }`,
+        )
+        .replaceAll(
+          '= 0;\n                }\n                textures[i] |= (1 << i);',
+          '= 0n;\n                }\n                textures[i] |= (1n << BigInt(i));',
+        )
+        .replaceAll(
+          '= 0;\n                }\n                rgbas[i] |= (1 << i);',
+          '= 0n;\n                }\n                rgbas[i] |= (1n << BigInt(i));',
+        )
+        .replaceAll(
+          '= 0;\n                }\n                repeatus[i] |= (1 << i);',
+          '= 0n;\n                }\n                repeatus[i] |= (1n << BigInt(i));',
+        )
+        .replaceAll(
+          '= 0;\n                }\n                repeatvs[i] |= (1 << i);',
+          '= 0n;\n                }\n                repeatvs[i] |= (1n << BigInt(i));',
+        )
+        .replaceAll(
+          '= 0;\n                }\n                offsetus[i] |= (1 << i);',
+          '= 0n;\n                }\n                offsetus[i] |= (1n << BigInt(i));',
+        )
+        .replaceAll(
+          '= 0;\n                }\n                offsetvs[i] |= (1 << i);',
+          '= 0n;\n                }\n                offsetvs[i] |= (1n << BigInt(i));',
+        )
+        .replaceAll(
+          '= 0;\n                }\n                rotations[i] |= (1 << i);',
+          '= 0n;\n                }\n                rotations[i] |= (1n << BigInt(i));',
+        )
+        .replaceAll(
+          '= 0;\n                }\n                materials[i] |= (1 << i);',
+          '= 0n;\n                }\n                materials[i] |= (1n << BigInt(i));',
+        )
+        .replaceAll(
+          '= 0;\n                }\n                medias[i] |= (1 << i);',
+          '= 0n;\n                }\n                medias[i] |= (1n << BigInt(i));',
+        )
+        .replaceAll(
+          '= 0;\n                }\n                glows[i] |= (1 << i);',
+          '= 0n;\n                }\n                glows[i] |= (1n << BigInt(i));',
+        )
+        .replaceAll(
+          '= 0;\n                }\n                materialIDs[i] |= (1 << i);',
+          '= 0n;\n                }\n                materialIDs[i] |= (1n << BigInt(i));',
+        )
+        .replace(
+          "        if (face > 32) {\n            console.error('Warning: Face number exceeds maximum number of faces: 32');\n        }",
+          "        if (face > 44) {\n            console.error('Warning: Face number exceeds maximum number of faces: 44');\n        }",
+        );
+      teModified = true;
+    }
+    if (teModified) {
+      fs.writeFileSync(tePath, teContent, 'utf8');
+      console.log(
+        '[patch-metaverse] Patched TextureEntry.js successfully for 64-bit BoM face bitfields.',
+      );
     }
   }
 }
