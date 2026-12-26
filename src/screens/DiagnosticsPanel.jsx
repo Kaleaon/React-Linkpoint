@@ -123,6 +123,11 @@ export default function DiagnosticsPanel() {
   const range = latencyRange(latencyHistory);
   const minL = range ? range.min : 0;
   const maxL = range ? range.max : 0;
+  const latestL = latencyHistory.length > 0 ? latencyHistory[latencyHistory.length - 1] : null;
+  const sparklineAriaLabel =
+    range && latestL !== null
+      ? `World response time history: ${latencyHistory.length} ${latencyHistory.length === 1 ? 'sample' : 'samples'}, latest ${Math.round(latestL)} ms, min ${Math.round(minL)} ms, max ${Math.round(maxL)} ms`
+      : 'World response time history: no samples yet';
   // Scale bars against a floor so one sample does not fill the whole graph.
   const barMax = Math.max(maxL, 120);
   const barMin = Math.min(minL, 20);
@@ -322,11 +327,15 @@ export default function DiagnosticsPanel() {
           >
             WORLD RESPONSE TIME HISTORY
           </h3>
-          <div style={{ fontSize: 11, color: V.ink2 }}>
+          <div id="latency-history-summary" style={{ fontSize: 11, color: V.ink2 }}>
             {range ? `Min: ${Math.round(minL)} ms · Max: ${Math.round(maxL)} ms` : 'No samples yet'}
           </div>
         </div>
         <div
+          role="img"
+          aria-label={sparklineAriaLabel}
+          aria-describedby="latency-history-summary"
+          data-testid="latency-history-sparkline"
           style={{
             height: 64,
             display: 'flex',
@@ -349,6 +358,7 @@ export default function DiagnosticsPanel() {
             return (
               <div
                 key={idx}
+                aria-hidden="true"
                 title={`${val} ms`}
                 style={{
                   flex: 1,

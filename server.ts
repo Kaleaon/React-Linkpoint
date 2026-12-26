@@ -1,7 +1,7 @@
 import express from 'express';
 import fs from 'fs';
 import { createServer as createViteServer } from 'vite';
-import axios from 'axios';
+import axios, { type AxiosResponse } from 'axios';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import cors from 'cors';
@@ -19,8 +19,12 @@ const { fetchProfilePhoto } = requireCjs(
     options?: { thumbnail?: boolean },
   ) => Promise<{ base64: string; contentType: string } | null>;
 };
-import { getAllowedProxyHosts, parseSecureProxyTarget } from './src/linkpoint/proxy-policy.ts';
-import { CapabilityPermitService, extractSeedCapability } from './src/linkpoint/proxy-permit.ts';
+import {
+  getAllowedProxyHosts,
+  isCleartextAllowedForLoginHost,
+  parseSecureProxyTarget,
+} from './src/linkpoint/proxy-policy.ts';
+import { CapabilityPermitService, extractCapabilityUrls } from './src/linkpoint/proxy-permit.ts';
 import { processLLSDWithGemini } from './src/server/llsd-assistant.ts';
 import {
   createSLSession,
@@ -315,28 +319,44 @@ export async function createApp(httpServer?: http.Server) {
     const targetUrl = (req.query.url || req.body?.url) as string;
     let target: URL | null = null;
     const host = req.headers.host || 'localhost:3000';
-    const proto =
-      (req.headers['x-forwarded-proto'] as string) ||
-      (req.secure
-        ? 'https'
-        : host.includes('localhost') || host.includes('127.0.0.1')
-          ? 'http'
-          : 'https');
+    const currentHost = host.split(':')[0].toLowerCase();
+    const allowedHosts = getAllowedProxyHosts();
+    if (currentHost) allowedHosts.add(currentHost);
+    const permitToken = req.header('x-linkpoint-capability-permit');
+
+    const authorizeProxyTarget = (candidate: URL, previousTarget?: URL) => {
+      if (
+        previousTarget &&
+        previousTarget.protocol === 'https:' &&
+        candidate.protocol !== 'https:'
+      ) {
+        throw new Error('Redirect attempted to downgrade HTTPS to HTTP');
+      }
+      const candidateHost = candidate.hostname.toLowerCase();
+      const isLoginHost = allowedHosts.has(candidateHost);
+      const isPermittedCap = permits.permits(candidate, permitToken);
+      const isSameOriginRedirect =
+        previousTarget &&
+        candidateHost === previousTarget.hostname.toLowerCase() &&
+        (candidate.protocol === previousTarget.protocol ||
+          (previousTarget.protocol === 'http:' && candidate.protocol === 'https:'));
+
+      if (isPermittedCap || isSameOriginRedirect) {
+        return;
+      }
+      if (isLoginHost) {
+        if (candidate.protocol === 'http:' && !isCleartextAllowedForLoginHost(candidateHost)) {
+          throw new Error('Only HTTPS targets are allowed for this grid');
+        }
+        return;
+      }
+      throw new Error('Target host is not allowed by this session permit');
+    };
 
     try {
       if (targetUrl) {
         target = parseSecureProxyTarget(targetUrl);
-        // Ensure local server targets always use http protocol to avoid SSL wrong version errors
-        if (target.hostname === 'localhost' || target.hostname === '127.0.0.1') {
-          target.protocol = 'http:';
-        }
-        const currentHost = host.split(':')[0].toLowerCase();
-        const allowedHosts = getAllowedProxyHosts();
-        if (currentHost) allowedHosts.add(currentHost);
-        const isLoginHost = allowedHosts.has(target.hostname.toLowerCase());
-        if (!isLoginHost && !permits.permits(target, req.header('x-linkpoint-capability-permit'))) {
-          throw new Error('Target host is not allowed by this session permit');
-        }
+        authorizeProxyTarget(target);
       }
     } catch (error: any) {
       return res.status(400).json({ error: error.message });
@@ -361,44 +381,98 @@ export async function createApp(httpServer?: http.Server) {
       forwardData = undefined;
     }
 
-    const xmlBodyStr = Buffer.isBuffer(forwardData)
-      ? forwardData.toString('utf8')
-      : typeof forwardData === 'string'
-        ? forwardData
-        : JSON.stringify(forwardData || '');
-
     if (!target) {
       return res.status(400).json({ error: 'Missing proxy target URL' });
     }
 
+    const MAX_REDIRECTS = 5;
+    const PROXY_TIMEOUT_MS = 90_000; // >30s so Second Life EventQueueGet long-polls are not aborted
+    const forwardHeaders: Record<string, string> = {
+      Accept: String(req.headers.accept || 'text/xml, application/xml'),
+    };
+    if (req.headers['content-type']) {
+      forwardHeaders['Content-Type'] = String(req.headers['content-type']);
+    } else if (forwardData !== undefined) {
+      forwardHeaders['Content-Type'] = 'text/xml';
+    }
+    if (typeof req.headers.range === 'string' && req.headers.range.trim()) {
+      forwardHeaders['Range'] = req.headers.range;
+    }
+
     try {
-      const response = await axios({
-        method: req.method,
-        url: target.toString(),
-        data: forwardData,
-        responseType: 'arraybuffer',
-        headers: {
-          Accept: String(req.headers.accept || 'text/xml, application/xml'),
-          'Content-Type': String(req.headers['content-type'] || 'text/xml'),
-        },
-        timeout: 15000,
-        maxContentLength: 50 * 1024 * 1024,
-        maxBodyLength: 50 * 1024 * 1024,
-        maxRedirects: 0,
-      });
+      let currentTarget = target;
+      let currentMethod = req.method;
+      let currentData = forwardData;
+      let response: AxiosResponse<ArrayBuffer> | null = null;
+
+      for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+        const headersForHop: Record<string, string> = { ...forwardHeaders };
+        if (currentData === undefined) {
+          delete headersForHop['Content-Type'];
+        }
+        const hopResponse = await axios<ArrayBuffer>({
+          method: currentMethod,
+          url: currentTarget.toString(),
+          data: currentData,
+          responseType: 'arraybuffer',
+          headers: headersForHop,
+          timeout: PROXY_TIMEOUT_MS,
+          maxContentLength: 50 * 1024 * 1024,
+          maxBodyLength: 50 * 1024 * 1024,
+          maxRedirects: 0,
+          validateStatus: (status) => status >= 200 && status < 400,
+        });
+        response = hopResponse;
+
+        const isRedirect =
+          hopResponse.status >= 300 &&
+          hopResponse.status < 400 &&
+          typeof hopResponse.headers.location === 'string' &&
+          hopResponse.headers.location.trim() !== '';
+        if (!isRedirect) {
+          break;
+        }
+        if (hop === MAX_REDIRECTS) {
+          throw new Error('Too many redirects');
+        }
+        const resolved = new URL(hopResponse.headers.location, currentTarget);
+        const nextTarget = parseSecureProxyTarget(resolved.toString());
+        authorizeProxyTarget(nextTarget, currentTarget);
+        currentTarget = nextTarget;
+        if (
+          hopResponse.status === 303 ||
+          ((hopResponse.status === 301 || hopResponse.status === 302) &&
+            currentMethod.toUpperCase() === 'POST')
+        ) {
+          currentMethod = 'GET';
+          currentData = undefined;
+        }
+      }
+
+      if (!response) {
+        throw new Error('No response received from upstream target');
+      }
 
       const contentType = response.headers['content-type'];
       if (contentType) {
         res.setHeader('Content-Type', contentType as string);
       }
-      const permit = extractSeedCapability(Buffer.from(response.data).toString('utf8'));
-      const token = permits.issue(permit);
+      const contentRange = response.headers['content-range'];
+      if (contentRange) {
+        res.setHeader('Content-Range', contentRange as string);
+      }
+      const acceptRanges = response.headers['accept-ranges'];
+      if (acceptRanges) {
+        res.setHeader('Accept-Ranges', acceptRanges as string);
+      }
+      const capUrls = extractCapabilityUrls(Buffer.from(response.data).toString('utf8'));
+      const token = permits.issue(capUrls);
       if (token) {
         res.setHeader('X-Linkpoint-Capability-Permit', token);
         res.setHeader('Access-Control-Expose-Headers', 'X-Linkpoint-Capability-Permit');
       }
 
-      res.send(response.data);
+      res.status(response.status).send(response.data);
     } catch (error: any) {
       // An unreachable grid is reported as exactly that. The proxy never invents
       // a login reply, so a failed connection can never look like a successful one.

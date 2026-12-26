@@ -109,6 +109,7 @@ export class AudioManager extends Utils.EventEmitter {
   private underwater = false;
   private muteTimer: ReturnType<typeof setInterval> | null = null;
   private initialised = false;
+  private unlockHandler: (() => void) | null = null;
   private objectPose: ((id: string) => SoundObjectPose | null) | null = null;
 
   constructor(
@@ -160,11 +161,14 @@ export class AudioManager extends Utils.EventEmitter {
       this.stopObject(id, true);
     });
     this.protocol.on('disconnected', () => this.stopAll());
-    const unlock = () => {
-      void this.context?.resume()?.catch((error: unknown) => this.emit('error', { error }));
-    };
-    window.addEventListener('pointerdown', unlock, { passive: true });
-    window.addEventListener('keydown', unlock);
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      const unlock = () => {
+        void this.context?.resume()?.catch((error: unknown) => this.emit('error', { error }));
+      };
+      this.unlockHandler = unlock;
+      window.addEventListener('pointerdown', unlock, { passive: true });
+      window.addEventListener('keydown', unlock);
+    }
   }
 
   // ---- settings ----------------------------------------------------------------------------------
@@ -645,6 +649,19 @@ export class AudioManager extends Utils.EventEmitter {
     this.owners.clear();
     this.epochs.clear();
     this.stopMuteTimer();
+  }
+
+  dispose() {
+    this.stopAll();
+    if (
+      this.unlockHandler &&
+      typeof window !== 'undefined' &&
+      typeof window.removeEventListener === 'function'
+    ) {
+      window.removeEventListener('pointerdown', this.unlockHandler);
+      window.removeEventListener('keydown', this.unlockHandler);
+    }
+    this.unlockHandler = null;
   }
 
   private place(live: Playing, position: Vec3) {

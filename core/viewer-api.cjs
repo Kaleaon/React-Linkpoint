@@ -85,6 +85,7 @@ const METHODS = new Set([
   'getOutfit',
   'getShape',
   'getDiagnostics',
+  'getCapabilities',
   'getSceneObjects',
   'getSceneSnapshot',
   'voiceProvision',

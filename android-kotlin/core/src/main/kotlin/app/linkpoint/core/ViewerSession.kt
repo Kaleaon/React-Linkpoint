@@ -1,6 +1,10 @@
 package app.linkpoint.core
 
 import app.linkpoint.core.env.RegionEnvironment
+import app.linkpoint.core.inventory.AisClient
+import app.linkpoint.core.inventory.HttpAisTransport
+import app.linkpoint.core.inventory.InventoryRepository
+import app.linkpoint.core.inventory.UdpInventoryDataSource
 import app.linkpoint.core.llsd.Llsd
 import app.linkpoint.core.llsd.asLlsdList
 import app.linkpoint.core.llsd.asLlsdMap
@@ -73,6 +77,9 @@ class ViewerSession(
     val parcel: StateFlow<ParcelInfo?> = _parcel
     private val _offers = MutableStateFlow<List<PendingOffer>>(emptyList())
     val offers: StateFlow<List<PendingOffer>> = _offers
+    private val _typingPeers = MutableStateFlow<Set<UUID>>(emptySet())
+    /** Residents currently typing in an instant message session with us. */
+    val typingPeers: StateFlow<Set<UUID>> = _typingPeers
     private val profileWaits = java.util.concurrent.ConcurrentHashMap<UUID, CompletableDeferred<Incoming.AvatarProperties>>()
     private val _environment = MutableStateFlow(RegionEnvironment.FALLBACK)
     /** The region's sky/water settings, or an estimated Windlight sky until the region answers. */
@@ -109,14 +116,30 @@ class ViewerSession(
     private var coarse: Incoming.CoarseLocations? = null
 
     val selfId: UUID? get() = if (::agentId.isInitialized) agentId else null
+    val currentSessionId: UUID? get() = if (::sessionId.isInitialized) sessionId else null
     val selfName: String? get() = login?.fullName
     val currentCircuit: Circuit? get() = circuit
+    @Volatile private var activeCircuitCode: Int = 0
+
+    /** Inventory write operations backed by AISv3 (`InventoryAPIv3`) with real UDP packet fallback. */
+    val inventoryRepository: InventoryRepository = InventoryRepository(
+        aisClientProvider = {
+            val caps = _capabilities.value
+            val invUrl = caps["InventoryAPIv3"]?.takeIf { it.isNotBlank() } ?: return@InventoryRepository null
+            AisClient(HttpAisTransport(http), invUrl, caps["IncrementCOFVersion"])
+        },
+        udpDataSource = UdpInventoryDataSource(
+            circuitProvider = { circuit },
+            agentIdProvider = { selfId },
+            sessionIdProvider = { currentSessionId },
+        ),
+    )
 
     suspend fun connect(result: LoginResult) {
         check(_state.value == ConnectionState.DISCONNECTED) { "Already connected" }
         _state.value = ConnectionState.CONNECTING
         _chat.value = emptyList(); _region.value = null; _balance.value = null; scene.clear(); heightmap.clear()
-        _groups.value = emptyList(); _parcel.value = null; _offers.value = emptyList()
+        _groups.value = emptyList(); _parcel.value = null; _offers.value = emptyList(); _typingPeers.value = emptySet()
         _parcelMedia.value = null; _mediaPlayback.value = MediaPlayback()
         try {
             login = result
@@ -347,11 +370,7 @@ class ViewerSession(
 
     private fun closeChildren() {
         pendingChildren.clear()
-        for (k in children.keys.toList()) children.remove(k)?.let {
-            it.job.cancel()
-            it.circuit.send(Messages.closeCircuit())
-            it.circuit.close()
-        }
+        for (k in children.keys.toList()) children.remove(k)?.let { it.job.cancel(); it.circuit.send(Messages.closeCircuit()); it.circuit.close() }
     }
 
     /** Open a circuit to a simulator and complete the handshake. Used at login, teleport and region crossing. */
@@ -364,6 +383,7 @@ class ViewerSession(
         circuitCode: Int = login!!.circuitCode,
     ) = switchLock.withLock {
         val code = circuitCode
+        activeCircuitCode = code
         val previous = circuit
         val previousJobs = circuitJobs
         // Stop listening to the old simulator and forget its region *before* the new circuit starts: the new
@@ -504,12 +524,16 @@ class ViewerSession(
             }
             "CrossedRegion" -> {
                 val rd = (e.body["RegionData"] as? List<*>)?.firstOrNull() as? Map<*, *> ?: (e.body["RegionData"] as? Map<*, *>) ?: return
+                val agentData = (e.body["AgentData"] as? List<*>)?.firstOrNull() as? Map<*, *> ?: (e.body["AgentData"] as? Map<*, *>)
                 val ip = when (val raw = rd["SimIP"]) {
                     is ByteArray -> raw.joinToString(".") { (it.toInt() and 0xFF).toString() }
                     is String -> raw
                     else -> return
                 }
                 val port = (rd["SimPort"] as? Number)?.toInt() ?: return
+                val code = (rd["CircuitCode"] as? Number)?.toInt()
+                    ?: (agentData?.get("CircuitCode") as? Number)?.toInt()
+                    ?: login!!.circuitCode
                 val posList = rd["Position"] as? List<*>
                 val pos = if (posList != null && posList.size >= 3) {
                     floatArrayOf(
@@ -518,7 +542,7 @@ class ViewerSession(
                         (posList[2] as? Number)?.toFloat() ?: 30f
                     )
                 } else null
-                try { enterSimulator(ip, port, rd["SeedCapability"]?.toString() ?: "", initialPosition = pos) } catch (ex: Exception) {
+                try { enterSimulator(ip, port, rd["SeedCapability"]?.toString() ?: "", initialPosition = pos, circuitCode = code) } catch (ex: Exception) {
                     _notices.tryEmit(ViewerNotice.Error("Crossing into the next region failed: ${ex.message}"))
                 }
             }
@@ -569,7 +593,7 @@ class ViewerSession(
             is Incoming.InstantMessage -> onInstantMessage(m)
             is Incoming.RegionHandshake -> {
                 circuit?.send(Messages.regionHandshakeReply(agentId, sessionId))
-                circuit?.send(Messages.agentThrottle(agentId, sessionId, login!!.circuitCode))
+                circuit?.send(Messages.agentThrottle(agentId, sessionId, activeCircuitCode.takeIf { it != 0 } ?: login!!.circuitCode))
                 _region.update {
                     val t = if (m.terrainStartHeights != null && m.terrainHeightRanges != null && m.terrainDetail.size == 4) TerrainInfo(m.terrainDetail, m.terrainStartHeights, m.terrainHeightRanges) else null
                     RegionInfo(m.regionName, m.simAccess, it?.handle ?: 0, it?.position, m.waterHeight, t)
@@ -670,7 +694,8 @@ class ViewerSession(
             }
             40 -> system("${m.fromName} declined your friendship offer")
             38 -> { system("${m.fromName} sent a friendship offer: $text"); _offers.update { it + PendingOffer.Friend(m.sessionId, m.fromName, text) } }
-            41, 42 -> Unit // IM_TYPING_START / IM_TYPING_STOP: typing indicators are not friendship offers
+            41 -> _typingPeers.update { it + from }
+            42 -> _typingPeers.update { it - from }
             else -> Unit // group sessions and other dialogs are not shown
         }
     }
@@ -849,6 +874,7 @@ class ViewerSession(
         circuit?.close(); circuit = null
         closeChildren()
         _nearby.value = emptyList()
+        _typingPeers.value = emptySet()
         _teleportSession.value = null
         lastTeleportRequest = null
         _state.value = ConnectionState.DISCONNECTED

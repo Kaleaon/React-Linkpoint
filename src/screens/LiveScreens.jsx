@@ -17,6 +17,7 @@ import Radar from './Radar.jsx';
 import ContactsScreen from './ContactsScreen.jsx';
 import CalendarScreen from './CalendarScreen.jsx';
 import FocusTrap from '../components/FocusTrap.jsx';
+import FocusRing from '../components/FocusRing';
 import { GROUP_POWERS, hasGroupPower } from '../linkpoint/phase2/groups.ts';
 import { CreateGroupNoticeModal } from '../components/CreateGroupNoticeModal.jsx';
 
@@ -515,41 +516,55 @@ export function FriendsScreen() {
                   marginBottom: 6,
                 }}
               >
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 10,
-                    cursor: 'pointer',
-                    flex: 1,
-                  }}
-                  onClick={() =>
-                    setSelectedFriend(selectedFriend?.id === friend.id ? null : friend)
-                  }
-                >
-                  <span
+                <FocusRing ringColor={V.pri} ringOffset={2} borderRadius={V.rs}>
+                  <button
+                    type="button"
+                    aria-expanded={selectedFriend?.id === friend.id}
                     style={{
-                      width: 9,
-                      height: 9,
-                      borderRadius: '50%',
-                      background: isOnline ? '#22c55e' : '#6b7280',
-                      boxShadow: isOnline ? '0 0 6px rgba(34, 197, 94, 0.6)' : 'none',
-                      flexShrink: 0,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 10,
+                      cursor: 'pointer',
+                      flex: 1,
+                      background: 'transparent',
+                      border: 0,
+                      padding: 0,
+                      textAlign: 'left',
+                      font: 'inherit',
+                      color: 'inherit',
                     }}
-                  />
-                  <div>
-                    <strong style={{ color: V.ink, fontSize: '13px' }}>{friend.name}</strong>
-                    <div
+                    onClick={() =>
+                      setSelectedFriend(selectedFriend?.id === friend.id ? null : friend)
+                    }
+                  >
+                    <span
+                      aria-hidden="true"
                       style={{
-                        fontSize: '11px',
-                        color: isOnline ? '#22c55e' : V.ink2,
-                        textTransform: 'capitalize',
+                        width: 9,
+                        height: 9,
+                        borderRadius: '50%',
+                        background: isOnline ? V.ok : V.ink2,
+                        boxShadow: isOnline ? `0 0 6px ${V.ok}` : 'none',
+                        flexShrink: 0,
                       }}
-                    >
-                      {friend.onlineStatus || 'offline'}
-                    </div>
-                  </div>
-                </div>
+                    />
+                    <span style={{ display: 'block' }}>
+                      <strong style={{ color: V.ink, fontSize: '13px', display: 'block' }}>
+                        {friend.name}
+                      </strong>
+                      <span
+                        style={{
+                          display: 'block',
+                          fontSize: '11px',
+                          color: isOnline ? V.ok : V.ink2,
+                          textTransform: 'capitalize',
+                        }}
+                      >
+                        {friend.onlineStatus || 'offline'}
+                      </span>
+                    </span>
+                  </button>
+                </FocusRing>
 
                 <div style={{ display: 'flex', gap: 6 }}>
                   <button
@@ -649,7 +664,9 @@ export function WorldScreen() {
   }, []);
   return (
     <div className="world-runtime">
-      <canvas id="world-canvas" aria-label="Live simulator scene" />
+      <canvas id="world-canvas" role="img" aria-label="Live simulator scene">
+        Live simulator scene
+      </canvas>
       {!app.world.region ? (
         <div className="world-overlay">Waiting for a live simulator scene</div>
       ) : null}

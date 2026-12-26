@@ -98,7 +98,21 @@ export interface DevicePack {
   desk?: boolean;
 }
 
-export type ThemeTokens = PaletteColors & LayoutScale & { font?: string; dfont?: string; priText: string };
+export type ThemeTokens = PaletteColors &
+  LayoutScale & {
+    font?: string;
+    dfont?: string;
+    priText: string;
+    focusRing: string;
+    onerr: string;
+    onok: string;
+    onwarn: string;
+    scrimBg: string;
+    scrimInk: string;
+    scrimInk2: string;
+    scrimPri: string;
+    scrimInfo: string;
+  };
 
 export const LAYOUTS: Record<string, LayoutPack> = {
   terminal: {
@@ -640,12 +654,30 @@ export function computeThemeTokens(
     s.pad = "8px";
   }
 
-  const V: ThemeTokens = { font: L.font, dfont: L.dfont, ...c, ...s, priText: c.pri };
+  const scrimBg = "rgba(0, 0, 0, 0.82)";
+  const scrimSurfaces = ["#111418", "#2E2E2E"];
+
+  const V: ThemeTokens = {
+    font: L.font,
+    dfont: L.dfont,
+    ...c,
+    ...s,
+    priText: c.pri,
+    focusRing: c.pri,
+    onerr: "#FFFFFF",
+    onok: "#FFFFFF",
+    onwarn: "#000000",
+    scrimBg,
+    scrimInk: c.ink,
+    scrimInk2: c.ink2,
+    scrimPri: c.pri,
+    scrimInfo: c.info,
+  };
 
   // WCAG 2.2 Criterion 1.4.3 & 1.4.11 contrast enforcement
   const bgSurface = V.bg || "#000000";
   const surfSurface = V.surf || bgSurface;
-  const surfaces = [bgSurface, surfSurface, V.surf2];
+  const surfaces = [bgSurface, surfSurface, V.surf2].filter(Boolean);
   const targetTokens: (keyof PaletteColors)[] = ["ink", "ink2", "sec", "sec2", "bdg", "outv", "ok", "err", "warn", "info"];
 
   for (const tok of targetTokens) {
@@ -655,9 +687,17 @@ export function computeThemeTokens(
   }
 
   V.priText = ensureContrastOnSurfaces(V.pri, surfaces);
+  V.focusRing = ensureContrastOnSurfaces(V.pri, surfaces, 3.0);
   V.onpri = inkOn(V.pri, [V.onpri]);
   V.onpriC = inkOn(V.priC, [V.onpriC]);
   V.onsec = inkOn(V.sec, [V.onsec]);
   V.onbdg = inkOn(V.bdg, [V.onbdg]);
+  V.onerr = inkOn(V.err);
+  V.onok = inkOn(V.ok);
+  V.onwarn = inkOn(V.warn);
+  V.scrimInk = ensureContrastOnSurfaces(V.ink, scrimSurfaces, 7.0);
+  V.scrimInk2 = ensureContrastOnSurfaces(V.ink2, scrimSurfaces, 4.5);
+  V.scrimPri = ensureContrastOnSurfaces(V.pri, scrimSurfaces, 4.5);
+  V.scrimInfo = ensureContrastOnSurfaces(c.info, scrimSurfaces, 4.5);
   return V;
 }
