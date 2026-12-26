@@ -94,12 +94,14 @@ const uuidToBytes = (uuidStr: string): Uint8Array => {
 };
 
 /**
- * Serializes a DeclineTeleport UDP packet according to SL protocol standards.
- * Passes the inviting agent ID and session ID in the packet payload.
+ * Serializes a TeleportCancel (Low 72 = 0xFFFF0048) UDP packet with a canonical 6-byte UDP header.
+ * Must carry only the local viewer AgentID and SessionID when canceling an active teleport,
+ * never an inviter UUID.
  */
 export function serializeDeclineTeleportPacket(
   agentId: string,
   sessionId: string,
+  sequenceNumber = 0,
 ): SerializedDeclineTeleportPacket {
   const normAgentId = String(agentId || '').trim();
   const normSessionId = String(sessionId || '').trim();
@@ -114,13 +116,19 @@ export function serializeDeclineTeleportPacket(
   const agentIdBytes = uuidToBytes(normAgentId);
   const sessionIdBytes = uuidToBytes(normSessionId);
 
-  const payload = new Uint8Array(32);
-  payload.set(agentIdBytes, 0);
-  payload.set(sessionIdBytes, 16);
+  // 6 (UDP header) + 4 (opcode 0xFFFF0048) + 16 (AgentID) + 16 (SessionID) = 42 bytes
+  const payload = new Uint8Array(42);
+  const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+  payload[0] = 0x40; // Reliable (TeleportCancel is Unencoded)
+  view.setUint32(1, sequenceNumber >>> 0, false);
+  payload[5] = 0x00;
+  view.setUint32(6, MessageIDs.TELEPORT_CANCEL, false);
+  payload.set(agentIdBytes, 10);
+  payload.set(sessionIdBytes, 26);
 
   return {
-    messageName: 'DeclineTeleport',
-    messageId: MessageIDs.DECLINE_TELEPORT ?? 0xffff0048,
+    messageName: 'TeleportCancel',
+    messageId: MessageIDs.TELEPORT_CANCEL,
     agentId: normAgentId,
     sessionId: normSessionId,
     payload,
@@ -131,15 +139,17 @@ export function serializeDeclineTeleportPacket(
 export const serializeDeclineTeleport = serializeDeclineTeleportPacket;
 
 /**
- * Serializes a GrantUserRights UDP packet according to SL protocol standards (0xFFFF0140).
- * Returns a 52-byte payload containing 16-byte AgentID, 16-byte SessionID, 16-byte TargetID,
- * and 4-byte little-endian rights bitmask.
+ * Serializes a canonical GrantUserRights UDP packet (Low 320 = 0xFFFF0140, Unencoded).
+ * Returns a 63-byte packet: 6-byte UDP header + 4-byte opcode (0xFFFF0140) +
+ * 16-byte AgentID + 16-byte SessionID + 1-byte U8 Rights count (1) +
+ * 16-byte AgentRelated (TargetID) + 4-byte little-endian S32 RelatedRights.
  */
 export function serializeGrantUserRightsPacket(
   agentId: string,
   sessionId: string,
   targetId: string,
   rightsMask: number,
+  sequenceNumber = 0,
 ): SerializedGrantUserRightsPacket {
   const normAgentId = String(agentId || '').trim();
   const normSessionId = String(sessionId || '').trim();
@@ -165,17 +175,24 @@ export function serializeGrantUserRightsPacket(
   const sessionIdBytes = uuidToBytes(normSessionId);
   const targetIdBytes = uuidToBytes(normTargetId);
 
-  const payload = new Uint8Array(52);
-  payload.set(agentIdBytes, 0);
-  payload.set(sessionIdBytes, 16);
-  payload.set(targetIdBytes, 32);
-
+  // 6 (header) + 4 (opcode 0xFFFF0140) + 16 (AgentID) + 16 (SessionID) +
+  // 1 (Rights count = 1) + 16 (AgentRelated) + 4 (RelatedRights S32 LE) = 63 bytes
+  const payload = new Uint8Array(63);
   const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
-  view.setUint32(48, validRightsMask, true);
+  payload[0] = 0x40; // Reliable (GrantUserRights is Unencoded, never Zerocoded)
+  view.setUint32(1, sequenceNumber >>> 0, false);
+  payload[5] = 0x00;
+  view.setUint32(6, MessageIDs.GRANT_USER_RIGHTS, false);
+
+  payload.set(agentIdBytes, 10);
+  payload.set(sessionIdBytes, 26);
+  payload[42] = 1; // Variable Rights block count (U8)
+  payload.set(targetIdBytes, 43);
+  view.setInt32(59, validRightsMask | 0, true);
 
   return {
     messageName: 'GrantUserRights',
-    messageId: MessageIDs.GRANT_USER_RIGHTS ?? 0xffff0140,
+    messageId: MessageIDs.GRANT_USER_RIGHTS,
     agentId: normAgentId,
     sessionId: normSessionId,
     targetId: normTargetId,
@@ -484,8 +501,8 @@ export class FriendsExtended extends Utils.EventEmitter {
         normalizedId,
         packet,
       );
-    } else if (typeof this.protocol?.sendPacket === 'function' && packet) {
-      await this.protocol.sendPacket(packet);
+    } else if (typeof this.protocol?.circuit?.sendMessage === 'function' && packet) {
+      await this.protocol.circuit.sendMessage(packet, 0x40);
     } else {
       throw new Error('Not connected to Second Life');
     }
@@ -672,8 +689,8 @@ export class FriendsExtended extends Utils.EventEmitter {
           bitmask,
           packet,
         );
-      } else if (typeof this.protocol?.sendPacket === 'function') {
-        await this.protocol.sendPacket(packet);
+      } else if (typeof this.protocol?.circuit?.sendMessage === 'function' && packet) {
+        await this.protocol.circuit.sendMessage(packet, 0x40);
       }
     } catch (error) {
       console.warn('[FriendsExtended] grantUserRights network dispatch failed:', error);
@@ -815,12 +832,12 @@ export class FriendsExtended extends Utils.EventEmitter {
   async declineTeleportLure(agentId: string, sessionId: string) {
     const packet = serializeDeclineTeleportPacket(agentId, sessionId);
 
-    if (typeof this.protocol?.sendDeclineTeleport === 'function') {
-      await this.protocol.sendDeclineTeleport(agentId, sessionId, packet);
-    } else if (typeof this.protocol?.sendPacket === 'function') {
-      await this.protocol.sendPacket(packet);
-    } else if (typeof this.protocol?.declineLure === 'function') {
+    if (typeof this.protocol?.declineLure === 'function') {
       await this.protocol.declineLure({ agentId, sessionId, packet });
+    } else if (typeof this.protocol?.sendDeclineTeleport === 'function') {
+      await this.protocol.sendDeclineTeleport(agentId, sessionId, packet);
+    } else if (typeof this.protocol?.circuit?.sendMessage === 'function') {
+      await this.protocol.circuit.sendMessage(packet, 0x40);
     }
 
     this.emit('teleport_lure_declined', { agentId, sessionId, packet });

@@ -70,182 +70,21 @@ const {
 const {
   ParcelBuyMessage,
 } = require('@caspertech/node-metaverse/dist/lib/classes/messages/ParcelBuy');
+const {
+  ParcelPropertiesUpdateMessage,
+} = require('@caspertech/node-metaverse/dist/lib/classes/messages/ParcelPropertiesUpdate');
+const {
+  GroupTitleUpdateMessage,
+} = require('@caspertech/node-metaverse/dist/lib/classes/messages/GroupTitleUpdate');
+const {
+  GrantUserRightsMessage,
+} = require('@caspertech/node-metaverse/dist/lib/classes/messages/GrantUserRights');
+const {
+  ChatFromViewerMessage,
+} = require('@caspertech/node-metaverse/dist/lib/classes/messages/ChatFromViewer');
 const { DirFindFlags } = require('@caspertech/node-metaverse/dist/lib/enums/DirFindFlags');
 
-class DirEventsQueryMessage {
-  constructor() {
-    this.name = 'DirEventsQuery';
-    this.messageFlags = 20; // MessageFlags.FrequencyLow
-    this.id = 4294901822; // 0xFFFF003E
-    this.AgentData = { AgentID: UUID.zero(), SessionID: UUID.zero() };
-    this.QueryData = {
-      QueryID: UUID.zero(),
-      SearchText: Buffer.allocUnsafe(0),
-      QueryFlags: 0,
-      Category: 0,
-      DateText: Buffer.allocUnsafe(0),
-      QueryStart: 0,
-    };
-  }
-
-  getSize() {
-    return 62 + this.QueryData.SearchText.length + this.QueryData.DateText.length;
-  }
-
-  writeToBuffer(buf, pos) {
-    const startPos = pos;
-    this.AgentData.AgentID.writeToBuffer(buf, pos);
-    pos += 16;
-    this.AgentData.SessionID.writeToBuffer(buf, pos);
-    pos += 16;
-    this.QueryData.QueryID.writeToBuffer(buf, pos);
-    pos += 16;
-
-    buf.writeUInt8(this.QueryData.SearchText.length, pos++);
-    this.QueryData.SearchText.copy(buf, pos);
-    pos += this.QueryData.SearchText.length;
-
-    buf.writeUInt32LE(this.QueryData.QueryFlags, pos);
-    pos += 4;
-    buf.writeUInt32LE(this.QueryData.Category, pos);
-    pos += 4;
-
-    buf.writeUInt8(this.QueryData.DateText.length, pos++);
-    this.QueryData.DateText.copy(buf, pos);
-    pos += this.QueryData.DateText.length;
-
-    buf.writeInt32LE(this.QueryData.QueryStart, pos);
-    pos += 4;
-
-    return pos - startPos;
-  }
-}
-
-class ParcelPropertiesUpdateMessage {
-  constructor() {
-    this.name = 'ParcelPropertiesUpdate';
-    this.messageFlags = 20; // MessageFlags.Zerocoded | MessageFlags.FrequencyLow
-    this.id = 0xffff0100 >>> 0; // 4294902016 (Low-frequency message ID 0xFFFF0100)
-    this.AgentData = {
-      AgentID: UUID.zero(),
-      SessionID: UUID.zero(),
-    };
-    this.ParcelData = {
-      LocalID: 0,
-      ParcelFlags: 0,
-      AuthBuyerID: UUID.zero(),
-      SnapshotID: UUID.zero(),
-      UserLocation: [0, 0, 0],
-      UserLookAt: [0, 0, 0],
-      Category: 0,
-      Name: Buffer.alloc(0),
-      Desc: Buffer.alloc(0),
-      MusicURL: Buffer.alloc(0),
-      MediaURL: Buffer.alloc(0),
-      MediaID: UUID.zero(),
-      MediaAutoScale: 0,
-      GroupID: UUID.zero(),
-      PassPrice: 0,
-      PassHours: 0,
-      DirectoryFee: 0,
-      LandingType: 0,
-    };
-  }
-
-  getSize() {
-    return (
-      32 + // AgentData (AgentID: 16, SessionID: 16)
-      4 + // LocalID
-      4 + // ParcelFlags
-      16 + // AuthBuyerID
-      16 + // SnapshotID
-      12 + // UserLocation (3x float)
-      12 + // UserLookAt (3x float)
-      1 + // Category
-      1 +
-      this.ParcelData.Name.length +
-      2 +
-      this.ParcelData.Desc.length +
-      1 +
-      this.ParcelData.MusicURL.length +
-      1 +
-      this.ParcelData.MediaURL.length +
-      16 + // MediaID
-      1 + // MediaAutoScale
-      16 + // GroupID
-      4 + // PassPrice
-      4 + // PassHours
-      4 + // DirectoryFee
-      1 // LandingType
-    );
-  }
-
-  writeToBuffer(buf, pos) {
-    const startPos = pos;
-    this.AgentData.AgentID.writeToBuffer(buf, pos);
-    pos += 16;
-    this.AgentData.SessionID.writeToBuffer(buf, pos);
-    pos += 16;
-    buf.writeInt32LE(this.ParcelData.LocalID, pos);
-    pos += 4;
-    buf.writeUInt32LE(this.ParcelData.ParcelFlags, pos);
-    pos += 4;
-    this.ParcelData.AuthBuyerID.writeToBuffer(buf, pos);
-    pos += 16;
-    this.ParcelData.SnapshotID.writeToBuffer(buf, pos);
-    pos += 16;
-
-    const loc = this.ParcelData.UserLocation;
-    buf.writeFloatLE(Array.isArray(loc) ? loc[0] || 0 : loc.x || 0, pos);
-    pos += 4;
-    buf.writeFloatLE(Array.isArray(loc) ? loc[1] || 0 : loc.y || 0, pos);
-    pos += 4;
-    buf.writeFloatLE(Array.isArray(loc) ? loc[2] || 0 : loc.z || 0, pos);
-    pos += 4;
-
-    const look = this.ParcelData.UserLookAt;
-    buf.writeFloatLE(Array.isArray(look) ? look[0] || 0 : look.x || 0, pos);
-    pos += 4;
-    buf.writeFloatLE(Array.isArray(look) ? look[1] || 0 : look.y || 0, pos);
-    pos += 4;
-    buf.writeFloatLE(Array.isArray(look) ? look[2] || 0 : look.z || 0, pos);
-    pos += 4;
-
-    buf.writeUInt8(this.ParcelData.Category, pos++);
-
-    buf.writeUInt8(this.ParcelData.Name.length, pos++);
-    this.ParcelData.Name.copy(buf, pos);
-    pos += this.ParcelData.Name.length;
-
-    buf.writeUInt16LE(this.ParcelData.Desc.length, pos);
-    pos += 2;
-    this.ParcelData.Desc.copy(buf, pos);
-    pos += this.ParcelData.Desc.length;
-
-    buf.writeUInt8(this.ParcelData.MusicURL.length, pos++);
-    this.ParcelData.MusicURL.copy(buf, pos);
-    pos += this.ParcelData.MusicURL.length;
-
-    buf.writeUInt8(this.ParcelData.MediaURL.length, pos++);
-    this.ParcelData.MediaURL.copy(buf, pos);
-    pos += this.ParcelData.MediaURL.length;
-
-    this.ParcelData.MediaID.writeToBuffer(buf, pos);
-    pos += 16;
-    buf.writeUInt8(this.ParcelData.MediaAutoScale, pos++);
-    this.ParcelData.GroupID.writeToBuffer(buf, pos);
-    pos += 16;
-    buf.writeInt32LE(this.ParcelData.PassPrice, pos);
-    pos += 4;
-    buf.writeFloatLE(this.ParcelData.PassHours, pos);
-    pos += 4;
-    buf.writeInt32LE(this.ParcelData.DirectoryFee, pos);
-    pos += 4;
-    buf.writeUInt8(this.ParcelData.LandingType, pos++);
-
-    return pos - startPos;
-  }
-}
+const TYPING_ANIM_UUID = 'c541c47f-e0c0-058b-ad1a-d6ae3a4584d9';
 
 class ActivateGesturesMessage {
   constructor() {
@@ -393,22 +232,35 @@ class DeactivateGesturesMessage {
 function sanitizeParcelProperties(params = {}) {
   const localId = Number(params.localId ?? params.LocalID ?? 0) | 0;
   const flags =
-    Number(params.parcelFlags ?? params.flags ?? params.Flags ?? params.ParcelFlags ?? 0) >>> 0;
-  const name = String(params.name ?? params.Name ?? '')
-    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
-    .trim()
-    .slice(0, 255);
-  const desc = String(params.desc ?? params.description ?? params.Desc ?? '')
-    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
-    .slice(0, 65535);
-  const musicUrl = String(params.musicUrl ?? params.MusicURL ?? '')
-    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
-    .trim()
-    .slice(0, 255);
-  const mediaUrl = String(params.mediaUrl ?? params.MediaURL ?? '')
-    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
-    .trim()
-    .slice(0, 255);
+    Number(params.flags ?? params.Flags ?? params.parcelFlags ?? params.ParcelFlags ?? 0) >>> 0;
+  const parcelFlags =
+    Number(params.parcelFlags ?? params.ParcelFlags ?? params.flags ?? params.Flags ?? 0) >>> 0;
+  const salePrice = Number(params.salePrice ?? params.SalePrice ?? 0) | 0;
+  const name = truncateUtf8Bytes(
+    String(params.name ?? params.Name ?? '')
+      .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
+      .trim(),
+    254,
+  );
+  const desc = truncateUtf8Bytes(
+    String(params.desc ?? params.description ?? params.Desc ?? '').replace(
+      /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g,
+      '',
+    ),
+    254,
+  );
+  const musicUrl = truncateUtf8Bytes(
+    String(params.musicUrl ?? params.MusicURL ?? '')
+      .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
+      .trim(),
+    254,
+  );
+  const mediaUrl = truncateUtf8Bytes(
+    String(params.mediaUrl ?? params.MediaURL ?? '')
+      .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
+      .trim(),
+    254,
+  );
   const sanitizeUUIDStr = (id) => {
     if (!id) return '00000000-0000-0000-0000-000000000000';
     const str = String(id).trim();
@@ -435,8 +287,9 @@ function sanitizeParcelProperties(params = {}) {
 
   return {
     localId,
-    parcelFlags: flags,
+    parcelFlags,
     flags,
+    salePrice,
     name,
     desc,
     description: desc,
@@ -722,45 +575,6 @@ class TerminateFriendshipMessage {
       OtherID: new UUID(buf, pos + 32),
     };
     return 48;
-  }
-}
-
-class AgentSetGroupTitleMessage {
-  constructor() {
-    this.name = 'AgentSetGroupTitle';
-    this.messageFlags = MessageFlags.Zerocoded | MessageFlags.FrequencyLow;
-    this.id = Message.AgentSetGroupTitle || 4294902178;
-    this.AgentData = {
-      AgentID: UUID.zero(),
-      SessionID: UUID.zero(),
-      GroupID: UUID.zero(),
-      RoleID: UUID.zero(),
-    };
-  }
-  getSize() {
-    return 64;
-  }
-  writeToBuffer(buf, pos) {
-    const startPos = pos;
-    this.AgentData.AgentID.writeToBuffer(buf, pos);
-    pos += 16;
-    this.AgentData.SessionID.writeToBuffer(buf, pos);
-    pos += 16;
-    this.AgentData.GroupID.writeToBuffer(buf, pos);
-    pos += 16;
-    this.AgentData.RoleID.writeToBuffer(buf, pos);
-    pos += 16;
-    return pos - startPos;
-  }
-  readFromBuffer(buf, pos) {
-    const startPos = pos;
-    this.AgentData = {
-      AgentID: new UUID(buf, pos),
-      SessionID: new UUID(buf, pos + 16),
-      GroupID: new UUID(buf, pos + 32),
-      RoleID: new UUID(buf, pos + 48),
-    };
-    return 64;
   }
 }
 
@@ -2050,24 +1864,40 @@ class ViewerSession {
 
     if (circuit?.sendMessage && agentId) {
       try {
-        const {
-          AgentTypingMessage,
-        } = require('@caspertech/node-metaverse/dist/lib/classes/messages/AgentTyping');
-        const msg = new AgentTypingMessage();
-        msg.AgentData = {
-          AgentID: typeof agentId === 'string' ? new UUID(agentId) : agentId,
-          SessionID: circuit.sessionID
-            ? typeof circuit.sessionID === 'string'
-              ? new UUID(circuit.sessionID)
-              : circuit.sessionID
-            : UUID.zero(),
+        const agentUuid = typeof agentId === 'string' ? new UUID(agentId) : agentId;
+        const sessionUuid = circuit.sessionID
+          ? typeof circuit.sessionID === 'string'
+            ? new UUID(circuit.sessionID)
+            : circuit.sessionID
+          : UUID.zero();
+
+        const chatMsg = new ChatFromViewerMessage();
+        chatMsg.AgentData = {
+          AgentID: agentUuid,
+          SessionID: sessionUuid,
         };
-        msg.Data = {
-          Typing: isTyping,
+        chatMsg.ChatData = {
+          Message: Buffer.alloc(0),
+          Type: isTyping ? 4 : 5, // CHAT_TYPE_START (4) / CHAT_TYPE_STOP (5)
+          Channel: 0,
         };
-        circuit.sendMessage(msg, PacketFlags.Reliable);
+        circuit.sendMessage(chatMsg, PacketFlags.Reliable);
+
+        const animMsg = new AgentAnimationMessage();
+        animMsg.AgentData = {
+          AgentID: agentUuid,
+          SessionID: sessionUuid,
+        };
+        animMsg.AnimationList = [
+          {
+            AnimID: new UUID(TYPING_ANIM_UUID),
+            StartAnim: isTyping,
+          },
+        ];
+        animMsg.PhysicalAvatarEventList = [];
+        circuit.sendMessage(animMsg, PacketFlags.Reliable);
       } catch (err) {
-        console.warn('[ViewerSession] AgentTyping packet dispatch warning:', err);
+        console.warn('[ViewerSession] Spatial typing packet dispatch warning:', err);
       }
     }
 
@@ -2191,10 +2021,7 @@ class ViewerSession {
       'Session ID',
     );
 
-    const hasSendMessage = typeof circuit.sendMessage === 'function';
-    const hasBotSendPacket = typeof bot.sendPacket === 'function';
-    const hasCircuitSendPacket = typeof circuit.sendPacket === 'function';
-    if (!hasSendMessage && !hasBotSendPacket && !hasCircuitSendPacket) {
+    if (typeof circuit.sendMessage !== 'function') {
       throw new Error('Simulator circuit is offline');
     }
 
@@ -2207,13 +2034,7 @@ class ViewerSession {
       OtherID: new UUID(targetId),
     };
 
-    if (hasSendMessage) {
-      circuit.sendMessage(msg, PacketFlags.Reliable);
-    } else if (hasBotSendPacket) {
-      bot.sendPacket('TerminateFriendship', msg, PacketFlags.Reliable);
-    } else if (hasCircuitSendPacket) {
-      circuit.sendPacket('TerminateFriendship', msg, PacketFlags.Reliable);
-    }
+    circuit.sendMessage(msg, PacketFlags.Reliable);
 
     const lowerTarget = targetId.toLowerCase();
     this.friendPresence.delete(lowerTarget);
@@ -2377,12 +2198,12 @@ class ViewerSession {
       this.activeGroupId = ZERO_UUID;
       this.activeRoleId = ZERO_UUID;
 
-      const titleMsg = new AgentSetGroupTitleMessage();
+      const titleMsg = new GroupTitleUpdateMessage();
       titleMsg.AgentData = {
         AgentID: new UUID(agentUUIDStr),
         SessionID: new UUID(sessionUUIDStr),
         GroupID: new UUID(ZERO_UUID),
-        RoleID: new UUID(ZERO_UUID),
+        TitleRoleID: new UUID(ZERO_UUID),
       };
       circuit.sendMessage(titleMsg, PacketFlags.Reliable);
 
@@ -2513,22 +2334,23 @@ class ViewerSession {
             rightsMask,
           };
 
-    if (bot && typeof bot.sendPacket === 'function') {
-      bot.sendPacket('GrantUserRights', packet);
+    const ZERO_UUID = '00000000-0000-0000-0000-000000000000';
+    const msg = new GrantUserRightsMessage();
+    msg.AgentData = {
+      AgentID: new UUID(agentId || ZERO_UUID),
+      SessionID: new UUID(sessionId || ZERO_UUID),
+    };
+    msg.Rights = [
+      {
+        AgentRelated: new UUID(String(targetId)),
+        RelatedRights: rightsMask | 0,
+      },
+    ];
+
+    if (!circuit || typeof circuit.sendMessage !== 'function') {
+      throw new Error('Simulator circuit is offline');
     }
-    if (
-      circuit &&
-      typeof circuit.sendPacket === 'function' &&
-      circuit.sendPacket !== bot?.sendPacket
-    ) {
-      circuit.sendPacket('GrantUserRights', packet);
-    } else if (
-      bot?.circuit &&
-      typeof bot.circuit.sendPacket === 'function' &&
-      bot.circuit.sendPacket !== bot?.sendPacket
-    ) {
-      bot.circuit.sendPacket('GrantUserRights', packet);
-    }
+    circuit.sendMessage(msg, PacketFlags.Reliable);
 
     return { success: true, targetId, rightsMask, packet };
   }
@@ -2971,12 +2793,12 @@ class ViewerSession {
           this.identity.agentId || this.bot.agent?.agentID?.toString() || ZERO_UUID;
         const sessionUUIDStr = circuit.sessionID?.toString() || ZERO_UUID;
 
-        const msg = new AgentSetGroupTitleMessage();
+        const msg = new GroupTitleUpdateMessage();
         msg.AgentData = {
           AgentID: new UUID(agentUUIDStr),
           SessionID: new UUID(sessionUUIDStr),
           GroupID: new UUID(targetGroupId),
-          RoleID: new UUID(targetRoleId),
+          TitleRoleID: new UUID(targetRoleId),
         };
         circuit.sendMessage(msg, PacketFlags.Reliable);
 
@@ -4765,8 +4587,8 @@ class ViewerSession {
       Type: AssetType.Landmark ?? 3,
       InvType: InventoryType?.Landmark ?? 3,
       WearableType: 0,
-      Name: Buffer.from(cleanName, 'utf8'),
-      Description: Buffer.from(cleanDescription, 'utf8'),
+      Name: Buffer.from(`${truncateUtf8Bytes(cleanName, 254)}\0`, 'utf8'),
+      Description: Buffer.from(`${truncateUtf8Bytes(cleanDescription, 254)}\0`, 'utf8'),
     };
 
     const udpTimeoutMs = typeof params.udpTimeout === 'number' ? params.udpTimeout : 3000;
@@ -5046,7 +4868,7 @@ class ViewerSession {
       }
       return { results, hasMore: results.length >= 100 };
     } else if (category === 'events') {
-      const msg = new DirEventsQueryMessage();
+      const msg = new DirFindQueryMessage();
       msg.AgentData = {
         AgentID: this.bot.agent.agentID,
         SessionID: circuit.sessionID,
@@ -5054,13 +4876,16 @@ class ViewerSession {
       const queryID = UUID.random();
       const sanitizedQuery = sanitizeQueryString(query);
       const categoryFilter = Number(params.categoryFilter) || 0;
-      const timeFilter = String(params.timeFilter || 'u');
+      const timeFilter = String(params.timeFilter || 'u').trim() || 'u';
+      const queryText = truncateUtf8Bytes(`${timeFilter}|${categoryFilter}|${sanitizedQuery}`, 254);
       msg.QueryData = {
         QueryID: queryID,
-        SearchText: Utils.StringToBuffer(sanitizedQuery).subarray(0, 255),
-        QueryFlags: DirFindFlags.IncludePG | DirFindFlags.IncludeMature | DirFindFlags.IncludeAdult,
-        Category: categoryFilter,
-        DateText: Utils.StringToBuffer(timeFilter).subarray(0, 255),
+        QueryText: Buffer.from(`${queryText}\0`, 'utf8'),
+        QueryFlags:
+          (DirFindFlags.DateEvents ?? 32) |
+          DirFindFlags.IncludePG |
+          DirFindFlags.IncludeMature |
+          DirFindFlags.IncludeAdult,
         QueryStart: start,
       };
       circuit.sendMessage(msg, PacketFlags.Reliable);
@@ -5327,24 +5152,27 @@ class ViewerSession {
           ? circuit.sessionID
           : new UUID(String(circuit.sessionID || '00000000-0000-0000-0000-000000000000')),
     };
+    const [locX = 0, locY = 0, locZ = 0] = sanitized.userLocation;
+    const [lookX = 0, lookY = 0, lookZ = 0] = sanitized.userLookAt;
     msg.ParcelData = {
       LocalID: sanitized.localId,
+      Flags: sanitized.flags,
       ParcelFlags: sanitized.parcelFlags,
-      AuthBuyerID: new UUID(sanitized.authBuyerId),
-      SnapshotID: new UUID(sanitized.snapshotId),
-      UserLocation: sanitized.userLocation,
-      UserLookAt: sanitized.userLookAt,
-      Category: sanitized.category,
-      Name: Buffer.from(sanitized.name, 'utf8'),
-      Desc: Buffer.from(sanitized.desc, 'utf8'),
-      MusicURL: Buffer.from(sanitized.musicUrl, 'utf8'),
-      MediaURL: Buffer.from(sanitized.mediaUrl, 'utf8'),
+      SalePrice: sanitized.salePrice,
+      Name: Buffer.from(`${sanitized.name}\0`, 'utf8'),
+      Desc: Buffer.from(`${sanitized.desc}\0`, 'utf8'),
+      MusicURL: Buffer.from(`${sanitized.musicUrl}\0`, 'utf8'),
+      MediaURL: Buffer.from(`${sanitized.mediaUrl}\0`, 'utf8'),
       MediaID: new UUID(sanitized.mediaId),
       MediaAutoScale: sanitized.mediaAutoScale,
       GroupID: new UUID(sanitized.groupId),
       PassPrice: sanitized.passPrice,
       PassHours: sanitized.passHours,
-      DirectoryFee: sanitized.directoryFee,
+      Category: sanitized.category,
+      AuthBuyerID: new UUID(sanitized.authBuyerId),
+      SnapshotID: new UUID(sanitized.snapshotId),
+      UserLocation: new Vector3([locX, locY, locZ]),
+      UserLookAt: new Vector3([lookX, lookY, lookZ]),
       LandingType: sanitized.landingType,
     };
 
@@ -5353,7 +5181,7 @@ class ViewerSession {
     return {
       success: true,
       transport: 'udp',
-      messageId: '0xFFFF0100',
+      messageId: '0xFFFF00C6',
       parcel: sanitized,
     };
   }
@@ -5405,11 +5233,10 @@ class ViewerSession {
       timestamp: Date.now(),
     });
 
-    if (typeof circuit.sendMessage === 'function') {
-      circuit.sendMessage(msg, PacketFlags.Reliable);
-    } else if (typeof this.bot.sendPacket === 'function') {
-      this.bot.sendPacket('ParcelBuy', msg);
+    if (typeof circuit.sendMessage !== 'function') {
+      throw new Error('Simulator circuit is offline');
     }
+    circuit.sendMessage(msg, PacketFlags.Reliable);
 
     return {
       success: true,
@@ -5442,6 +5269,8 @@ module.exports = {
   serializeTerrainMaterials,
   PCode,
   ParcelPropertiesUpdateMessage,
+  GroupTitleUpdateMessage,
+  GrantUserRightsMessage,
   CreateInventoryItemMessage,
   ActivateGesturesMessage,
   DeactivateGesturesMessage,

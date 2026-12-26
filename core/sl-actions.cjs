@@ -343,7 +343,12 @@ function resolveMessages(lib) {
       }
     },
   );
-  const PacketFlags = loaded?.PacketFlags || { Reliable: 1, Resent: 2, Zerocoded: 4 };
+  const PacketFlags = loaded?.PacketFlags || {
+    Ack: 0x10,
+    Resent: 0x20,
+    Reliable: 0x40,
+    Zerocoded: 0x80,
+  };
   const PCode = loaded?.PCode || { Prim: 9, Avatar: 47 };
   const PrimFlags = loaded?.PrimFlags || { CreateSelected: 2 };
   const DeRezDestination = loaded?.DeRezDestination || { AgentInventoryTake: 4 };
@@ -513,7 +518,7 @@ async function addObject(bot, params = {}, lib) {
     State: params.state !== undefined ? finite(params.state, 'state') : 0,
   };
 
-  circuit.sendMessage(msg, PacketFlags?.Reliable ?? 1);
+  circuit.sendMessage(msg, PacketFlags?.Reliable ?? 0x40);
   return {
     created: true,
     shape: shapeName,
@@ -556,7 +561,7 @@ async function linkObjects(bot, params = {}, lib) {
   };
   msg.ObjectData = ids.map((localId) => ({ ObjectLocalID: localId }));
 
-  circuit.sendMessage(msg, PacketFlags?.Reliable ?? 1);
+  circuit.sendMessage(msg, PacketFlags?.Reliable ?? 0x40);
 
   const rootLocalId = ids[ids.length - 1];
   const childLocalIds = ids.slice(0, -1);
@@ -599,7 +604,7 @@ async function delinkObjects(bot, params = {}, lib) {
   };
   msg.ObjectData = ids.map((localId) => ({ ObjectLocalID: localId }));
 
-  circuit.sendMessage(msg, PacketFlags?.Reliable ?? 1);
+  circuit.sendMessage(msg, PacketFlags?.Reliable ?? 0x40);
 
   return {
     delinked: true,
@@ -684,7 +689,7 @@ async function updatePrimParams(bot, params = {}, lib) {
       params.profileHollow !== undefined ? finite(params.profileHollow, 'profileHollow') : 0,
   }));
 
-  circuit.sendMessage(msg, PacketFlags?.Reliable ?? 1);
+  circuit.sendMessage(msg, PacketFlags?.Reliable ?? 0x40);
 
   return {
     updated: true,
@@ -747,7 +752,7 @@ async function deleteObject(bot, params = {}, lib) {
   };
   msg.ObjectData = targets.map((id) => ({ ObjectLocalID: id }));
 
-  circuit.sendMessage(msg, PacketFlags?.Reliable ?? 1);
+  circuit.sendMessage(msg, PacketFlags?.Reliable ?? 0x40);
 
   return {
     deleted: true,
@@ -1336,8 +1341,9 @@ async function commitObjectTransaction(bot, params = {}, lib) {
 
   // If circuit exists, send messages
   if (circuit && typeof circuit.sendMessage === 'function') {
+    const reliableFlag = resolveMessages(lib).PacketFlags?.Reliable ?? 0x40;
     for (const msg of messagesToSend) {
-      circuit.sendMessage(msg, 1);
+      circuit.sendMessage(msg, reliableFlag);
     }
   }
 

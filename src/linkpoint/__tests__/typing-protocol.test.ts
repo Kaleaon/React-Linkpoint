@@ -1,62 +1,78 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { AgentTypingMessage } from '@caspertech/node-metaverse/dist/lib/classes/messages/AgentTyping';
+import { ChatFromViewerMessage } from '@caspertech/node-metaverse/dist/lib/classes/messages/ChatFromViewer';
+import { AgentAnimationMessage } from '@caspertech/node-metaverse/dist/lib/classes/messages/AgentAnimation';
+import { UUID } from '@caspertech/node-metaverse';
 import { Message } from '@caspertech/node-metaverse/dist/lib/enums/Message';
 import { ChatProtocolAdapter } from '../chat-protocol-adapter';
 import { ChatManager } from '../chat';
 import { WorldViewer } from '../world';
 import { ChatType } from '../sl-message-types';
 
+const TYPING_ANIM_UUID = 'c541c47f-e0c0-058b-ad1a-d6ae3a4584d9';
+
 describe('Typing Protocol Parity Suite', () => {
-  describe('AgentTyping UDP Packet Serialization & Deserialization', () => {
-    it('registers AgentTyping message ID correctly as 4294901782 (0xffff0016)', () => {
-      const msg = new AgentTypingMessage();
-      expect(msg.id).toBe(Message.AgentTyping);
-      expect(msg.id).toBe(4294901782);
+  describe('Canonical Spatial Typing Packets (ChatFromViewer + AgentAnimation)', () => {
+    it('uses canonical ChatFromViewer (Low 80) and AgentAnimation (High 5) message IDs', () => {
+      const chatMsg = new ChatFromViewerMessage();
+      const animMsg = new AgentAnimationMessage();
+      expect(chatMsg.id).toBe(Message.ChatFromViewer);
+      expect(chatMsg.id).toBe(0xffff0050);
+      expect(animMsg.id).toBe(Message.AgentAnimation);
+      expect(animMsg.id).toBe(5);
     });
 
-    it('serializes and deserializes AgentTyping UDP packet buffer (33 bytes)', () => {
-      const msg = new AgentTypingMessage();
+    it('serializes and deserializes ChatFromViewer typing START (4) and STOP (5)', () => {
       const agentId = '11223344-5566-7788-9900-aabbccddeeff';
       const sessionId = 'aabbccdd-eeff-1122-3344-556677889900';
 
-      msg.AgentData = {
-        AgentID: agentId,
-        SessionID: sessionId,
-      };
-      msg.Data = {
-        Typing: true,
-      };
+      for (const chatType of [ChatType.START, ChatType.STOP]) {
+        const msg = new ChatFromViewerMessage();
+        msg.AgentData = {
+          AgentID: new UUID(agentId),
+          SessionID: new UUID(sessionId),
+        };
+        msg.ChatData = {
+          Message: Buffer.alloc(0),
+          Type: chatType,
+          Channel: 0,
+        };
 
-      const buffer = Buffer.alloc(100);
-      const writtenBytes = msg.writeToBuffer(buffer, 0);
+        const buffer = Buffer.alloc(msg.getSize());
+        const writtenBytes = msg.writeToBuffer(buffer, 0);
+        expect(writtenBytes).toBe(msg.getSize());
 
-      expect(writtenBytes).toBe(33);
-
-      const readMsg = new AgentTypingMessage();
-      readMsg.readFromBuffer(buffer, 0);
-
-      expect(readMsg.AgentData.AgentID.toString().toLowerCase()).toBe(agentId.toLowerCase());
-      expect(readMsg.AgentData.SessionID.toString().toLowerCase()).toBe(sessionId.toLowerCase());
-      expect(readMsg.Data.Typing).toBe(true);
+        const readMsg = new ChatFromViewerMessage();
+        readMsg.readFromBuffer(buffer, 0);
+        expect(readMsg.AgentData.AgentID.toString().toLowerCase()).toBe(agentId);
+        expect(readMsg.AgentData.SessionID.toString().toLowerCase()).toBe(sessionId);
+        expect(readMsg.ChatData.Type).toBe(chatType);
+        expect(readMsg.ChatData.Channel).toBe(0);
+      }
     });
 
-    it('handles false typing state (TYPING_STOP)', () => {
-      const msg = new AgentTypingMessage();
+    it('serializes and deserializes AgentAnimation with canonical typing animation UUID', () => {
+      const msg = new AgentAnimationMessage();
       msg.AgentData = {
-        AgentID: '00000000-0000-0000-0000-000000000001',
-        SessionID: '00000000-0000-0000-0000-000000000002',
+        AgentID: new UUID('00000000-0000-0000-0000-000000000001'),
+        SessionID: new UUID('00000000-0000-0000-0000-000000000002'),
       };
-      msg.Data = {
-        Typing: false,
-      };
+      msg.AnimationList = [
+        {
+          AnimID: new UUID(TYPING_ANIM_UUID),
+          StartAnim: true,
+        },
+      ];
+      msg.PhysicalAvatarEventList = [];
 
-      const buffer = Buffer.alloc(33);
+      const buffer = Buffer.alloc(msg.getSize());
       msg.writeToBuffer(buffer, 0);
 
-      const readMsg = new AgentTypingMessage();
+      const readMsg = new AgentAnimationMessage();
       readMsg.readFromBuffer(buffer, 0);
 
-      expect(readMsg.Data.Typing).toBe(false);
+      expect(readMsg.AnimationList).toHaveLength(1);
+      expect(readMsg.AnimationList[0].AnimID.toString().toLowerCase()).toBe(TYPING_ANIM_UUID);
+      expect(readMsg.AnimationList[0].StartAnim).toBe(true);
     });
   });
 

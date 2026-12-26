@@ -33,6 +33,148 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+interface CanonicalUdpMessageEntry {
+  name: string;
+  wire_id: number;
+  trust: 'NotTrusted' | 'Trusted';
+  encoding: 'Zerocoded' | 'Unencoded';
+  udp_blacklisted: boolean;
+  viewer_outbound_eligible: boolean;
+}
+
+export interface UdpPacketValidationResult {
+  valid: boolean;
+  wireId?: number;
+  name?: string;
+  reason?: string;
+}
+
+let cachedCanonicalUdpMessages: Map<number, CanonicalUdpMessageEntry> | null = null;
+
+function getCanonicalUdpMessages(): Map<number, CanonicalUdpMessageEntry> {
+  if (cachedCanonicalUdpMessages) return cachedCanonicalUdpMessages;
+  const candidatePaths = [
+    path.resolve(__dirname, 'test-vectors/protocol/master_message_template_vectors.json'),
+    path.resolve(process.cwd(), 'test-vectors/protocol/master_message_template_vectors.json'),
+  ];
+  const vectorsPath = candidatePaths.find((p) => fs.existsSync(p));
+  if (!vectorsPath) {
+    throw new Error('master_message_template_vectors.json not found for UDP proxy validation');
+  }
+  const doc = JSON.parse(fs.readFileSync(vectorsPath, 'utf8')) as {
+    messages: CanonicalUdpMessageEntry[];
+  };
+  const map = new Map<number, CanonicalUdpMessageEntry>();
+  for (const entry of doc.messages) {
+    map.set(entry.wire_id >>> 0, entry);
+  }
+  cachedCanonicalUdpMessages = map;
+  return map;
+}
+
+/**
+ * Validates an outbound Second Life UDP packet before forwarding via /api/udp-proxy.
+ * Enforces the 6-byte LLUDP header, valid packet flags, zero-coded prefix decoding,
+ * encoding compatibility (no Zerocoded flag on Unencoded messages), and the canonical
+ * viewer-outbound opcode allowlist from master_message_template_vectors.json.
+ */
+export function validateOutboundUdpPacket(
+  datagram: Buffer | Uint8Array,
+): UdpPacketValidationResult {
+  if (!datagram || datagram.length < 7) {
+    return { valid: false, reason: 'UDP packet shorter than minimum 7 bytes (6-byte header + ID)' };
+  }
+
+  const flags = datagram[0];
+  if ((flags & 0x0f) !== 0) {
+    return {
+      valid: false,
+      reason: `Invalid UDP header flags 0x${flags.toString(16).padStart(2, '0')}`,
+    };
+  }
+
+  const extraHeaderLen = datagram[5];
+  const bodyOffset = 6 + extraHeaderLen;
+  if (bodyOffset >= datagram.length) {
+    return {
+      valid: false,
+      reason: `UDP extra header length (${extraHeaderLen}) exceeds packet length (${datagram.length})`,
+    };
+  }
+
+  const zerocoded = (flags & 0x80) !== 0;
+  const idBytes: number[] = [];
+  if (zerocoded) {
+    let i = bodyOffset;
+    while (i < datagram.length && idBytes.length < 4) {
+      const b = datagram[i++];
+      if (b === 0x00) {
+        if (i >= datagram.length) {
+          return { valid: false, reason: 'Truncated zero-coded run in UDP packet header' };
+        }
+        const runLen = datagram[i++];
+        if (runLen === 0) {
+          return { valid: false, reason: 'Invalid zero-coded run length 0 in UDP packet' };
+        }
+        for (let k = 0; k < runLen && idBytes.length < 4; k++) {
+          idBytes.push(0);
+        }
+      } else {
+        idBytes.push(b);
+      }
+    }
+  } else {
+    for (let i = bodyOffset; i < datagram.length && idBytes.length < 4; i++) {
+      idBytes.push(datagram[i]);
+    }
+  }
+
+  if (idBytes.length === 0) {
+    return { valid: false, reason: 'Missing UDP message ID bytes' };
+  }
+
+  let wireId: number;
+  if (idBytes[0] !== 0xff) {
+    wireId = idBytes[0] >>> 0;
+  } else if (idBytes.length >= 2 && idBytes[1] !== 0xff) {
+    wireId = (0xff00 | idBytes[1]) >>> 0;
+  } else if (idBytes.length >= 4) {
+    wireId = (0xffff0000 | (idBytes[2] << 8) | idBytes[3]) >>> 0;
+  } else {
+    return { valid: false, reason: 'Truncated multi-byte UDP message ID' };
+  }
+
+  const allowlist = getCanonicalUdpMessages();
+  const entry = allowlist.get(wireId);
+  if (!entry) {
+    return {
+      valid: false,
+      wireId,
+      reason: `Untracked or non-canonical UDP opcode 0x${wireId.toString(16).toUpperCase()}`,
+    };
+  }
+
+  if (!entry.viewer_outbound_eligible || entry.trust !== 'NotTrusted' || entry.udp_blacklisted) {
+    return {
+      valid: false,
+      wireId,
+      name: entry.name,
+      reason: `Disallowed outbound UDP opcode 0x${wireId.toString(16).toUpperCase()} (${entry.name})`,
+    };
+  }
+
+  if (zerocoded && entry.encoding === 'Unencoded') {
+    return {
+      valid: false,
+      wireId,
+      name: entry.name,
+      reason: `Zerocoded flag (0x80) is forbidden on Unencoded message ${entry.name}`,
+    };
+  }
+
+  return { valid: true, wireId, name: entry.name };
+}
+
 // Filter out harmless SL packet padding and diagnostic warnings from node-metaverse
 const _origConsoleError = console.error;
 console.error = function (...args: any[]) {
@@ -512,15 +654,22 @@ async function startServer() {
           ws.close();
         }
       } else {
-        // Forward binary WebSocket messages to UDP
+        // Forward validated binary WebSocket messages to UDP
         if (targetIp && targetPort) {
-          let datagram: string | Buffer;
-          if (typeof message === 'string' || Buffer.isBuffer(message)) {
+          let datagram: Buffer;
+          if (Buffer.isBuffer(message)) {
             datagram = message;
+          } else if (typeof message === 'string') {
+            datagram = Buffer.from(message);
           } else if (message instanceof ArrayBuffer) {
             datagram = Buffer.from(new Uint8Array(message));
           } else {
             datagram = Buffer.concat(message);
+          }
+          const validation = validateOutboundUdpPacket(datagram);
+          if (!validation.valid) {
+            console.warn(`[UDP Proxy] Dropped outbound packet: ${validation.reason}`);
+            return;
           }
           udpSocket.send(datagram, targetPort, targetIp, (err) => {
             if (err) console.error('[UDP Proxy] Send error:', err);

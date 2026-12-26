@@ -248,8 +248,10 @@ describe('ViewerSession.createLandmark & InventoryManager Landmark Pipeline', ()
       expect(udpMsg.InventoryBlock.Type).toBe(3);
       expect(udpMsg.InventoryBlock.InvType).toBe(3);
       expect(udpMsg.InventoryBlock.FolderID.toString()).toBe(FOLDER_UUID);
-      expect(udpMsg.InventoryBlock.Name.toString('utf8')).toBe('Fallback Overlook');
-      expect(udpMsg.InventoryBlock.Description.toString('utf8')).toBe('Created over reliable UDP');
+      expect(udpMsg.InventoryBlock.Name.toString('utf8')).toBe('Fallback Overlook\0');
+      expect(udpMsg.InventoryBlock.Description.toString('utf8')).toBe(
+        'Created over reliable UDP\0',
+      );
 
       expect(res).toMatchObject({
         success: true,

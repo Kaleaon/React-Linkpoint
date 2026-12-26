@@ -224,13 +224,18 @@ describe('EconomyManager Subsystem', () => {
     });
 
     expect(packet).toBeInstanceOf(Uint8Array);
-    const view = new DataView(packet.buffer);
-    // Message ID 0xFFFF00FC
-    expect(view.getUint32(0, false)).toBe(0xffff00fc);
-    // Amount at offset 72
-    expect(view.getInt32(72, true)).toBe(250);
-    // Transaction type at offset 68
-    expect(view.getInt32(68, true)).toBe(5001);
+    const view = new DataView(packet.buffer, packet.byteOffset, packet.byteLength);
+    // 6-byte UDP header: Reliable (0x40), sequence BE, extraHeaderLen (0)
+    expect(packet[0]).toBe(0x40);
+    expect(packet[5]).toBe(0);
+    // Canonical Message ID 0xFFFF0137 (Low 311) at offset 6
+    expect(view.getUint32(6, false)).toBe(0xffff0137);
+    // Canonical MoneyData: SourceID(42..58), DestID(58..74), Flags(74), Amount(75..79), AggregatePermNextOwner(79), AggregatePermInventory(80), TransactionType(81..85), Description Var1(85..)
+    expect(view.getInt32(75, true)).toBe(250);
+    expect(view.getInt32(81, true)).toBe(5001);
+    const descLen = packet[85];
+    expect(descLen).toBe('Vendor Purchase'.length + 1);
+    expect(packet[86 + descLen - 1]).toBe(0); // NUL-terminated
   });
 
   it('automatically deducts balance and emits balance_updated event on successful payment', async () => {

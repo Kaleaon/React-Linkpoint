@@ -51,9 +51,10 @@ describe('Active Group Selection and AgentSetGroupTitle Protocol Synchronization
 
     expect(sendMessageMock).toHaveBeenCalledTimes(2);
     const setGroupTitleMsg = sendMessageMock.mock.calls[0][0];
-    expect(setGroupTitleMsg.name).toBe('AgentSetGroupTitle');
+    expect(setGroupTitleMsg.name).toBe('GroupTitleUpdate');
+    expect(setGroupTitleMsg.id).toBe(0xffff0179);
     expect(setGroupTitleMsg.AgentData.GroupID.toString()).toBe(groupId);
-    expect(setGroupTitleMsg.AgentData.RoleID.toString()).toBe(roleId);
+    expect(setGroupTitleMsg.AgentData.TitleRoleID.toString()).toBe(roleId);
 
     const activateGroupMsg = sendMessageMock.mock.calls[1][0];
     expect(activateGroupMsg.name).toBe('ActivateGroup');
@@ -90,8 +91,9 @@ describe('Active Group Selection and AgentSetGroupTitle Protocol Synchronization
 
     expect(result.groupId).toBe(zeroUuid);
     const setGroupTitleMsg = sendMessageMock.mock.calls[0][0];
+    expect(setGroupTitleMsg.name).toBe('GroupTitleUpdate');
     expect(setGroupTitleMsg.AgentData.GroupID.toString()).toBe(zeroUuid);
-    expect(setGroupTitleMsg.AgentData.RoleID.toString()).toBe(zeroUuid);
+    expect(setGroupTitleMsg.AgentData.TitleRoleID.toString()).toBe(zeroUuid);
   });
 
   it('Guardrail 1: Validates group UUID syntax before processing', async () => {

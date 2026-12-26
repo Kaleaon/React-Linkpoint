@@ -377,6 +377,7 @@ describe('lures', () => {
     expect(sendInstantMessage).toHaveBeenCalledWith(
       '22222222-2222-2222-2222-222222222222',
       'Teleport offer declined',
+      24,
     );
     expect(pending.size).toBe(0);
   });
@@ -440,14 +441,11 @@ describe('inventory offers and group invites', () => {
     await expect(declineInventoryOffer(bot2, pending, { id: id2 })).resolves.toEqual({
       declined: true,
     });
-    expect(respondFn).toHaveBeenCalledWith(
-      expect.objectContaining({ from: expect.anything() }),
-      10,
-    );
+    expect(respondFn).toHaveBeenCalledWith(expect.objectContaining({ from: expect.anything() }), 6);
     expect(pending.size).toBe(0);
   });
 
-  it('declines inventory offer with sendImprovedInstantMessage packet and dialog 10', async () => {
+  it('declines inventory offer with sendImprovedInstantMessage packet and dialog 6 (InventoryDeclined)', async () => {
     const pending = new PendingInteractions();
     const offerEvent = { from: 'sender-123', requestID: 'req-456', message: 'Gift' };
     const id = pending.add('inventory-offer', offerEvent);
@@ -458,7 +456,7 @@ describe('inventory offers and group invites', () => {
     expect(sendImprovedIM).toHaveBeenCalledWith(
       expect.objectContaining({
         to: 'sender-123',
-        dialog: 10,
+        dialog: 6,
         id: 'req-456',
       }),
     );

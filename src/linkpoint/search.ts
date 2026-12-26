@@ -8,9 +8,12 @@
 
 import { UUID, Utils, MessageFlags } from '@caspertech/node-metaverse';
 import { DirFindFlags } from '@caspertech/node-metaverse/dist/lib/enums/DirFindFlags';
+import { MessageIDs } from './sl-message-types';
 
-// Low-frequency message opcode for DirEventsQuery in Second Life UDP protocol
-export const MESSAGE_DIR_EVENTS_QUERY = 4294901822; // 0xFFFF003E
+// Canonical low-frequency message opcode for DirFindQuery (Low 31 = 0xFFFF001F)
+export const MESSAGE_DIR_FIND_QUERY = MessageIDs.DIR_FIND_QUERY;
+/** @deprecated Use MESSAGE_DIR_FIND_QUERY (Low 31 = 0xFFFF001F). */
+export const MESSAGE_DIR_EVENTS_QUERY = MESSAGE_DIR_FIND_QUERY;
 
 export interface DirEventsQueryOptions {
   agentId?: UUID | string;
@@ -59,12 +62,34 @@ export function sanitizeQueryString(input: string): string {
 }
 
 /**
- * DirEventsQueryMessage class implementing node-metaverse MessageBase interface.
+ * Formats pipe-delimited DirFindQuery DateEvents query text ("<date>|<category>|<searchText>")
+ * encoded as a NUL-terminated Variable 1 UTF-8 buffer (<= 255 bytes total).
+ */
+export function buildDirFindEventsQueryText(
+  queryText: string,
+  dateText = 'u',
+  category = 0,
+): Buffer {
+  const cleanDate = sanitizeQueryString(dateText || 'u').replace(/\|/g, '') || 'u';
+  const cleanCategory = Number.isFinite(Number(category)) ? Math.trunc(Number(category)) : 0;
+  const cleanQuery = sanitizeQueryString(queryText || '').replace(/\|/g, ' ');
+  const combined = `${cleanDate}|${cleanCategory}|${cleanQuery}`;
+  const raw = Buffer.from(combined, 'utf8');
+  const maxPayload = Math.min(raw.length, 254);
+  const out = Buffer.allocUnsafe(maxPayload + 1);
+  raw.copy(out, 0, 0, maxPayload);
+  out[maxPayload] = 0;
+  return out;
+}
+
+/**
+ * Canonical DirFindQuery (Low 31, 0xFFFF001F, Zerocoded) message for directory events search.
+ * Uses DirFindFlags.DateEvents and pipe-delimited "<date>|<category>|<queryText>" in QueryData.QueryText.
  */
 export class DirEventsQueryMessage {
-  name = 'DirEventsQuery';
-  messageFlags = MessageFlags.FrequencyLow; // 20
-  id = MESSAGE_DIR_EVENTS_QUERY;
+  name = 'DirFindQuery';
+  messageFlags = MessageFlags.Zerocoded | MessageFlags.FrequencyLow;
+  id = MESSAGE_DIR_FIND_QUERY;
 
   AgentData: {
     AgentID: UUID;
@@ -72,10 +97,8 @@ export class DirEventsQueryMessage {
   };
   QueryData: {
     QueryID: UUID;
-    SearchText: Buffer;
+    QueryText: Buffer;
     QueryFlags: number;
-    Category: number;
-    DateText: Buffer;
     QueryStart: number;
   };
 
@@ -96,11 +119,20 @@ export class DirEventsQueryMessage {
         : options.queryId
       : UUID.random();
 
-    const sanitizedText = sanitizeQueryString(options?.queryText || '');
     const dateTextStr = options?.dateText ?? 'u';
+    const category = options?.category ?? 0;
+    const queryTextBuf = buildDirFindEventsQueryText(
+      options?.queryText || '',
+      dateTextStr,
+      category,
+    );
 
-    const searchTextBuf = Utils.StringToBuffer(sanitizedText).subarray(0, 255);
-    const dateTextBuf = Utils.StringToBuffer(dateTextStr).subarray(0, 255);
+    const baseFlags =
+      options?.queryFlags ??
+      DirFindFlags.DateEvents |
+        DirFindFlags.IncludePG |
+        DirFindFlags.IncludeMature |
+        DirFindFlags.IncludeAdult;
 
     this.AgentData = {
       AgentID: agentUuid,
@@ -109,20 +141,16 @@ export class DirEventsQueryMessage {
 
     this.QueryData = {
       QueryID: queryUuid,
-      SearchText: searchTextBuf,
-      QueryFlags:
-        options?.queryFlags ??
-        DirFindFlags.IncludePG | DirFindFlags.IncludeMature | DirFindFlags.IncludeAdult,
-      Category: options?.category ?? 0,
-      DateText: dateTextBuf,
+      QueryText: queryTextBuf,
+      QueryFlags: (baseFlags | DirFindFlags.DateEvents) >>> 0,
       QueryStart: options?.queryStart ?? 0,
     };
   }
 
   getSize(): number {
     // AgentData: AgentID (16) + SessionID (16) = 32 bytes
-    // QueryData: QueryID (16) + SearchText length (1) + SearchText bytes + QueryFlags (4) + Category (4) + DateText length (1) + DateText bytes + QueryStart (4)
-    return 62 + this.QueryData.SearchText.length + this.QueryData.DateText.length;
+    // QueryData: QueryID (16) + QueryText length (1) + QueryText bytes + QueryFlags (4) + QueryStart (4) = 25 + QueryText.length
+    return 57 + this.QueryData.QueryText.length;
   }
 
   writeToBuffer(buf: Buffer, pos: number): number {
@@ -134,20 +162,14 @@ export class DirEventsQueryMessage {
     this.QueryData.QueryID.writeToBuffer(buf, pos);
     pos += 16;
 
-    buf.writeUInt8(this.QueryData.SearchText.length, pos++);
-    this.QueryData.SearchText.copy(buf, pos);
-    pos += this.QueryData.SearchText.length;
+    buf.writeUInt8(this.QueryData.QueryText.length, pos++);
+    this.QueryData.QueryText.copy(buf, pos);
+    pos += this.QueryData.QueryText.length;
 
-    buf.writeUInt32LE(this.QueryData.QueryFlags, pos);
-    pos += 4;
-    buf.writeUInt32LE(this.QueryData.Category, pos);
+    buf.writeUInt32LE(this.QueryData.QueryFlags >>> 0, pos);
     pos += 4;
 
-    buf.writeUInt8(this.QueryData.DateText.length, pos++);
-    this.QueryData.DateText.copy(buf, pos);
-    pos += this.QueryData.DateText.length;
-
-    buf.writeInt32LE(this.QueryData.QueryStart, pos);
+    buf.writeInt32LE(this.QueryData.QueryStart | 0, pos);
     pos += 4;
 
     return pos - startPos;
@@ -155,7 +177,7 @@ export class DirEventsQueryMessage {
 }
 
 /**
- * Serializes a DirEventsQuery message into a raw Buffer UDP packet payload.
+ * Serializes a canonical DirFindQuery (DateEvents) message into a raw Buffer UDP packet body.
  */
 export function serializeDirEventsQuery(options: DirEventsQueryOptions): Buffer {
   const msg = new DirEventsQueryMessage(options);

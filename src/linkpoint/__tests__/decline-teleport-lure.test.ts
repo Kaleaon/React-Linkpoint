@@ -14,24 +14,32 @@ describe('Teleport Lure Decline Packet Specification', () => {
   const TEST_SESSION_ID = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
 
   describe('DeclineTeleport Packet Serializer', () => {
-    it('serializes a valid DeclineTeleport packet with agentId and sessionId payload', () => {
+    it('serializes a valid TeleportCancel packet with 6-byte header, agentId, and sessionId', () => {
       const packet = serializeDeclineTeleportPacket(TEST_AGENT_ID, TEST_SESSION_ID);
 
-      expect(packet.messageName).toBe('DeclineTeleport');
-      expect(packet.messageId).toBe(MessageIDs.DECLINE_TELEPORT);
+      expect(packet.messageName).toBe('TeleportCancel');
+      expect(packet.messageId).toBe(MessageIDs.TELEPORT_CANCEL);
       expect(packet.agentId).toBe(TEST_AGENT_ID);
       expect(packet.sessionId).toBe(TEST_SESSION_ID);
       expect(packet.payload).toBeInstanceOf(Uint8Array);
-      expect(packet.payload.length).toBe(32);
+      expect(packet.payload.length).toBe(42);
+      expect(packet.payload[0]).toBe(0x40); // Reliable
+      expect(packet.payload[5]).toBe(0); // extraHeaderLen
+      const view = new DataView(
+        packet.payload.buffer,
+        packet.payload.byteOffset,
+        packet.payload.byteLength,
+      );
+      expect(view.getUint32(6, false)).toBe(0xffff0048);
 
-      // Verify agent ID in first 16 bytes
-      const hexAgent = Array.from(packet.payload.subarray(0, 16), (b) =>
+      // Verify agent ID at offset 10..26
+      const hexAgent = Array.from(packet.payload.subarray(10, 26), (b) =>
         b.toString(16).padStart(2, '0'),
       ).join('');
       expect(hexAgent).toBe(TEST_AGENT_ID.replace(/-/g, ''));
 
-      // Verify session ID in next 16 bytes
-      const hexSession = Array.from(packet.payload.subarray(16, 32), (b) =>
+      // Verify session ID at offset 26..42
+      const hexSession = Array.from(packet.payload.subarray(26, 42), (b) =>
         b.toString(16).padStart(2, '0'),
       ).join('');
       expect(hexSession).toBe(TEST_SESSION_ID.replace(/-/g, ''));
@@ -111,23 +119,19 @@ describe('Teleport Lure Decline Packet Specification', () => {
           id: 'lure-test-1',
           agentId: TEST_AGENT_ID,
           sessionId: TEST_SESSION_ID,
-          packet: expect.objectContaining({
-            messageName: 'DeclineTeleport',
-            agentId: TEST_AGENT_ID,
-            sessionId: TEST_SESSION_ID,
-          }),
+          dialog: 24,
         }),
       );
 
       expect(listener).toHaveBeenCalledWith(
         expect.objectContaining({
           lure: expect.objectContaining({ id: 'lure-test-1', status: 'declined' }),
-          packet: expect.objectContaining({ messageName: 'DeclineTeleport' }),
+          dialog: 24,
         }),
       );
     });
 
-    it('triggers DeclineTeleport packet dispatch when dismissing a lure popup via dismiss()', async () => {
+    it('triggers lure decline with dialog 24 when dismissing a lure popup via dismiss()', async () => {
       const mockProtocol = {
         on: vi.fn(),
         declineLure: vi.fn().mockResolvedValue({ declined: true }),
@@ -151,9 +155,7 @@ describe('Teleport Lure Decline Packet Specification', () => {
           id: 'lure-test-2',
           agentId: TEST_AGENT_ID,
           sessionId: TEST_SESSION_ID,
-          packet: expect.objectContaining({
-            messageName: 'DeclineTeleport',
-          }),
+          dialog: 24,
         }),
       );
     });
@@ -214,14 +216,12 @@ describe('Teleport Lure Decline Packet Specification', () => {
       expect(serialized.sessionId).toBe(TEST_SESSION_ID);
     });
 
-    it('core declineLure constructs DeclineTeleport packet, sends IM decline notification and marks status as declined', async () => {
+    it('core declineLure sends ImprovedInstantMessage dialog 24 (LURE_DECLINED) without sending TeleportCancel', async () => {
       const sendIM = vi.fn().mockResolvedValue(undefined);
-      const sendPacket = vi.fn();
       const mockBot = {
         clientCommands: {
           comms: { sendInstantMessage: sendIM },
         },
-        sendPacket: sendPacket,
       };
 
       const items = new Map();
@@ -246,15 +246,7 @@ describe('Teleport Lure Decline Packet Specification', () => {
       const result = await declineLure(mockBot, mockPending, { id: 'lure-1' });
 
       expect(result).toEqual({ declined: true });
-      expect(sendIM).toHaveBeenCalledWith(TEST_AGENT_ID, 'Teleport offer declined');
-      expect(sendPacket).toHaveBeenCalledWith(
-        'DeclineTeleport',
-        expect.objectContaining({
-          messageName: 'DeclineTeleport',
-          agentId: TEST_AGENT_ID,
-          sessionId: TEST_SESSION_ID,
-        }),
-      );
+      expect(sendIM).toHaveBeenCalledWith(TEST_AGENT_ID, 'Teleport offer declined', 24);
       expect(items.has('lure-1')).toBe(false);
     });
   });

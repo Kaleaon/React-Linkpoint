@@ -107,6 +107,7 @@ export type InstantMessageDialog = (typeof InstantMessageDialog)[keyof typeof In
 export const MessageIDs = {
   PACKET_ACK: fixedFrequencyId(0xfb),
   OPEN_CIRCUIT: fixedFrequencyId(0xfc),
+  CLOSE_CIRCUIT: fixedFrequencyId(0xfd),
   START_PING_CHECK: highFrequencyId(1),
   COMPLETE_PING_CHECK: highFrequencyId(2),
   AGENT_UPDATE: highFrequencyId(4),
@@ -130,6 +131,7 @@ export const MessageIDs = {
   ATTACHED_SOUND_GAIN_CHANGE: mediumFrequencyId(14),
   PRELOAD_SOUND: mediumFrequencyId(15),
   USE_CIRCUIT_CODE: lowFrequencyId(3),
+  DIR_FIND_QUERY: lowFrequencyId(31),
   TELEPORT_REQUEST: lowFrequencyId(62),
   TELEPORT_LOCATION_REQUEST: lowFrequencyId(63),
   TELEPORT_LOCAL: lowFrequencyId(64),
@@ -177,17 +179,22 @@ export const MessageIDs = {
   IMPROVED_INSTANT_MESSAGE: lowFrequencyId(254),
   /** Legacy Linkpoint alias for ImprovedInstantMessage (Low 254 = 0xFFFF00FE). */
   IMPROVED_IM: lowFrequencyId(254),
+  UPDATE_INVENTORY_ITEM: lowFrequencyId(266),
   DE_REZ_OBJECT: lowFrequencyId(291),
   ACCEPT_FRIENDSHIP: lowFrequencyId(297),
   DECLINE_FRIENDSHIP: lowFrequencyId(298),
   TERMINATE_FRIENDSHIP: lowFrequencyId(300),
+  CREATE_INVENTORY_ITEM: lowFrequencyId(305),
   REGION_HANDLE_REQUEST: lowFrequencyId(309),
   MONEY_TRANSFER_REQUEST: lowFrequencyId(311),
   MONEY_BALANCE_REQUEST: lowFrequencyId(313),
   MONEY_BALANCE_REPLY: lowFrequencyId(314),
+  ACTIVATE_GESTURES: lowFrequencyId(316),
+  DEACTIVATE_GESTURES: lowFrequencyId(317),
   GRANT_USER_RIGHTS: lowFrequencyId(320),
   ONLINE_NOTIFICATION: lowFrequencyId(322),
   OFFLINE_NOTIFICATION: lowFrequencyId(323),
+  GROUP_TITLE_UPDATE: lowFrequencyId(377),
   MAP_NAME_REQUEST: lowFrequencyId(408),
   MAP_BLOCK_REPLY: lowFrequencyId(409),
   PARCEL_MEDIA_COMMAND_MESSAGE: lowFrequencyId(419),
@@ -964,6 +971,69 @@ const RAW_MESSAGE_TEMPLATE_ENTRIES: readonly RawMessageTemplateEntry[] = [
     encoding: 'Unencoded',
     flags: [],
   },
+  {
+    name: 'CloseCircuit',
+    wireId: MessageIDs.CLOSE_CIRCUIT,
+    frequency: 'Fixed',
+    messageNumber: 253,
+    trust: 'NotTrusted',
+    encoding: 'Unencoded',
+    flags: [],
+  },
+  {
+    name: 'DirFindQuery',
+    wireId: MessageIDs.DIR_FIND_QUERY,
+    frequency: 'Low',
+    messageNumber: 31,
+    trust: 'NotTrusted',
+    encoding: 'Zerocoded',
+    flags: [],
+  },
+  {
+    name: 'UpdateInventoryItem',
+    wireId: MessageIDs.UPDATE_INVENTORY_ITEM,
+    frequency: 'Low',
+    messageNumber: 266,
+    trust: 'NotTrusted',
+    encoding: 'Zerocoded',
+    flags: [],
+  },
+  {
+    name: 'CreateInventoryItem',
+    wireId: MessageIDs.CREATE_INVENTORY_ITEM,
+    frequency: 'Low',
+    messageNumber: 305,
+    trust: 'NotTrusted',
+    encoding: 'Zerocoded',
+    flags: [],
+  },
+  {
+    name: 'ActivateGestures',
+    wireId: MessageIDs.ACTIVATE_GESTURES,
+    frequency: 'Low',
+    messageNumber: 316,
+    trust: 'NotTrusted',
+    encoding: 'Unencoded',
+    flags: [],
+  },
+  {
+    name: 'DeactivateGestures',
+    wireId: MessageIDs.DEACTIVATE_GESTURES,
+    frequency: 'Low',
+    messageNumber: 317,
+    trust: 'NotTrusted',
+    encoding: 'Unencoded',
+    flags: [],
+  },
+  {
+    name: 'GroupTitleUpdate',
+    wireId: MessageIDs.GROUP_TITLE_UPDATE,
+    frequency: 'Low',
+    messageNumber: 377,
+    trust: 'NotTrusted',
+    encoding: 'Unencoded',
+    flags: [],
+  },
 ];
 
 export const MESSAGE_TEMPLATE_METADATA: ReadonlyMap<number, MessageTemplateMetadata> = new Map(
@@ -1186,13 +1256,16 @@ export class LLQuaternion {
   ) {}
 
   static unpack(buffer: ArrayBuffer): LLQuaternion {
+    if (buffer.byteLength < 12) {
+      throw new RangeError('An LLQuaternion wire value requires 12 bytes (3x Float32)');
+    }
     const view = new DataView(buffer);
-    return new LLQuaternion(
-      view.getFloat32(0, LITTLE_ENDIAN),
-      view.getFloat32(4, LITTLE_ENDIAN),
-      view.getFloat32(8, LITTLE_ENDIAN),
-      view.getFloat32(12, LITTLE_ENDIAN),
-    );
+    const x = view.getFloat32(0, LITTLE_ENDIAN);
+    const y = view.getFloat32(4, LITTLE_ENDIAN);
+    const z = view.getFloat32(8, LITTLE_ENDIAN);
+    const t = 1 - (x * x + y * y + z * z);
+    const w = t > 0 ? Math.sqrt(t) : 0;
+    return new LLQuaternion(x, y, z, w);
   }
 }
 

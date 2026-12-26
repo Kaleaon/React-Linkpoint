@@ -18,23 +18,25 @@ describe('Parcel Land Transaction Controls & Serialization', () => {
 
       const bytes = serializeParcelBuyPass(payload);
 
-      // Low frequency header: 0xff, 0xff, 0x00, 0xff (255)
-      expect(bytes[0]).toBe(0xff);
-      expect(bytes[1]).toBe(0xff);
-      expect(bytes[2]).toBe(0x00);
-      expect(bytes[3]).toBe(0xff);
+      // 6-byte UDP header (Reliable 0x40, seq BE, extra 0) + Low 206 (0xFFFF00CE)
+      expect(bytes[0]).toBe(0x40);
+      expect(bytes[5]).toBe(0);
+      expect(bytes[6]).toBe(0xff);
+      expect(bytes[7]).toBe(0xff);
+      expect(bytes[8]).toBe(0x00);
+      expect(bytes[9]).toBe(0xce);
 
-      // Total length = 4 + 16 (AgentID) + 16 (SessionID) + 4 (LocalID) = 40
-      expect(bytes.length).toBe(40);
+      // Total length = 6 (header) + 4 (opcode) + 16 (AgentID) + 16 (SessionID) + 4 (LocalID) = 46
+      expect(bytes.length).toBe(46);
 
-      // LocalID at offset 36 (little endian S32)
+      // LocalID at offset 42 (little endian S32)
       const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-      expect(view.getInt32(36, true)).toBe(42);
+      expect(view.getInt32(42, true)).toBe(42);
     });
   });
 
   describe('serializeParcelBuy', () => {
-    it('serializes ParcelBuy UDP binary packet correctly with 0xffff0101 header and 67-byte length', () => {
+    it('serializes ParcelBuy UDP binary packet correctly with 6-byte header, 0xffff00d5 opcode, and 73-byte length', () => {
       const payload = {
         agentId: '11111111-2222-3333-4444-555555555555',
         sessionId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
@@ -49,24 +51,26 @@ describe('Parcel Land Transaction Controls & Serialization', () => {
 
       const bytes = serializeParcelBuy(payload);
 
-      // Low frequency message 257 (0x0101): 0xff, 0xff, 0x01, 0x01
-      expect(bytes[0]).toBe(0xff);
-      expect(bytes[1]).toBe(0xff);
-      expect(bytes[2]).toBe(0x01);
-      expect(bytes[3]).toBe(0x01);
+      // 6-byte UDP header (Reliable 0x40) + Low 213 (0xFFFF00D5)
+      expect(bytes[0]).toBe(0x40);
+      expect(bytes[5]).toBe(0);
+      expect(bytes[6]).toBe(0xff);
+      expect(bytes[7]).toBe(0xff);
+      expect(bytes[8]).toBe(0x00);
+      expect(bytes[9]).toBe(0xd5);
 
-      // Total length: 4 (header) + 16 (AgentID) + 16 (SessionID) + 16 (GroupID) + 1 (IsGroupOwned) + 1 (RemoveContribution) + 4 (LocalID) + 1 (Final) + 4 (Price) + 4 (Area) = 67
-      expect(bytes.length).toBe(67);
+      // Total length: 6 (header) + 4 (opcode) + 16 (AgentID) + 16 (SessionID) + 16 (GroupID) + 1 (IsGroupOwned) + 1 (RemoveContribution) + 4 (LocalID) + 1 (Final) + 4 (Price) + 4 (Area) = 73
+      expect(bytes.length).toBe(73);
 
       // Flags and fields verification
-      expect(bytes[52]).toBe(0); // IsGroupOwned = false
-      expect(bytes[53]).toBe(0); // RemoveContribution = false
+      expect(bytes[58]).toBe(0); // IsGroupOwned = false
+      expect(bytes[59]).toBe(0); // RemoveContribution = false
 
       const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-      expect(view.getInt32(54, true)).toBe(42); // LocalID
-      expect(bytes[58]).toBe(1); // Final = true
-      expect(view.getInt32(59, true)).toBe(1500); // Price
-      expect(view.getInt32(63, true)).toBe(4096); // Area
+      expect(view.getInt32(60, true)).toBe(42); // LocalID
+      expect(bytes[64]).toBe(1); // Final = true
+      expect(view.getInt32(65, true)).toBe(1500); // Price
+      expect(view.getInt32(69, true)).toBe(4096); // Area
     });
 
     it('serializes group purchase with isGroupOwned=1 and forGroup flag', () => {
@@ -82,15 +86,15 @@ describe('Parcel Land Transaction Controls & Serialization', () => {
       };
 
       const bytes = serializeParcelBuy(payload);
-      expect(bytes.length).toBe(67);
-      expect(bytes[52]).toBe(1); // isGroupOwned
-      expect(bytes[53]).toBe(1); // removeContribution
+      expect(bytes.length).toBe(73);
+      expect(bytes[58]).toBe(1); // isGroupOwned
+      expect(bytes[59]).toBe(1); // removeContribution
 
       const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-      expect(view.getInt32(54, true)).toBe(105);
-      expect(bytes[58]).toBe(1); // final default true
-      expect(view.getInt32(59, true)).toBe(3200);
-      expect(view.getInt32(63, true)).toBe(8192);
+      expect(view.getInt32(60, true)).toBe(105);
+      expect(bytes[64]).toBe(1); // final default true
+      expect(view.getInt32(65, true)).toBe(3200);
+      expect(view.getInt32(69, true)).toBe(8192);
     });
   });
 
@@ -113,61 +117,37 @@ describe('Parcel Land Transaction Controls & Serialization', () => {
 
       const bytes = serializeParcelPropertiesUpdate(payload);
 
-      // Low frequency header: 0xff, 0xff, 0x01, 0x00 (256)
-      expect(bytes[0]).toBe(0xff);
-      expect(bytes[1]).toBe(0xff);
-      expect(bytes[2]).toBe(0x01);
-      expect(bytes[3]).toBe(0x00);
+      // 6-byte UDP header (Reliable 0x40) + Low 198 (0xFFFF00C6)
+      expect(bytes[0]).toBe(0x40);
+      expect(bytes[5]).toBe(0);
+      expect(bytes[6]).toBe(0xff);
+      expect(bytes[7]).toBe(0xff);
+      expect(bytes[8]).toBe(0x00);
+      expect(bytes[9]).toBe(0xc6);
 
-      expect(bytes.length).toBeGreaterThan(100);
+      expect(bytes.length).toBeGreaterThan(150);
 
-      // Check LocalID at offset 36
+      // Check LocalID (offset 42), Flags (offset 46), ParcelFlags (offset 50)
       const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-      expect(view.getInt32(36, true)).toBe(101);
-      expect(view.getUint32(40, true)).toBe(0x00000003);
+      expect(view.getInt32(42, true)).toBe(101);
+      expect(view.getUint32(50, true)).toBe(0x00000003);
     });
 
-    it('clamps strings and allocates exact buffer size without trailing nulls', () => {
+    it('clamps Var1 strings to 255 bytes including NUL terminator and allocates exact buffer size', () => {
       const payload = {
         agentId: '11111111-2222-3333-4444-555555555555',
         sessionId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
         localId: 1,
-        name: 'a'.repeat(300), // Exceeds 255
-        desc: 'b'.repeat(70000), // Exceeds 65535
-        musicUrl: 'c'.repeat(300), // Exceeds 255
-        mediaUrl: 'd'.repeat(300), // Exceeds 255
+        name: 'a'.repeat(300), // Exceeds 254 + NUL
+        desc: 'b'.repeat(70000), // Var1: exceeds 254 + NUL
+        musicUrl: 'c'.repeat(300), // Exceeds 254 + NUL
+        mediaUrl: 'd'.repeat(300), // Exceeds 254 + NUL
       };
 
       const bytes = serializeParcelPropertiesUpdate(payload);
 
-      // Header(4) + Uuids(32) + LocalID(4) + Flags(4) + Buyer(16) + Snap(16) + Loc(12) + Look(12) +
-      // Cat(1) + NameLen(1) + Name(255) + DescLen(2) + Desc(65535) + MusicLen(1) + Music(255) +
-      // MediaLen(1) + Media(255) + MediaId(16) + AutoScale(1) + GroupId(16) + Price(4) + Hours(4) + Fee(4) + Landing(1)
-      const expectedTotal =
-        4 +
-        32 +
-        4 +
-        4 +
-        16 +
-        16 +
-        12 +
-        12 +
-        1 +
-        1 +
-        255 +
-        2 +
-        65535 +
-        1 +
-        255 +
-        1 +
-        255 +
-        16 +
-        1 +
-        16 +
-        4 +
-        4 +
-        4 +
-        1;
+      // 6 (UDP header) + 4 (opcode) + 147 (fixed body) + 4 * (1 len byte + 255 NUL-terminated bytes)
+      const expectedTotal = 6 + 4 + 147 + 4 * (1 + 255);
       expect(bytes.length).toBe(expectedTotal);
     });
   });
@@ -194,7 +174,7 @@ describe('Parcel Land Transaction Controls & Serialization', () => {
         emit(event: string, ...args: any[]) {
           this.listeners[event]?.forEach((fn: any) => fn(...args));
         },
-        sendPacket: vi.fn().mockImplementation(async (packetName: string, data: any) => {
+        sendMessage: vi.fn().mockImplementation(async (packetName: string, data: any) => {
           if (packetName === 'ParcelBuy') {
             const targetId = data?.localId ?? 42;
             mockProtocol.emit('ParcelProperties', {
@@ -227,7 +207,7 @@ describe('Parcel Land Transaction Controls & Serialization', () => {
       const result = await viewer.buyPass(42);
 
       expect(result).toBe(true);
-      expect(mockProtocol.sendPacket).toHaveBeenCalledWith(
+      expect(mockProtocol.sendMessage).toHaveBeenCalledWith(
         'ParcelBuyPass',
         expect.objectContaining({ localId: 42 }),
         expect.any(Uint8Array),
@@ -250,7 +230,7 @@ describe('Parcel Land Transaction Controls & Serialization', () => {
       });
 
       expect(result).toBe(true);
-      expect(mockProtocol.sendPacket).toHaveBeenCalledWith(
+      expect(mockProtocol.sendMessage).toHaveBeenCalledWith(
         'ParcelPropertiesUpdate',
         expect.objectContaining({
           localId: 42,
@@ -309,7 +289,7 @@ describe('Parcel Land Transaction Controls & Serialization', () => {
       });
 
       expect(result).toBe(true);
-      expect(mockProtocol.sendPacket).toHaveBeenCalledWith(
+      expect(mockProtocol.sendMessage).toHaveBeenCalledWith(
         'ParcelBuy',
         expect.objectContaining({ localId: 42, price: 1500, area: 4096 }),
         expect.any(Uint8Array),
@@ -336,12 +316,12 @@ describe('Parcel Land Transaction Controls & Serialization', () => {
         }),
       ).rejects.toThrow(/Insufficient L\$ balance: required L\$ 1,500, available L\$ 500/);
 
-      expect(mockProtocol.sendPacket).not.toHaveBeenCalled();
+      expect(mockProtocol.sendMessage).not.toHaveBeenCalled();
       expect(viewer.region.parcel.OwnerID).toBeUndefined();
     });
 
     it('buyParcel rejects and preserves original ownership when simulator emits parcel_buy_failed', async () => {
-      mockProtocol.sendPacket = vi.fn().mockImplementation(async () => {
+      mockProtocol.sendMessage = vi.fn().mockImplementation(async () => {
         mockProtocol.emit('parcel_buy_failed', { reason: 'Land is no longer for sale' });
         return true;
       });
@@ -361,7 +341,7 @@ describe('Parcel Land Transaction Controls & Serialization', () => {
     });
 
     it('buyParcel rejects when simulator confirms a different resident owner', async () => {
-      mockProtocol.sendPacket = vi.fn().mockImplementation(async () => {
+      mockProtocol.sendMessage = vi.fn().mockImplementation(async () => {
         mockProtocol.emit('ParcelProperties', {
           ParcelData: [{ LocalID: 42, OwnerID: 'different-agent-id-9999' }],
         });
@@ -384,7 +364,7 @@ describe('Parcel Land Transaction Controls & Serialization', () => {
 
     it('buyParcel rejects and preserves local cache when simulator confirmation times out', async () => {
       // Simulator does not respond
-      mockProtocol.sendPacket = vi.fn().mockResolvedValue(true);
+      mockProtocol.sendMessage = vi.fn().mockResolvedValue(true);
 
       await expect(
         viewer.buyParcel({
@@ -403,7 +383,7 @@ describe('Parcel Land Transaction Controls & Serialization', () => {
 
     it('buyParcel succeeds for group purchase and updates GroupID on positive confirmation', async () => {
       const targetGroupId = '44444444-5555-6666-7777-888888888888';
-      mockProtocol.sendPacket = vi.fn().mockImplementation(async () => {
+      mockProtocol.sendMessage = vi.fn().mockImplementation(async () => {
         mockProtocol.emit('ParcelProperties', {
           ParcelData: [{ LocalID: 42, GroupID: targetGroupId, isGroupOwned: true }],
         });
