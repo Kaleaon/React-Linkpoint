@@ -158,7 +158,7 @@ export default function DesktopChrome() {
             aria-label="Linkpoint logo"
           />
         </div>
-        <div className="desktop-history-controls" aria-label="Navigation history">
+        <div className="desktop-history-controls" role="group" aria-label="Navigation history">
           <button
             type="button"
             aria-label="Back"
