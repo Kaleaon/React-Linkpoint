@@ -15,6 +15,7 @@ import {
   getUtf8ByteLength,
   MAX_NOTECARD_BYTES,
 } from '../linkpoint/notecard';
+import { normalizeItemPermissions } from '../linkpoint/services/inventory-properties-service';
 
 /**
  * @param {{
@@ -41,9 +42,12 @@ export default function NotecardFloater({
   const G = deskGeometry(kind);
 
   const currentItem = propItem || state.notecardItem;
-  const isReadOnly = propReadOnly ?? state.notecardReadOnly ?? false;
+  const itemPermissions = useMemo(() => normalizeItemPermissions(currentItem), [currentItem]);
+  const canModify = itemPermissions.modify;
+  const canCopy = itemPermissions.copy;
+  const isReadOnly = Boolean(propReadOnly ?? state.notecardReadOnly) || !canModify;
   const itemId = currentItem?.id || currentItem?.itemId || '';
-  const assetId = currentItem?.assetId || currentItem?.id || '';
+  const assetId = currentItem?.assetId || '';
 
   // Window geometry from state
   const r = actions.flR ? actions.flR('Notecard') : { x: 280, y: 70, w: 540, h: 480 };
@@ -187,7 +191,7 @@ export default function NotecardFloater({
   };
 
   const handleSave = async () => {
-    if (isReadOnly || isOversized || isSaving) return;
+    if (isReadOnly || !canModify || isOversized || isSaving) return;
     setIsSaving(true);
     setErrorMessage('');
 
@@ -233,7 +237,11 @@ export default function NotecardFloater({
   };
 
   const handleSaveToInventory = () => {
-    // Secondary journey: Save previewed notecard to agent inventory
+    // Secondary journey: Save previewed notecard to agent inventory (requires PERM_COPY)
+    if (!canCopy) {
+      actions.notify?.('Cannot save to inventory: copy permission is not granted.');
+      return;
+    }
     if (currentItem && app.inventory?.createItem) {
       try {
         app.inventory.createItem({
@@ -487,25 +495,27 @@ export default function NotecardFloater({
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 {isReadOnly ? (
                   <>
-                    <FocusRing ringColor={V.pri} borderRadius={V.rs}>
-                      <button
-                        type="button"
-                        onClick={handleSaveToInventory}
-                        style={{
-                          height: '28px',
-                          padding: '0 12px',
-                          background: V.pri,
-                          color: V.onpri || V.bg,
-                          border: 'none',
-                          borderRadius: V.rs,
-                          fontSize: '11px',
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                        }}
-                      >
-                        Save to Inventory
-                      </button>
-                    </FocusRing>
+                    {canCopy && (
+                      <FocusRing ringColor={V.pri} borderRadius={V.rs}>
+                        <button
+                          type="button"
+                          onClick={handleSaveToInventory}
+                          style={{
+                            height: '28px',
+                            padding: '0 12px',
+                            background: V.pri,
+                            color: V.onpri || V.bg,
+                            border: 'none',
+                            borderRadius: V.rs,
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          Save to Inventory
+                        </button>
+                      </FocusRing>
+                    )}
                     <FocusRing ringColor={V.pri} borderRadius={V.rs}>
                       <button
                         type="button"

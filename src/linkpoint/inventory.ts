@@ -734,12 +734,13 @@ export class InventoryManager extends Utils.EventEmitter {
     return true;
   }
 
-  moveItemToFolder(id: string, targetFolderId: string): boolean {
+  async moveItemToFolder(id: string, targetFolderId: string): Promise<boolean> {
     const entry = this.items.get(id) || this.folders.get(id);
     if (!entry) return false;
     if (entry.id === targetFolderId) return false;
 
-    if (entry.type === 'folder') {
+    const isFolder = entry.type === 'folder' || this.folders.has(id);
+    if (isFolder) {
       let curr: any = this.folders.get(targetFolderId);
       while (curr) {
         if (curr.id === id) return false;
@@ -749,6 +750,17 @@ export class InventoryManager extends Utils.EventEmitter {
 
     const targetFolder = this.folders.get(targetFolderId);
     if (!targetFolder) return false;
+
+    if (!slBridge.connected) {
+      throw new Error('Cannot move inventory item while disconnected from simulator.');
+    }
+
+    // Commit parent change to simulator (AISv3 with UDP fallback) before mutating local caches.
+    if (isFolder) {
+      await slBridge.moveInventoryFolder(id, targetFolderId);
+    } else {
+      await slBridge.moveInventoryItem(id, targetFolderId);
+    }
 
     if (entry.parent) {
       const oldParent = this.folders.get(entry.parent);
@@ -765,6 +777,7 @@ export class InventoryManager extends Utils.EventEmitter {
       targetFolder.children.push(id);
     }
 
+    void this.persistToCache();
     this.emit('inventory_updated');
     return true;
   }
@@ -1201,35 +1214,22 @@ export class InventoryManager extends Utils.EventEmitter {
     folder.children = [];
   }
 
-  moveToTrash(id: string): boolean {
+  async moveToTrash(id: string): Promise<boolean> {
     const entry = this.items.get(id) || this.folders.get(id);
     if (!entry) return false;
     if (this.isProtectedFolder(id)) return false;
 
-    let trashFolder = this.getTrashFolder();
-    if (!trashFolder) {
-      const rootId = this.rootFolder?.id || '';
-      trashFolder = this._addNormalizedFolder(
-        {
-          id: typeof Utils.generateUUID === 'function' ? Utils.generateUUID() : 'trash-folder',
-          name: 'Trash',
-          parent: rootId,
-          folderType: LLFolderType.Trash,
-          typeDefault: 13,
-          children: [],
-        },
-        rootId,
-      );
+    if (!slBridge.connected) {
+      throw new Error('Cannot move item to Trash while disconnected from simulator.');
     }
 
-    if (!trashFolder) return false;
+    const trashFolder = this.getTrashFolder();
+    if (!trashFolder) {
+      throw new Error('Trash folder not found in inventory.');
+    }
     if (entry.parent === trashFolder.id) return true;
 
-    const moved = this.moveItemToFolder(id, trashFolder.id);
-    if (moved) {
-      void this.persistToCache();
-    }
-    return moved;
+    return await this.moveItemToFolder(id, trashFolder.id);
   }
 
   async permanentlyDeleteItem(id: string): Promise<boolean> {

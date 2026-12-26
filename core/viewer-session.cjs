@@ -58,6 +58,7 @@ const {
   serializeObject,
   serializeFriend,
 } = require('./serializers.cjs');
+const { normalizePermissions } = require('./permissions.cjs');
 const {
   DirFindQueryMessage,
 } = require('@caspertech/node-metaverse/dist/lib/classes/messages/DirFindQuery');
@@ -550,6 +551,18 @@ const {
   RemoveInventoryFolderMessage,
 } = require('@caspertech/node-metaverse/dist/lib/classes/messages/RemoveInventoryFolder');
 const {
+  MoveInventoryItemMessage,
+} = require('@caspertech/node-metaverse/dist/lib/classes/messages/MoveInventoryItem');
+const {
+  MoveInventoryFolderMessage,
+} = require('@caspertech/node-metaverse/dist/lib/classes/messages/MoveInventoryFolder');
+const {
+  ObjectSelectMessage,
+} = require('@caspertech/node-metaverse/dist/lib/classes/messages/ObjectSelect');
+const {
+  ObjectDeselectMessage,
+} = require('@caspertech/node-metaverse/dist/lib/classes/messages/ObjectDeselect');
+const {
   UpdateInventoryItemMessage,
 } = require('@caspertech/node-metaverse/dist/lib/classes/messages/UpdateInventoryItem');
 const {
@@ -662,12 +675,8 @@ function serializeSkeletonInventoryItem(item) {
       : typeof item.creationDate === 'number'
         ? Math.floor(item.creationDate)
         : 0;
-  const baseMask = typeof perms.baseMask === 'number' ? perms.baseMask >>> 0 : 0x0008e000;
-  const ownerMask = typeof perms.ownerMask === 'number' ? perms.ownerMask >>> 0 : baseMask;
-  const groupMask = typeof perms.groupMask === 'number' ? perms.groupMask >>> 0 : 0;
-  const everyoneMask = typeof perms.everyoneMask === 'number' ? perms.everyoneMask >>> 0 : 0;
-  const nextOwnerMask =
-    typeof perms.nextOwnerMask === 'number' ? perms.nextOwnerMask >>> 0 : 0x00082000;
+  const normalizedPerms = normalizePermissions(perms, Boolean(perms.groupOwned ?? item.groupOwned));
+  const { baseMask, ownerMask, groupMask, everyoneMask, nextOwnerMask } = normalizedPerms;
 
   return {
     id: item.itemID?.toString?.() || item.id,
@@ -681,7 +690,7 @@ function serializeSkeletonInventoryItem(item) {
     ownerId,
     lastOwnerId,
     groupId,
-    groupOwned: Boolean(perms.groupOwned ?? item.groupOwned),
+    groupOwned: normalizedPerms.groupOwned,
     creationDate,
     flags: typeof item.flags === 'number' ? item.flags >>> 0 : 0,
     saleType: typeof item.saleType === 'number' ? item.saleType : 0,
@@ -692,7 +701,7 @@ function serializeSkeletonInventoryItem(item) {
       groupMask,
       everyoneMask,
       nextOwnerMask,
-      groupOwned: Boolean(perms.groupOwned ?? item.groupOwned),
+      groupOwned: normalizedPerms.groupOwned,
     },
     folder: false,
   };
@@ -1062,66 +1071,155 @@ class ViewerSession {
   }
 
   /**
-   * Download a notecard asset through ViewerAsset capability, falling back to simulator transfer.
+   * Download a notecard asset through ViewerAsset capability or simulator inventory transfer.
+   * Zero-UUID or restricted inventory notecards use TransferSourceType.SimInventoryItem.
    */
-  async downloadNotecard(assetId) {
-    if (!assetId) throw new Error('A notecard asset ID is required');
+  async downloadNotecard(assetId, options = {}) {
+    const ZERO_UUID = '00000000-0000-0000-0000-000000000000';
+    const rawAssetId = typeof assetId === 'string' ? assetId.trim() : '';
+    const itemId = typeof options?.itemId === 'string' ? options.itemId.trim() : '';
+    const ownerId = typeof options?.ownerId === 'string' ? options.ownerId.trim() : '';
+    const hasUsableAssetId = Boolean(rawAssetId && rawAssetId !== ZERO_UUID);
+
+    if (!hasUsableAssetId && !itemId) {
+      throw new Error('A notecard asset ID or item ID is required');
+    }
+
     const caps = this.currentRegion()?.caps;
-    if (caps?.getCapability) {
+    if (hasUsableAssetId && caps?.getCapability) {
       try {
         const capUrl = await caps.getCapability('ViewerAsset');
         if (capUrl && typeof caps.requestGet === 'function') {
-          const url = appendCapabilityQuery(capUrl, 'notecard_id', assetId);
+          const url = appendCapabilityQuery(capUrl, 'notecard_id', rawAssetId);
           const response = await caps.requestGet(url, { responseType: 'buffer' });
           if (response?.body) {
-            return Buffer.isBuffer(response.body) ? response.body : Buffer.from(response.body);
+            const buf = Buffer.isBuffer(response.body) ? response.body : Buffer.from(response.body);
+            if (buf.length > 0) return buf;
           }
         }
       } catch (capErr) {
         console.warn(
-          `[SL Session] ViewerAsset notecard download failed for ${assetId}:`,
+          `[SL Session] ViewerAsset notecard download failed for ${rawAssetId}:`,
           capErr.message || capErr,
         );
       }
     }
-    // Fallback: asset transfer packet via node-metaverse clientCommands
-    if (this.bot?.clientCommands?.asset?.transfer) {
-      try {
-        const { AssetType, UUID } = require('@caspertech/node-metaverse');
-        const {
-          TransferChannelType,
-        } = require('@caspertech/node-metaverse/dist/lib/enums/TransferChannelType');
-        const {
-          TransferSourceType,
-        } = require('@caspertech/node-metaverse/dist/lib/enums/TransferSourceTypes');
-        const params = Buffer.alloc(20);
-        new UUID(assetId).writeToBuffer(params, 0);
-        params.writeInt32LE(AssetType.Notecard, 16);
-        const buffer = await this.bot.clientCommands.asset.transfer(
-          TransferChannelType.Asset,
-          TransferSourceType.Asset,
-          false,
-          params,
-        );
-        if (buffer && buffer.length > 0) return buffer;
-      } catch (transferErr) {
-        console.warn(
-          `[SL Session] Asset transfer failed for ${assetId}:`,
-          transferErr.message || transferErr,
-        );
+
+    const assetCommands = this.bot?.clientCommands?.asset;
+    if (assetCommands?.transfer || assetCommands?.downloadInventoryAsset) {
+      const {
+        TransferChannelType,
+      } = require('@caspertech/node-metaverse/dist/lib/enums/TransferChannelType');
+      const {
+        TransferSourceType,
+      } = require('@caspertech/node-metaverse/dist/lib/enums/TransferSourceTypes');
+
+      const toUuid = (value) => {
+        if (!value) return UUID.zero();
+        if (typeof value.writeToBuffer === 'function') return value;
+        const str = typeof value === 'string' ? value : value.toString?.();
+        if (typeof str === 'string' && str) {
+          try {
+            return new UUID(str);
+          } catch {
+            return UUID.zero();
+          }
+        }
+        return UUID.zero();
+      };
+
+      // Restricted or zero-UUID inventory notecards MUST use TransferSourceType.SimInventoryItem
+      if (itemId && itemId !== ZERO_UUID) {
+        try {
+          const region = this.currentRegion();
+          const agentUUID = toUuid(this.identity?.agent_id || this.bot?.agent?.agentID);
+          const sessionUUID = toUuid(region?.circuit?.sessionID);
+          const resolvedOwnerUUID = toUuid(
+            ownerId || this.identity?.agent_id || this.bot?.agent?.agentID,
+          );
+          const itemUUID = toUuid(itemId);
+          const assetUUID = hasUsableAssetId ? toUuid(rawAssetId) : UUID.zero();
+
+          let buffer = null;
+          if (typeof assetCommands.transfer === 'function') {
+            const transferParams = Buffer.alloc(100);
+            agentUUID.writeToBuffer(transferParams, 0);
+            sessionUUID.writeToBuffer(transferParams, 16);
+            resolvedOwnerUUID.writeToBuffer(transferParams, 32);
+            UUID.zero().writeToBuffer(transferParams, 48); // objectID
+            itemUUID.writeToBuffer(transferParams, 64);
+            assetUUID.writeToBuffer(transferParams, 80);
+            transferParams.writeInt32LE(AssetType.Notecard, 96);
+            buffer = await assetCommands.transfer(
+              TransferChannelType.Asset,
+              TransferSourceType.SimInventoryItem,
+              false,
+              transferParams,
+            );
+          } else if (typeof assetCommands.downloadInventoryAsset === 'function') {
+            buffer = await assetCommands.downloadInventoryAsset(
+              itemUUID,
+              resolvedOwnerUUID,
+              AssetType.Notecard,
+              false,
+              UUID.zero(),
+              assetUUID,
+              undefined,
+              TransferSourceType.SimInventoryItem,
+              TransferChannelType.Asset,
+            );
+          }
+          if (buffer && buffer.length > 0) return buffer;
+        } catch (invTransferErr) {
+          console.warn(
+            `[SL Session] SimInventoryItem notecard transfer failed for item ${itemId}:`,
+            invTransferErr.message || invTransferErr,
+          );
+        }
+      }
+
+      // Direct Asset transfer fallback when a non-zero asset UUID is available
+      if (hasUsableAssetId && typeof assetCommands.transfer === 'function') {
+        try {
+          const params = Buffer.alloc(20);
+          new UUID(rawAssetId).writeToBuffer(params, 0);
+          params.writeInt32LE(AssetType.Notecard, 16);
+          const buffer = await assetCommands.transfer(
+            TransferChannelType.Asset,
+            TransferSourceType.Asset,
+            false,
+            params,
+          );
+          if (buffer && buffer.length > 0) return buffer;
+        } catch (transferErr) {
+          console.warn(
+            `[SL Session] Asset transfer failed for ${rawAssetId}:`,
+            transferErr.message || transferErr,
+          );
+        }
       }
     }
-    throw new Error(`Notecard ${assetId} unavailable: ViewerAsset capability failed`);
+
+    throw new Error(
+      `Notecard ${rawAssetId || itemId} unavailable: ViewerAsset and simulator transfer failed`,
+    );
   }
 
-  async fetchNotecard({ id, itemId } = {}) {
-    const assetId = id || itemId;
-    if (!assetId) throw new Error('A notecard asset ID or item ID is required');
+  async fetchNotecard({ id, assetId, itemId, ownerId } = {}) {
+    const ZERO_UUID = '00000000-0000-0000-0000-000000000000';
+    const resolvedAssetId = String(assetId ?? id ?? '').trim();
+    const resolvedItemId = String(itemId || '').trim();
+    if ((!resolvedAssetId || resolvedAssetId === ZERO_UUID) && !resolvedItemId) {
+      throw new Error('A notecard asset ID or item ID is required');
+    }
     this.requireBot();
-    const buffer = await this.queueAssetDownload(() => this.downloadNotecard(assetId));
+    const buffer = await this.queueAssetDownload(() =>
+      this.downloadNotecard(resolvedAssetId, { itemId: resolvedItemId, ownerId }),
+    );
     return {
-      id: assetId,
-      itemId: itemId || id,
+      id: resolvedAssetId || resolvedItemId,
+      assetId: resolvedAssetId,
+      itemId: resolvedItemId || resolvedAssetId,
       data: buffer.toString('utf-8'),
       base64: buffer.toString('base64'),
       size: buffer.length,
@@ -1731,6 +1829,16 @@ class ViewerSession {
       events.onObjectUpdatedEvent.subscribe((event) => this.streamObject('object-update', event)),
     );
     this.subscribe(events.onObjectUpdatedTerseEvent, 'object-update', serializeObject);
+    if (events.onObjectResolvedEvent?.subscribe) {
+      this.subscriptions.push(
+        events.onObjectResolvedEvent.subscribe((event) => {
+          const obj = event?.object;
+          if (!obj) return;
+          const localID = obj.ID ?? event.localID ?? 0;
+          this.send('object-update', serializeObject({ localID, object: obj }));
+        }),
+      );
+    }
     this.subscribe(events.onObjectKilledEvent, 'object-remove', (event) => ({
       id: event.objectID?.toString() || String(event.localID),
       localId: event.localID,
@@ -4650,12 +4758,255 @@ class ViewerSession {
     };
   }
 
-  async purgeInventoryTrash({ folderId } = {}) {
+  async selectObject({ localId, localIds } = {}) {
     const bot = this.requireBot();
     const region = this.currentRegion();
     const circuit = region?.circuit;
     const agentId = this.identity?.agent_id || bot.agent?.agentID;
     if (!circuit?.sendMessage || !agentId) throw new Error('Not connected to simulator');
+
+    const ids = (Array.isArray(localIds) ? localIds : localId != null ? [localId] : [])
+      .map((n) => Number(n))
+      .filter((n) => Number.isInteger(n) && n > 0);
+    if (ids.length === 0) throw new Error('A valid object localId is required');
+
+    const msg = new ObjectSelectMessage();
+    msg.AgentData = {
+      AgentID: typeof agentId === 'string' ? new UUID(agentId) : agentId,
+      SessionID: circuit.sessionID
+        ? typeof circuit.sessionID === 'string'
+          ? new UUID(circuit.sessionID)
+          : circuit.sessionID
+        : UUID.zero(),
+    };
+    msg.ObjectData = ids.map((id) => ({ ObjectLocalID: id }));
+    circuit.sendMessage(msg, PacketFlags.Reliable);
+    return { success: true, localIds: ids };
+  }
+
+  async deselectObject({ localId, localIds } = {}) {
+    const bot = this.requireBot();
+    const region = this.currentRegion();
+    const circuit = region?.circuit;
+    const agentId = this.identity?.agent_id || bot.agent?.agentID;
+    if (!circuit?.sendMessage || !agentId) throw new Error('Not connected to simulator');
+
+    const ids = (Array.isArray(localIds) ? localIds : localId != null ? [localId] : [])
+      .map((n) => Number(n))
+      .filter((n) => Number.isInteger(n) && n > 0);
+    if (ids.length === 0) return { success: true, localIds: [] };
+
+    const msg = new ObjectDeselectMessage();
+    msg.AgentData = {
+      AgentID: typeof agentId === 'string' ? new UUID(agentId) : agentId,
+      SessionID: circuit.sessionID
+        ? typeof circuit.sessionID === 'string'
+          ? new UUID(circuit.sessionID)
+          : circuit.sessionID
+        : UUID.zero(),
+    };
+    msg.ObjectData = ids.map((id) => ({ ObjectLocalID: id }));
+    circuit.sendMessage(msg, PacketFlags.Reliable);
+    return { success: true, localIds: ids };
+  }
+
+  async _requestInventoryAPIv3(method, relativePath, llsdPayload) {
+    const region = this.currentRegion();
+    const caps = region?.caps;
+    if (!caps || typeof caps.getCapability !== 'function') {
+      return { usedAis: false, fallbackToUdp: true };
+    }
+    let baseUrl = null;
+    try {
+      if (typeof caps.isCapAvailable === 'function') {
+        const available = await caps.isCapAvailable('InventoryAPIv3');
+        if (available) {
+          baseUrl = await caps.getCapability('InventoryAPIv3');
+        }
+      } else {
+        baseUrl = await caps.getCapability('InventoryAPIv3');
+      }
+    } catch {
+      baseUrl = null;
+    }
+    if (!baseUrl || typeof baseUrl !== 'string') {
+      return { usedAis: false, fallbackToUdp: true };
+    }
+
+    const url = `${baseUrl.replace(/\/+$/, '')}/${relativePath.replace(/^\/+/, '')}`;
+    const xmlBody = llsdPayload !== undefined ? LLSD.LLSD.formatXML(llsdPayload) : undefined;
+    const fetchFn = this._fetchImpl || globalThis.fetch;
+    if (typeof fetchFn !== 'function') {
+      return { usedAis: false, fallbackToUdp: true };
+    }
+
+    const response = await fetchFn(url, {
+      method,
+      headers: {
+        Accept: 'application/llsd+xml',
+        ...(xmlBody !== undefined ? { 'Content-Type': 'application/llsd+xml' } : {}),
+      },
+      ...(xmlBody !== undefined ? { body: xmlBody } : {}),
+    });
+
+    if (response.status === 405 || response.status === 501) {
+      return { usedAis: false, fallbackToUdp: true, status: response.status };
+    }
+
+    const text = typeof response.text === 'function' ? await response.text() : '';
+    if (!response.ok) {
+      throw new Error(`InventoryAPIv3 ${method} failed with HTTP ${response.status}`);
+    }
+
+    let parsed = null;
+    if (text && text.trim().length > 0) {
+      try {
+        parsed = LLSD.LLSD.parseXML(text);
+      } catch (parseErr) {
+        throw new Error(
+          `InventoryAPIv3 returned invalid LLSD response: ${parseErr?.message || parseErr}`,
+        );
+      }
+      if (parsed && typeof parsed === 'object') {
+        if (parsed.error || parsed.error_code || parsed.status === 'error') {
+          throw new Error(
+            `InventoryAPIv3 rejected mutation: ${parsed.error || parsed.message || parsed.error_code}`,
+          );
+        }
+      }
+    }
+
+    return { usedAis: true, fallbackToUdp: false, status: response.status, data: parsed };
+  }
+
+  async moveInventoryItem({ itemId, targetFolderId, newName } = {}) {
+    if (!itemId) throw new Error('itemId is required');
+    if (!targetFolderId) throw new Error('targetFolderId is required');
+    const bot = this.requireBot();
+    const region = this.currentRegion();
+    const circuit = region?.circuit;
+    const agentId = this.identity?.agent_id || bot.agent?.agentID;
+    if (!agentId) throw new Error('Not connected to simulator');
+
+    const payload = {
+      parent_id: new LLSD.UUID(String(targetFolderId)),
+      ...(newName ? { name: String(newName) } : {}),
+    };
+    const aisResult = await this._requestInventoryAPIv3(
+      'PATCH',
+      `item/${encodeURIComponent(String(itemId))}`,
+      payload,
+    );
+
+    let transport = 'aisv3';
+    if (aisResult.fallbackToUdp) {
+      if (!circuit?.sendMessage) throw new Error('Not connected to simulator');
+      const msg = new MoveInventoryItemMessage();
+      msg.AgentData = {
+        AgentID: typeof agentId === 'string' ? new UUID(agentId) : agentId,
+        SessionID: circuit.sessionID
+          ? typeof circuit.sessionID === 'string'
+            ? new UUID(circuit.sessionID)
+            : circuit.sessionID
+          : UUID.zero(),
+        Stamp: true,
+      };
+      msg.InventoryData = [
+        {
+          ItemID: typeof itemId === 'string' ? new UUID(itemId) : itemId,
+          FolderID: typeof targetFolderId === 'string' ? new UUID(targetFolderId) : targetFolderId,
+          NewName: Buffer.from(newName ? `${String(newName)}\0` : '\0', 'utf8'),
+        },
+      ];
+      circuit.sendMessage(msg, PacketFlags.Reliable);
+      transport = 'udp';
+    }
+
+    try {
+      const skeleton = bot.agent?.inventory?.main?.skeleton;
+      if (skeleton) {
+        let movedItem = null;
+        for (const folder of skeleton.values()) {
+          if (Array.isArray(folder.items)) {
+            const idx = folder.items.findIndex((i) => i.itemID?.toString() === itemId);
+            if (idx >= 0) {
+              movedItem = folder.items.splice(idx, 1)[0];
+              break;
+            }
+          }
+        }
+        const destFolder = skeleton.get(targetFolderId);
+        if (movedItem && destFolder) {
+          movedItem.parentID = new UUID(String(targetFolderId));
+          if (newName) movedItem.name = String(newName);
+          if (!Array.isArray(destFolder.items)) destFolder.items = [];
+          destFolder.items.push(movedItem);
+        }
+      }
+    } catch {
+      /* ignore local skeleton sync errors */
+    }
+
+    return { success: true, itemId, targetFolderId, transport };
+  }
+
+  async moveInventoryFolder({ folderId, targetFolderId } = {}) {
+    if (!folderId) throw new Error('folderId is required');
+    if (!targetFolderId) throw new Error('targetFolderId is required');
+    const bot = this.requireBot();
+    const region = this.currentRegion();
+    const circuit = region?.circuit;
+    const agentId = this.identity?.agent_id || bot.agent?.agentID;
+    if (!agentId) throw new Error('Not connected to simulator');
+
+    const aisResult = await this._requestInventoryAPIv3(
+      'PATCH',
+      `category/${encodeURIComponent(String(folderId))}`,
+      { parent_id: new LLSD.UUID(String(targetFolderId)) },
+    );
+
+    let transport = 'aisv3';
+    if (aisResult.fallbackToUdp) {
+      if (!circuit?.sendMessage) throw new Error('Not connected to simulator');
+      const msg = new MoveInventoryFolderMessage();
+      msg.AgentData = {
+        AgentID: typeof agentId === 'string' ? new UUID(agentId) : agentId,
+        SessionID: circuit.sessionID
+          ? typeof circuit.sessionID === 'string'
+            ? new UUID(circuit.sessionID)
+            : circuit.sessionID
+          : UUID.zero(),
+        Stamp: true,
+      };
+      msg.InventoryData = [
+        {
+          FolderID: typeof folderId === 'string' ? new UUID(folderId) : folderId,
+          ParentID: typeof targetFolderId === 'string' ? new UUID(targetFolderId) : targetFolderId,
+        },
+      ];
+      circuit.sendMessage(msg, PacketFlags.Reliable);
+      transport = 'udp';
+    }
+
+    try {
+      const skeleton = bot.agent?.inventory?.main?.skeleton;
+      const movedFolder = skeleton?.get(folderId);
+      if (movedFolder) {
+        movedFolder.parentID = new UUID(String(targetFolderId));
+      }
+    } catch {
+      /* ignore local skeleton sync errors */
+    }
+
+    return { success: true, folderId, targetFolderId, transport };
+  }
+
+  async purgeInventoryTrash({ folderId } = {}) {
+    const bot = this.requireBot();
+    const region = this.currentRegion();
+    const circuit = region?.circuit;
+    const agentId = this.identity?.agent_id || bot.agent?.agentID;
+    if (!agentId) throw new Error('Not connected to simulator');
 
     let targetFolderId = folderId;
     if (!targetFolderId) {
@@ -4677,19 +5028,29 @@ class ViewerSession {
       throw new Error('Trash folder not found');
     }
 
-    const msg = new PurgeInventoryDescendentsMessage();
-    msg.AgentData = {
-      AgentID: typeof agentId === 'string' ? new UUID(agentId) : agentId,
-      SessionID: circuit.sessionID
-        ? typeof circuit.sessionID === 'string'
-          ? new UUID(circuit.sessionID)
-          : circuit.sessionID
-        : UUID.zero(),
-    };
-    msg.InventoryData = {
-      FolderID: typeof targetFolderId === 'string' ? new UUID(targetFolderId) : targetFolderId,
-    };
-    circuit.sendMessage(msg, PacketFlags.Reliable);
+    const aisResult = await this._requestInventoryAPIv3(
+      'DELETE',
+      `category/${encodeURIComponent(String(targetFolderId))}/children`,
+    );
+
+    let transport = 'aisv3';
+    if (aisResult.fallbackToUdp) {
+      if (!circuit?.sendMessage) throw new Error('Not connected to simulator');
+      const msg = new PurgeInventoryDescendentsMessage();
+      msg.AgentData = {
+        AgentID: typeof agentId === 'string' ? new UUID(agentId) : agentId,
+        SessionID: circuit.sessionID
+          ? typeof circuit.sessionID === 'string'
+            ? new UUID(circuit.sessionID)
+            : circuit.sessionID
+          : UUID.zero(),
+      };
+      msg.InventoryData = {
+        FolderID: typeof targetFolderId === 'string' ? new UUID(targetFolderId) : targetFolderId,
+      };
+      circuit.sendMessage(msg, PacketFlags.Reliable);
+      transport = 'udp';
+    }
 
     try {
       const skeleton = bot.agent?.inventory?.main?.skeleton;
@@ -4707,7 +5068,7 @@ class ViewerSession {
       /* ignore cache cleanup failure */
     }
 
-    return { success: true, folderId: targetFolderId };
+    return { success: true, folderId: targetFolderId, transport };
   }
 
   async removeInventoryItem({ itemId } = {}) {

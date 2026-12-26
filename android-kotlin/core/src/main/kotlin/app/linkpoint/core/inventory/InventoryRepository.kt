@@ -40,7 +40,10 @@ class InventoryRepository(
         )
 
     suspend fun moveItem(itemId: String, targetFolderId: String, newName: String = ""): String =
-        udpDataSource.moveItem(itemId, targetFolderId, newName)
+        fallbackOnUnavailable(
+            aisBlock = { it.moveItem(itemId, targetFolderId) },
+            udpBlock = { udpDataSource.moveItem(itemId, targetFolderId, newName) },
+        )
 
     suspend fun createFolder(parentId: String, name: String, folderType: Int = -1): String =
         fallbackOnUnavailable(
@@ -64,6 +67,12 @@ class InventoryRepository(
         fallbackOnUnavailable(
             aisBlock = { it.deleteItem(itemId) },
             udpBlock = { udpDataSource.deleteItem(itemId) },
+        )
+
+    suspend fun purgeCategory(folderId: String): Boolean =
+        fallbackOnUnavailable(
+            aisBlock = { it.purgeCategory(folderId) },
+            udpBlock = { udpDataSource.purgeFolder(folderId) },
         )
 
     suspend fun incrementCofVersion(): Int? {

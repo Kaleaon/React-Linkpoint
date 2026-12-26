@@ -102,6 +102,27 @@ object Messages {
         return Outgoing(Msg.AgentUpdate, w.toByteArray(), false)
     }
 
+    fun objectSelect(agentId: UUID, sessionId: UUID, localIds: List<Long>): Outgoing {
+        val w = agentData(agentId, sessionId).u8(localIds.size)
+        for (id in localIds) w.u32(id)
+        return Outgoing(Msg.ObjectSelect, w.toByteArray(), true)
+    }
+
+    fun objectDeselect(agentId: UUID, sessionId: UUID, localIds: List<Long>): Outgoing {
+        val w = agentData(agentId, sessionId).u8(localIds.size)
+        for (id in localIds) w.u32(id)
+        return Outgoing(Msg.ObjectDeselect, w.toByteArray(), true)
+    }
+
+    fun purgeInventoryDescendents(agentId: UUID, sessionId: UUID, folderId: UUID): Outgoing =
+        Outgoing(
+            Msg.PurgeInventoryDescendents,
+            agentData(agentId, sessionId)
+                .uuid(folderId)
+                .toByteArray(),
+            true,
+        )
+
     /** chatType: 0 whisper, 1 normal, 2 shout. */
     fun chatFromViewer(agentId: UUID, sessionId: UUID, text: String, chatType: Int, channel: Int) =
         Outgoing(Msg.ChatFromViewer, agentData(agentId, sessionId).str2(text).u8(chatType).s32(channel).toByteArray(), true)

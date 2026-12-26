@@ -18,6 +18,7 @@ import { app } from '../linkpoint/app';
 import { liveRegionAnnouncer } from '../services/LiveRegionAnnouncer';
 import { deskKind, deskGeometry } from '../theme/deskStyle.js';
 import { matchesKeyBinding } from '../linkpoint/key-bindings';
+import { canModifyItem } from '../linkpoint/permissions';
 
 export const FLOATER_STATE_STORAGE_KEY = 'linkpoint_floater_state';
 
@@ -1285,8 +1286,9 @@ export function useAppState() {
   // ---- notecard floater actions ------------------------------------------
   const openNotecard = useCallback(
     (item, options = {}) => {
+      const canModify = canModifyItem(item);
       setNotecardItem(item || null);
-      setNotecardReadOnly(Boolean(options.readOnly));
+      setNotecardReadOnly(Boolean(options.readOnly) || !canModify);
       if (options.text !== undefined && item?.id) {
         setNotecardDrafts((prev) => ({ ...prev, [item.id]: options.text }));
       }

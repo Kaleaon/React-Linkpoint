@@ -4,6 +4,7 @@
 // exactly these shapes, and the client reads them without caring which one it is talking to.
 const { PCode } = require('@caspertech/node-metaverse');
 const actions = require('./sl-actions.cjs');
+const { PERM_MODIFY, normalizePermissions } = require('./permissions.cjs');
 
 function finite(value, fallback = 0) {
   return Number.isFinite(value) ? value : fallback;
@@ -267,10 +268,47 @@ function primAppearance(object) {
   };
 }
 
+function uuidString(value) {
+  if (!value) return undefined;
+  const str = typeof value === 'string' ? value : value.toString?.();
+  if (!str || str === '00000000-0000-0000-0000-000000000000') return undefined;
+  return str;
+}
+
 function serializeObject(event) {
   const object = event.object;
   const rotation = object.Rotation || { x: 0, y: 0, z: 0, w: 1 };
   const attachment = actions.attachmentInfo(object);
+  const updateFlags =
+    typeof object.Flags === 'number'
+      ? object.Flags >>> 0
+      : typeof object.updateFlags === 'number'
+        ? object.updateFlags >>> 0
+        : 0;
+  const creatorId = uuidString(object.creatorID ?? object.CreatorID ?? object.creatorId);
+  const ownerId = uuidString(object.OwnerID ?? object.ownerID ?? object.ownerId);
+  const groupId = uuidString(object.groupID ?? object.GroupID ?? object.groupId);
+  const lastOwnerId = uuidString(object.lastOwnerID ?? object.LastOwnerID ?? object.lastOwnerId);
+  const hasHydratedPermissions =
+    typeof object.ownerMask === 'number' ||
+    typeof object.OwnerMask === 'number' ||
+    typeof object.baseMask === 'number' ||
+    typeof object.BaseMask === 'number' ||
+    (object.permissions && typeof object.permissions === 'object');
+  const permissions = hasHydratedPermissions
+    ? normalizePermissions(
+        object.permissions || {
+          baseMask: object.baseMask ?? object.BaseMask,
+          ownerMask: object.ownerMask ?? object.OwnerMask,
+          groupMask: object.groupMask ?? object.GroupMask,
+          everyoneMask: object.everyoneMask ?? object.EveryoneMask,
+          nextOwnerMask: object.nextOwnerMask ?? object.NextOwnerMask,
+        },
+        Boolean(object.groupOwned),
+      )
+    : undefined;
+  const isAvatar = object.PCode === PCode.Avatar;
+
   return {
     id: object.FullID?.toString() || String(event.localID),
     localId: event.localID,
@@ -281,11 +319,27 @@ function serializeObject(event) {
     // relative to an avatar attachment joint.
     attachment: Boolean(object.IsAttachment && attachment.attachmentPoint),
     pcode: object.PCode,
-    avatar: object.PCode === PCode.Avatar,
+    avatar: isAvatar,
+    updateFlags,
     position: vector(object.Position),
     scale: vector(object.Scale, [0.5, 0.5, 0.5]),
     rotation: [finite(rotation.x), finite(rotation.y), finite(rotation.z), finite(rotation.w, 1)],
     name: object.name || '',
+    description: object.description || '',
+    ...(creatorId ? { creatorId } : {}),
+    ...(ownerId ? { ownerId } : {}),
+    ...(groupId ? { groupId } : {}),
+    ...(lastOwnerId ? { lastOwnerId } : {}),
+    ...(permissions
+      ? {
+          permissions,
+          ownerMask: permissions.ownerMask,
+          canModify: !isAvatar && (permissions.ownerMask & PERM_MODIFY) !== 0,
+        }
+      : {
+          ownerMask: 0,
+          canModify: false,
+        }),
     ...(Array.isArray(object.VisualParam) ? { visualParams: object.VisualParam } : {}),
     ...(Array.isArray(object.AppearanceHover) ? { appearanceHover: object.AppearanceHover } : {}),
     ...(object.AppearanceData && typeof object.AppearanceData === 'object'

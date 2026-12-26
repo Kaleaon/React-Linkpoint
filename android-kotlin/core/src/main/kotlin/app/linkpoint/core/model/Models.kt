@@ -49,12 +49,50 @@ sealed class ViewerNotice {
     data class Error(val text: String) : ViewerNotice()
 }
 
+/** Canonical Second Life asset permission bitmasks (LSL PERM_* constants). */
+object AssetPermissions {
+    const val PERM_NONE: Int = 0x00000000
+    const val PERM_TRANSFER: Int = 0x00002000
+    const val PERM_MODIFY: Int = 0x00004000
+    const val PERM_COPY: Int = 0x00008000
+    const val PERM_EXPORT: Int = 0x00010000
+    const val PERM_MOVE: Int = 0x00080000
+    const val PERM_ALL: Int = 0x7FFFFFFF
+}
+
+/**
+ * Fail-closed permission masks for inventory items and scene objects.
+ * Missing or unhydrated permission records default to 0x00000000 (false).
+ */
+data class PermissionMasks(
+    val baseMask: Int = AssetPermissions.PERM_NONE,
+    val ownerMask: Int = AssetPermissions.PERM_NONE,
+    val groupMask: Int = AssetPermissions.PERM_NONE,
+    val everyoneMask: Int = AssetPermissions.PERM_NONE,
+    val nextOwnerMask: Int = AssetPermissions.PERM_NONE,
+    val groupOwned: Boolean = false,
+) {
+    val canModify: Boolean get() = (ownerMask and AssetPermissions.PERM_MODIFY) != 0
+    val canCopy: Boolean get() = (ownerMask and AssetPermissions.PERM_COPY) != 0
+    val canTransfer: Boolean get() = (ownerMask and AssetPermissions.PERM_TRANSFER) != 0
+    val canMove: Boolean get() = (ownerMask and AssetPermissions.PERM_MOVE) != 0
+
+    companion object {
+        val NONE = PermissionMasks()
+    }
+}
+
 data class InventoryFolder(val id: UUID, val parentId: UUID?, val name: String, val typeDefault: Int, val version: Int)
 
 data class InventoryItem(
     val id: UUID, val parentId: UUID, val name: String,
     /** Asset type: 0 texture, 1 sound, 3 landmark, 5 clothing, 6 object, 7 notecard, 10 script, 13 body part, 20 animation, 21 gesture, 49 mesh. */
     val assetType: Int, val invType: Int, val description: String, val assetId: UUID?,
+    val permissions: PermissionMasks = PermissionMasks.NONE,
+    val creatorId: UUID? = null,
+    val ownerId: UUID? = null,
+    val groupId: UUID? = null,
+    val flags: Long = 0L,
 )
 
 /** The resident's inventory as far as it has been fetched: the folder tree from login plus folder contents on demand. */

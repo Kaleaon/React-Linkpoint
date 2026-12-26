@@ -85,7 +85,8 @@ class FakeSim(val regionName: String = "Testville", val gridX: Int = 1000, val g
                 Msg.MoveInventoryFolder,
                 Msg.MoveInventoryItem,
                 Msg.RemoveInventoryFolder,
-                Msg.RemoveInventoryItem -> inventoryPackets += p.messageId to p.body
+                Msg.RemoveInventoryItem,
+                Msg.PurgeInventoryDescendents -> inventoryPackets += p.messageId to p.body
                 Msg.TeleportLureRequest -> { val r = WireReader(p.body); r.uuid(); r.uuid(); lureRequests += r.uuid() }
                 Msg.TeleportLandmarkRequest -> { val r = WireReader(p.body); r.uuid(); r.uuid(); landmarkRequests += r.uuid() }
                 Msg.MapNameRequest -> {

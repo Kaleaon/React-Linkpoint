@@ -1,5 +1,6 @@
 package app.linkpoint.core.scene
 
+import app.linkpoint.core.model.PermissionMasks
 import app.linkpoint.core.net.Msg
 import app.linkpoint.core.net.WireReader
 import java.util.UUID
@@ -11,7 +12,14 @@ import java.util.UUID
 object ObjectDecoder {
     private const val CUT = 0.00002f
 
-    val MESSAGE_IDS = setOf(Msg.ObjectUpdate, Msg.ObjectUpdateCompressed, Msg.ObjectUpdateCached, Msg.ImprovedTerseObjectUpdate, Msg.KillObject)
+    val MESSAGE_IDS = setOf(
+        Msg.ObjectUpdate,
+        Msg.ObjectUpdateCompressed,
+        Msg.ObjectUpdateCached,
+        Msg.ImprovedTerseObjectUpdate,
+        Msg.ObjectProperties,
+        Msg.KillObject,
+    )
 
     fun decode(id: Int, body: ByteArray): List<ObjectChange> = try {
         when (id) {
@@ -19,6 +27,7 @@ object ObjectDecoder {
             Msg.ObjectUpdateCompressed -> compressed(body)
             Msg.ImprovedTerseObjectUpdate -> terse(body)
             Msg.ObjectUpdateCached -> cached(body)
+            Msg.ObjectProperties -> properties(body)
             Msg.KillObject -> kill(body)
             else -> emptyList()
         }
@@ -26,6 +35,61 @@ object ObjectDecoder {
         emptyList() // truncated or malformed: drop the message rather than guess
     } catch (_: IndexOutOfBoundsException) {
         emptyList()
+    }
+
+    private fun nonZeroUuid(uuid: UUID): UUID? =
+        if (uuid.mostSignificantBits == 0L && uuid.leastSignificantBits == 0L) null else uuid
+
+    private fun properties(body: ByteArray): List<ObjectChange> {
+        val r = WireReader(body)
+        val n = r.u8()
+        val out = ArrayList<ObjectChange>(n)
+        repeat(n) {
+            val objectId = r.uuid()
+            val creatorId = nonZeroUuid(r.uuid())
+            val ownerId = nonZeroUuid(r.uuid())
+            val groupId = nonZeroUuid(r.uuid())
+            r.u64() // CreationDate
+            val baseMask = r.u32().toInt()
+            val ownerMask = r.u32().toInt()
+            val groupMask = r.u32().toInt()
+            val everyoneMask = r.u32().toInt()
+            val nextOwnerMask = r.u32().toInt()
+            r.s32() // OwnershipCost
+            r.u8()  // SaleType
+            r.s32() // SalePrice
+            r.u8()  // AggregatePerms
+            r.u8()  // AggregatePermTextures
+            r.u8()  // AggregatePermTexturesOwner
+            r.u32() // Category
+            r.s16() // InventorySerial
+            r.uuid() // ItemID
+            r.uuid() // FolderID
+            r.uuid() // FromTaskID
+            r.uuid() // LastOwnerID
+            val name = r.str1().ifEmpty { null }
+            val description = r.str1().ifEmpty { null }
+            r.str1() // TouchName
+            r.str1() // SitName
+            r.bin1() // TextureID
+            out += ObjectChange.Properties(
+                fullId = objectId,
+                creatorId = creatorId,
+                ownerId = ownerId,
+                groupId = groupId,
+                permissions = PermissionMasks(
+                    baseMask = baseMask,
+                    ownerMask = ownerMask,
+                    groupMask = groupMask,
+                    everyoneMask = everyoneMask,
+                    nextOwnerMask = nextOwnerMask,
+                    groupOwned = ownerId == null && groupId != null,
+                ),
+                name = name,
+                description = description,
+            )
+        }
+        return out
     }
 
     private fun kill(body: ByteArray): List<ObjectChange> {
@@ -139,7 +203,7 @@ object ObjectDecoder {
             val pos = Vec3(c.f32(), c.f32(), c.f32())
             val rot = Quat.fromPacked(c.f32(), c.f32(), c.f32())
             val flags = c.u32()
-            c.skip(16) // owner
+            val ownerId = nonZeroUuid(c.uuid())
             if (flags and 0x80 != 0L) c.skip(12)
             val parent = if (flags and 0x20 != 0L) c.u32() else 0L
             if (flags and 0x02 != 0L) c.skip(1) else if (flags and 0x01 != 0L) c.skip(c.u8())
@@ -175,7 +239,7 @@ object ObjectDecoder {
                     tx * 0.01f, ty * 0.01f, rev * 0.015f + 1f, sk * 0.01f, pb * CUT, (50000 - pe) * CUT, ph * CUT,
                 ),
                 textures = te, sculpt = ex.sculpt, hasFlexible = ex.flexible, text = text?.ifEmpty { null },
-                particles = particles, updateFlags = updateFlags, sound = sound,
+                particles = particles, updateFlags = updateFlags, sound = sound, ownerId = ownerId,
             )
         } catch (_: IndexOutOfBoundsException) {
             return null

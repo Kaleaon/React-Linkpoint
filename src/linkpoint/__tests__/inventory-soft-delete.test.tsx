@@ -140,6 +140,11 @@ describe('Two-stage inventory soft-delete lifecycle and trash purge', () => {
   });
 
   it('relocates item outside Trash to Trash folder on clicking Delete and announces to screen reader', async () => {
+    const moveSpy = vi
+      .spyOn(slBridge, 'moveInventoryItem')
+      .mockResolvedValue({ success: true, itemId: 'item-note', targetFolderId: 'folder-trash' });
+    (slBridge as any).connected = true;
+
     const host = await mount();
 
     // Open context menu for Welcome Notecard
@@ -148,6 +153,11 @@ describe('Two-stage inventory soft-delete lifecycle and trash purge', () => {
 
     const deleteBtn = buttonByText(host, 'Delete');
     await click(deleteBtn);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    expect(moveSpy).toHaveBeenCalledWith('item-note', 'folder-trash');
 
     // Item should now be under folder-trash
     const itemNote = app.inventory.items.get('item-note');
@@ -162,9 +172,16 @@ describe('Two-stage inventory soft-delete lifecycle and trash purge', () => {
     // Live region polite announcement
     const statusRegion = host.querySelector('[role="status"]');
     expect(statusRegion?.textContent).toContain('Moved item to Trash');
+
+    (slBridge as any).connected = false;
   });
 
   it('triggers deletion workflow via Delete key and Backspace key on focused item', async () => {
+    const moveSpy = vi
+      .spyOn(slBridge, 'moveInventoryItem')
+      .mockResolvedValue({ success: true, itemId: 'item-note', targetFolderId: 'folder-trash' });
+    (slBridge as any).connected = true;
+
     const host = await mount({ selectedId: 'item-note' });
     const noteNode = host.querySelector('#inventory-node-item-note') as HTMLElement;
     expect(noteNode).not.toBeNull();
@@ -172,13 +189,35 @@ describe('Two-stage inventory soft-delete lifecycle and trash purge', () => {
     // Press Delete key
     await act(async () => {
       noteNode.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
+      await new Promise((r) => setTimeout(r, 0));
     });
+
+    expect(moveSpy).toHaveBeenCalledWith('item-note', 'folder-trash');
 
     const itemNote = app.inventory.items.get('item-note');
     expect(itemNote.parent).toBe('folder-trash');
 
     const statusRegion = host.querySelector('[role="status"]');
     expect(statusRegion?.textContent).toContain('Moved item to Trash');
+
+    (slBridge as any).connected = false;
+  });
+
+  it('rejects move to Trash when offline without mutating local inventory state', async () => {
+    (slBridge as any).connected = false;
+    const host = await mount();
+
+    const actionBtn = host.querySelector('button[aria-label="Actions for Welcome Notecard"]');
+    await click(actionBtn);
+    await click(buttonByText(host, 'Delete'));
+
+    // Item must remain in root-id
+    expect(app.inventory.items.get('item-note').parent).toBe('root-id');
+    expect(app.inventory.folders.get('folder-trash').children).not.toContain('item-note');
+
+    // Error alert should be shown
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain('Failed to move item to Trash');
   });
 
   it('prevents deletion of protected system folders (Root, Trash, Library)', async () => {
