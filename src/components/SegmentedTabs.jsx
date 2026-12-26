@@ -7,6 +7,7 @@ import { inkOn } from '@linkpoint/design-system/tokens';
 import { FocusRing } from '@linkpoint/design-system';
 import { app } from '../linkpoint/app';
 import { useRovingTabindex } from '../hooks/useRovingTabindex';
+import { getTabIds } from './TabPanel';
 
 /**
  * SegmentedTabs component provides accessible sub-navigation tabs across screens.
@@ -132,7 +133,7 @@ export default function SegmentedTabs({ screen } = {}) {
     <div role="tablist" aria-label={scr + ' views'} style={wrap}>
       {tabs.map((x) => {
         const active = isActive(x.label);
-        const panelId = `panel-${scr.toLowerCase().replace(/\s+/g, '-')}-${x.label.toLowerCase().replace(/\s+/g, '-')}`;
+        const { tabId, panelId } = getTabIds(scr, x.label);
         const style = {
           ...base,
           ...(consoleLayout
@@ -161,13 +162,14 @@ export default function SegmentedTabs({ screen } = {}) {
           <FocusRing key={x.label} ringColor={V.pri} borderRadius={style.borderRadius}>
             <button
               ref={getTabRef(x.label)}
+              id={tabId}
               type="button"
               data-tab={x.label}
               onClick={() => handleClick(x.label)}
               role="tab"
               tabIndex={getTabIndex(x.label)}
               aria-selected={active}
-              aria-controls={panelId}
+              aria-controls={active ? panelId : undefined}
               onKeyDown={(e) => handleKeyDown(e, x.label)}
               style={{ cursor: 'pointer', border: 'none', ...style }}
             >

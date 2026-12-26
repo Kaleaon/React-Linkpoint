@@ -135,10 +135,10 @@ describe('Minimum Touch Target Dimensions', () => {
         );
       });
 
-      const tabs = host.querySelectorAll('[role="tab"]');
-      expect(tabs.length).toBeGreaterThan(0);
-      tabs.forEach((tab) => {
-        const el = tab as HTMLElement;
+      const navButtons = host.querySelectorAll('nav[aria-label="Bottom Navigation"] button');
+      expect(navButtons.length).toBeGreaterThan(0);
+      navButtons.forEach((btn) => {
+        const el = btn as HTMLElement;
         expect(el.classList.contains('touch-target')).toBe(true);
         expect(parseInt(el.style.minWidth || '0', 10)).toBeGreaterThanOrEqual(24);
         expect(parseInt(el.style.minHeight || '0', 10)).toBeGreaterThanOrEqual(24);
