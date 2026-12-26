@@ -4,8 +4,6 @@ import { NAV_ALL } from '../data/content.js';
 import Icon from './Icon.jsx';
 import AccessibleButton from './AccessibleButton.jsx';
 import { navActive } from '../theme/look.js';
-import { TileNav as SystemTileNav } from '@linkpoint/design-system/react';
-import { LAYOUTS } from '@linkpoint/design-system/tokens';
 
 // Ported from the `isTiles` <sc-if> block — Metro's bottom tile strip.
 export default function TileNav() {
@@ -34,8 +32,7 @@ export default function TileNav() {
           <AccessibleButton
             key={n.id}
             onClick={() => actions.setScreen(n.id)}
-            aria-label={'Go to ' + n.id}
-            aria-pressed={active}
+            aria-current={active ? 'page' : undefined}
             style={{
               flex: '0 0 90px',
               height: '64px',
@@ -52,9 +49,10 @@ export default function TileNav() {
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <Icon name={n.icon} size={18} />
+              <Icon name={n.icon} size={18} aria-hidden="true" />
               {active ? (
                 <span
+                  aria-hidden="true"
                   style={{ width: '6px', height: '6px', borderRadius: '0px', background: fg }}
                 />
               ) : null}

@@ -10,6 +10,7 @@ import SplitPaneCompositor from '../SplitPaneCompositor';
 import PayDialog from '../PayDialog.jsx';
 import { TransactionsScreen } from '../../screens/LumiyaTools.jsx';
 import { FocusRing, useFocusRing } from '../FocusRing';
+import FloaterChrome from '../FloaterChrome';
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -165,5 +166,47 @@ describe('FocusRing UI Component Integration', () => {
     });
     expect(searchInput.style.outline).toBe('');
     expect(searchInput.getAttribute('data-focused')).toBeNull();
+  });
+
+  it('FloaterChrome move handle, titlebar buttons, and resize grip use FocusRing without outline: none', async () => {
+    const host = await mount(
+      createElement(
+        FloaterChrome,
+        {
+          floaterId: 'Chat',
+          title: 'Local Chat',
+          active: true,
+          isMaximized: false,
+          rect: { x: 12, y: 12, w: 320, h: 240 },
+          availW: 1398,
+          zIndex: 60,
+          onOpenLayoutDialog: vi.fn(),
+        },
+        createElement('div', null, 'Body'),
+      ),
+    );
+
+    const targets = [
+      host.querySelector<HTMLElement>('[aria-label="Local Chat move handle"]'),
+      host.querySelector<HTMLElement>('button[aria-haspopup="dialog"]'),
+      host.querySelector<HTMLElement>('[aria-label="Local Chat resize grip"]'),
+    ];
+
+    for (const target of targets) {
+      expect(target).toBeTruthy();
+      expect(target!.style.outline).toBe('');
+
+      await act(async () => {
+        target!.focus();
+      });
+      expect(target!.style.outline).toContain('solid');
+      expect(target!.getAttribute('data-focused')).toBe('true');
+
+      await act(async () => {
+        target!.blur();
+      });
+      expect(target!.style.outline).toBe('');
+      expect(target!.getAttribute('data-focused')).toBeNull();
+    }
   });
 });

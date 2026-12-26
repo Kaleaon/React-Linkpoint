@@ -220,17 +220,26 @@ describe('EconomyManager Subsystem', () => {
       destinationId: '99999999-8888-7777-6666-555555555555',
       amount: 250,
       transactionType: 5001,
+      transactionFlags: 1,
       description: 'Vendor Purchase',
     });
 
     expect(packet).toBeInstanceOf(Uint8Array);
     const view = new DataView(packet.buffer);
-    // Message ID 0xFFFF00FC
-    expect(view.getUint32(0, false)).toBe(0xffff00fc);
-    // Amount at offset 72
-    expect(view.getInt32(72, true)).toBe(250);
-    // Transaction type at offset 68
-    expect(view.getInt32(68, true)).toBe(5001);
+    // Low-frequency Message ID 311 (0xFFFF0137) - MoneyTransferRequest
+    expect(view.getUint32(0, false)).toBe(0xffff0137);
+    // Flags at offset 68 (4 header + 64 UUIDs)
+    expect(view.getUint8(68)).toBe(1);
+    // Amount at offset 69 (S32 LE)
+    expect(view.getInt32(69, true)).toBe(250);
+    // AggregatePermNextOwner (73), AggregatePermInventory (74)
+    expect(view.getUint8(73)).toBe(0);
+    expect(view.getUint8(74)).toBe(0);
+    // TransactionType at offset 75 (S32 LE)
+    expect(view.getInt32(75, true)).toBe(5001);
+    // Description Var1 length at offset 79
+    expect(view.getUint8(79)).toBe('Vendor Purchase'.length);
+    expect(new TextDecoder().decode(packet.subarray(80))).toBe('Vendor Purchase');
   });
 
   it('automatically deducts balance and emits balance_updated event on successful payment', async () => {
