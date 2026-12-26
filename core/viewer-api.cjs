@@ -22,6 +22,7 @@ const METHODS = new Set([
   'inviteGroupMember',
   'ejectGroupMember',
   'modifyGroupRole',
+  'updateGroupRole',
   'wearItem',
   'removeWorn',
   'wearOutfit',

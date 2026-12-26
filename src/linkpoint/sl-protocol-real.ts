@@ -36,7 +36,7 @@ export class SLProtocol extends Utils.EventEmitter {
     },
     osgrid: {
       name: 'OSGrid',
-      loginUrl: 'http://login.osgrid.org/',
+      loginUrl: 'https://login.osgrid.org/',
     },
     kitely: {
       name: 'Kitely',
@@ -49,9 +49,7 @@ export class SLProtocol extends Utils.EventEmitter {
     if (configured) return configured.loginUrl as string;
     try {
       const endpoint = new URL(gridId);
-      return (endpoint.protocol === 'https:' || endpoint.protocol === 'http:') &&
-        !endpoint.username &&
-        !endpoint.password
+      return endpoint.protocol === 'https:' && !endpoint.username && !endpoint.password
         ? endpoint.toString()
         : null;
     } catch {
@@ -81,7 +79,6 @@ export class SLProtocol extends Utils.EventEmitter {
       };
 
       let loginUrl = grid.loginUrl;
-      const requireHttps = new URL(grid.loginUrl).protocol === 'https:';
       let loginMethod = 'login_to_simulator';
       let response: any = null;
       // Lumiya follows indeterminate XML-RPC replies (next_url/next_method)
@@ -94,10 +91,7 @@ export class SLProtocol extends Utils.EventEmitter {
         const indeterminate = response.login === 'indeterminate' || response.indeterminate === true;
         if (!indeterminate || !nextUrl || !nextMethod) break;
         const endpoint = new URL(nextUrl, loginUrl);
-        const allowedProtocol = requireHttps
-          ? endpoint.protocol === 'https:'
-          : endpoint.protocol === 'http:' || endpoint.protocol === 'https:';
-        if (!allowedProtocol || endpoint.username || endpoint.password) {
+        if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password) {
           throw new Error('Grid returned an unsafe login redirect');
         }
         loginUrl = endpoint.toString();
@@ -146,11 +140,7 @@ export class SLProtocol extends Utils.EventEmitter {
   private createCustomGrid(loginUrl: string) {
     try {
       const endpoint = new URL(loginUrl);
-      if (
-        (endpoint.protocol !== 'https:' && endpoint.protocol !== 'http:') ||
-        endpoint.username ||
-        endpoint.password
-      ) {
+      if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password) {
         return null;
       }
       return { name: endpoint.hostname, loginUrl: endpoint.toString() };

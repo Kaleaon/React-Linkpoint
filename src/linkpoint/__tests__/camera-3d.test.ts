@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Camera3D } from '../camera-3d';
+import { rotate } from '../sl-math';
 
 describe('Camera3D viewer controls', () => {
   it('moves the orbit focus instead of having movement overwritten by the orbit calculation', () => {
@@ -147,6 +148,43 @@ describe('Camera3D viewer controls', () => {
       expect(camera.orbitDistance).toBe(7.5);
       expect(camera.fov).toBe(60);
       expect(camera.rotation).toEqual([-0.28, -Math.PI / 2, 0]);
+    });
+
+    it('computes an SL-frame unit quaternion matching viewDirection with a level horizon', () => {
+      for (const [name, setup] of setups) {
+        for (const yaw of [0, 0.75, -Math.PI / 2, Math.PI, -2.3]) {
+          for (const pitch of [0, -0.35, 0.5]) {
+            const camera = new Camera3D();
+            setup(camera, yaw, pitch);
+            const q = camera.slQuaternion();
+            expect(Math.hypot(q[0], q[1], q[2], q[3])).toBeCloseTo(1, 5);
+
+            const forward = rotate([1, 0, 0], q);
+            const expected = camera.viewDirection();
+            expect(forward[0]).toBeCloseTo(expected[0], 5);
+            expect(forward[1]).toBeCloseTo(expected[1], 5);
+            expect(forward[2]).toBeCloseTo(expected[2], 5);
+
+            const left = rotate([0, 1, 0], q);
+            expect(left[2]).toBeCloseTo(0, 5); // level horizon, no unintended roll
+            const up = rotate([0, 0, 1], q);
+            expect(up[2]).toBeGreaterThan(0); // upright in both orbit and first-person
+            expect(name).toBeTruthy();
+          }
+        }
+      }
+
+      // Straight-up / straight-down fallback still yields a valid unit quaternion matching viewDirection.
+      const vertical = new Camera3D();
+      vertical.mode = 'first-person';
+      vertical.position = [10, 10, 10];
+      vertical.target = [10, 10, 20];
+      const qUp = vertical.slQuaternion();
+      expect(Math.hypot(qUp[0], qUp[1], qUp[2], qUp[3])).toBeCloseTo(1, 5);
+      const fwdUp = rotate([1, 0, 0], qUp);
+      expect(fwdUp[0]).toBeCloseTo(0, 5);
+      expect(fwdUp[1]).toBeCloseTo(0, 5);
+      expect(fwdUp[2]).toBeCloseTo(1, 5);
     });
   });
 });
