@@ -136,6 +136,7 @@ class ViewerSession(
             jobs += scope.launch { watchdog() }
             requestNames(_friends.value.map { it.id })
             circuit?.send(Messages.moneyBalanceRequest(agentId, sessionId))
+            circuit?.send(Messages.retrieveInstantMessages(agentId, sessionId))
         } catch (e: Throwable) {
             teardown()
             throw e
@@ -654,7 +655,11 @@ class ViewerSession(
         val from = m.fromAgentId
         val text = m.message
         when (m.dialog) {
-            0 -> if (!m.fromGroup) addChat(ChatEntry(nextId(), ChatKind.IM, from, m.fromName, text, 1, m.sessionId, false, clock()))
+            0 -> {
+                val kind = if (m.fromGroup) ChatKind.GROUP else ChatKind.IM
+                addChat(ChatEntry(nextId(), kind, from, m.fromName, text, 1, m.sessionId, false, clock()))
+            }
+            17 -> addChat(ChatEntry(nextId(), ChatKind.GROUP, from, m.fromName, text, 1, m.sessionId, false, clock()))
             19 -> addChat(ChatEntry(nextId(), ChatKind.OBJECT_IM, m.fromAgentId, m.fromName, text, 1, null, false, clock()))
             4, 9 -> system("${m.fromName} offered you an item: $text")
             22 -> { system("${m.fromName} offered you a teleport: $text"); _offers.update { it + PendingOffer.Lure(m.sessionId, m.fromName, text) } }
@@ -664,8 +669,9 @@ class ViewerSession(
                 names[from] = m.fromName
             }
             40 -> system("${m.fromName} declined your friendship offer")
-            38, 41 -> { system("${m.fromName} sent a friendship offer: $text"); _offers.update { it + PendingOffer.Friend(m.sessionId, m.fromName, text) } }
-            else -> Unit // typing indicators, group sessions and other dialogs are not shown
+            38 -> { system("${m.fromName} sent a friendship offer: $text"); _offers.update { it + PendingOffer.Friend(m.sessionId, m.fromName, text) } }
+            41, 42 -> Unit // IM typing start/stop indicators are not friend offers or chat lines
+            else -> Unit // other dialogs are not shown
         }
     }
 
@@ -726,6 +732,14 @@ class ViewerSession(
         val sid = Messages.imSessionId(agentId, toId)
         circuit!!.send(Messages.instantMessage(agentId, sessionId, login!!.fullName, toId, t))
         addChat(ChatEntry(nextId(), ChatKind.IM, toId, login!!.fullName, t, 1, sid, true, clock()))
+    }
+
+    fun sendGroupChat(groupId: UUID, text: String) {
+        requireConnected()
+        val t = text.trim()
+        if (t.isEmpty()) return
+        circuit!!.send(Messages.instantMessage(agentId, sessionId, login!!.fullName, groupId, t, dialog = 17, sessionIdForIm = groupId))
+        addChat(ChatEntry(nextId(), ChatKind.GROUP, agentId, login!!.fullName, t, 1, groupId, true, clock()))
     }
 
     /** Fetch the contents of one inventory folder through the region's inventory capability. */

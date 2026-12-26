@@ -92,6 +92,24 @@ function patchCapsSeedRetry(content) {
   return content.replace(original, replacement);
 }
 
+/**
+ * node-metaverse's Comms.js omits `im.MessageBlock.Offline` and `im.MessageBlock.Dialog`
+ * when creating InstantMessageEvent instances. Preserve both so offline IM deliveries
+ * can be distinguished from live IMs (suppressing Away auto-replies) and dialog codes
+ * remain available to ViewerSession.
+ */
+function patchCommsInstantMessage(content) {
+  if (content.includes('imEvent.offline = im.MessageBlock.Offline;')) {
+    return content;
+  }
+  const target = 'imEvent.flags = InstantMessageEventFlags_1.InstantMessageEventFlags.';
+  if (!content.includes(target)) return null;
+  return content.replace(
+    /(imEvent\.flags = InstantMessageEventFlags_1\.InstantMessageEventFlags\.[a-zA-Z0-9_]+;)/g,
+    '$1\n                                    imEvent.offline = im.MessageBlock.Offline;\n                                    imEvent.dialog = im.MessageBlock.Dialog;',
+  );
+}
+
 function applyPatches(options = {}) {
   // When running from an asar archive, packages were already patched at build time.
   if (__dirname.includes('.asar')) return;
@@ -631,8 +649,32 @@ export class AgentTypingMessage {
       );
     }
   }
+
+  // 10. Comms.js: preserve ImprovedInstantMessage Offline and Dialog fields on InstantMessageEvent
+  const commsPath = path.join(
+    __dirname,
+    '../node_modules/@caspertech/node-metaverse/dist/lib/classes/Comms.js',
+  );
+  if (fs.existsSync(commsPath)) {
+    const commsContent = fs.readFileSync(commsPath, 'utf8');
+    const patchedComms = patchCommsInstantMessage(commsContent);
+    if (patchedComms === null) {
+      const msg = '[patch-metaverse] Could not patch Comms.js for offline/dialog IM fields.';
+      if (strict) throw new Error(msg);
+      console.warn(msg);
+    } else if (patchedComms !== commsContent) {
+      fs.writeFileSync(commsPath, patchedComms, 'utf8');
+      console.log('[patch-metaverse] Patched Comms.js successfully for offline/dialog IM fields.');
+    }
+  }
 }
 
-module.exports = { readViewerIdentity, patchLoginIdentity, patchCapsSeedRetry, applyPatches };
+module.exports = {
+  readViewerIdentity,
+  patchLoginIdentity,
+  patchCapsSeedRetry,
+  patchCommsInstantMessage,
+  applyPatches,
+};
 
 if (require.main === module) applyPatches();

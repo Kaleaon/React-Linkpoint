@@ -651,7 +651,7 @@ describe('desktop session texture downloads', () => {
     const friends = await session.getFriends();
     const byId = Object.fromEntries(friends.map((f: any) => [f.id, f.name]));
     expect(byId).toMatchObject({ aaa: 'Name aaa', bbb: 'Name bbb', ccc: 'Real Name' });
-    expect(byId.gone).toMatch(/^Resident \(/);
+    expect(byId.gone).toBe('—');
     avatarKey2Name.mockClear();
     await session.getFriends();
     const asked = avatarKey2Name.mock.calls.flatMap(([arg]: any[]) =>

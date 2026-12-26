@@ -769,6 +769,11 @@ export class SLConnectionFull extends Utils.EventEmitter {
     await slBridge.sendInstantMessage(recipientId, message);
   }
 
+  async sendIMTypingState(recipientId: string, isTyping: boolean) {
+    if (!this.connected) throw new Error('Not connected to a grid');
+    await slBridge.sendIMTypingState(recipientId, isTyping);
+  }
+
   /** Download an animation asset (custom/uploaded animations) as raw bytes. */
   /** Request a sound asset; it arrives later as a `sound-asset` event. */
   async fetchSound(id: string): Promise<void> {

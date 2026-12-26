@@ -89,6 +89,7 @@ object Msg {
     val LogoutRequest = low(252)
     val LogoutReply = low(253)
     val ImprovedInstantMessage = low(254)
+    val RetrieveInstantMessages = low(255)
     val DeRezObject = low(291)
     val AcceptFriendship = low(297)
     val DeclineFriendship = low(298)

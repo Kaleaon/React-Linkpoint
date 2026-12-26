@@ -25,6 +25,7 @@ import java.util.UUID
 @Composable
 fun ChatScreen(host: ViewerHost) {
     val chat by host.session.chat.collectAsState()
+    val groups by host.session.groups.collectAsState()
     val target by host.imTarget.collectAsState()
     var mode by remember { mutableIntStateOf(0) }
     LaunchedEffect(target) { if (target != null) mode = 1 }
@@ -33,9 +34,51 @@ fun ChatScreen(host: ViewerHost) {
         SecondaryTabRow(selectedTabIndex = mode) {
             Tab(mode == 0, { mode = 0 }, text = { Text("Local") })
             Tab(mode == 1, { mode = 1 }, text = { Text("Messages") })
+            Tab(mode == 2, { mode = 2 }, text = { Text("Groups") })
         }
-        if (mode == 0) LocalChat(host, chat.filter { it.kind == ChatKind.LOCAL || it.kind == ChatKind.OBJECT_IM || it.kind == ChatKind.SYSTEM })
-        else Messages(host, chat.filter { it.kind == ChatKind.IM }, target)
+        when (mode) {
+            0 -> LocalChat(host, chat.filter { it.kind == ChatKind.LOCAL || it.kind == ChatKind.OBJECT_IM || it.kind == ChatKind.SYSTEM })
+            1 -> Messages(host, chat.filter { it.kind == ChatKind.IM }, target)
+            else -> GroupMessages(host, chat.filter { it.kind == ChatKind.GROUP }, groups.associateBy({ it.id }, { it.name }))
+        }
+    }
+}
+
+@Composable
+private fun GroupMessages(host: ViewerHost, groupChat: List<ChatEntry>, groupNames: Map<UUID, String>) {
+    var openGroupId by remember { mutableStateOf<UUID?>(null) }
+    val activeId = openGroupId
+    if (activeId == null) {
+        val convos = groupChat
+            .filter { it.sessionId != null }
+            .groupBy { it.sessionId!! }
+            .values
+            .map { it.last() }
+            .sortedByDescending { it.timestampMs }
+        if (convos.isEmpty()) { Empty("No group messages yet."); return }
+        LazyColumn(Modifier.fillMaxSize()) {
+            items(convos, key = { it.sessionId!! }) { last ->
+                val gid = last.sessionId!!
+                val label = groupNames[gid]?.takeIf { it.isNotBlank() } ?: "—"
+                ListItem(
+                    headlineContent = { Text(label, fontWeight = FontWeight.SemiBold) },
+                    supportingContent = { Text("${last.fromName}: ${last.text}", maxLines = 1) },
+                    modifier = Modifier.clickable { openGroupId = gid },
+                )
+            }
+        }
+        return
+    }
+    val label = groupNames[activeId]?.takeIf { it.isNotBlank() } ?: "—"
+    val lines = groupChat.filter { it.sessionId == activeId }
+    var text by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxSize()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton({ openGroupId = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+            Text(label, style = MaterialTheme.typography.titleMedium)
+        }
+        Transcript(lines, Modifier.weight(1f))
+        Composer(text, { text = it }, "Message $label") { host.session.sendGroupChat(activeId, text); text = "" }
     }
 }
 

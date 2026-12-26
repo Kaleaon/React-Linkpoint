@@ -180,9 +180,9 @@ describe('MuteListLoader (Xfer receive)', () => {
     expect(results).toEqual([]);
   });
 
-  it('refuses a path-like file name, fails on abort and on silence', () => {
+  it('refuses a path-like file name, fails on abort, and resolves empty on open-circuit silence', () => {
     vi.useFakeTimers();
-    const circuit = fakeCircuit();
+    let circuit: any = fakeCircuit();
     const results: any[] = [];
     const loader = new MuteListLoader(
       () => circuit,
@@ -198,11 +198,27 @@ describe('MuteListLoader (Xfer receive)', () => {
     circuit.deliver(updateMessage('f'));
     circuit.deliver({ id: Message.AbortXfer, XferID: { ID: xferId, Result: -1 } });
     expect(results).toHaveLength(2);
+    expect(results[1]).toEqual({ state: 'failed' });
 
+    // Silence on an open circuit with no Xfer started means the account has no mute list.
     loader.request();
     vi.advanceTimersByTime(1500);
     expect(results).toHaveLength(3);
-    expect(results[2]).toEqual({ state: 'failed' });
+    expect(results[2]).toEqual({ state: 'loaded', mutes: [], legacy: [] });
+
+    // Silence when an Xfer already started and stalled still fails.
+    loader.request();
+    circuit.deliver(updateMessage('stalled.mute'));
+    vi.advanceTimersByTime(1500);
+    expect(results).toHaveLength(4);
+    expect(results[3]).toEqual({ state: 'failed' });
+
+    // Silence after the circuit closed/disconnected still fails.
+    loader.request();
+    circuit = null;
+    vi.advanceTimersByTime(1500);
+    expect(results).toHaveLength(5);
+    expect(results[4]).toEqual({ state: 'failed' });
     vi.useRealTimers();
   });
 
