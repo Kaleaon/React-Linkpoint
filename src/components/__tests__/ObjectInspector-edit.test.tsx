@@ -263,4 +263,129 @@ describe('ObjectInspector - Transactional Object Editing', () => {
     expect(app.world.selectedObject).toBeNull();
     expect(app.objectEditPipeline.isDirty).toBe(false);
   });
+
+  it('moves initial focus into the confirmation modal and traps Tab / Shift+Tab inside Save, Discard, and Cancel', async () => {
+    const host = await mount(createElement(ObjectInspector));
+
+    const posX = host.querySelector('input[aria-label="Position X"]') as HTMLInputElement;
+    await act(async () => {
+      changeInput(posX, '155.0');
+    });
+
+    const deselectBtn = host.querySelector(
+      'button[aria-label="Deselect object"]',
+    ) as HTMLButtonElement;
+    deselectBtn.focus();
+    expect(document.activeElement).toBe(deselectBtn);
+
+    await act(async () => {
+      deselectBtn.click();
+    });
+
+    const dialog = host.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.getAttribute('aria-modal')).toBe('true');
+    expect(dialog?.getAttribute('aria-labelledby')).toBe('confirm-dialog-title');
+
+    const buttons = Array.from(dialog!.querySelectorAll('button'));
+    const saveBtn = buttons.find((b) => b.textContent === 'Save') as HTMLButtonElement;
+    const discardBtn = buttons.find((b) => b.textContent === 'Discard') as HTMLButtonElement;
+    const cancelBtn = buttons.find((b) => b.textContent === 'Cancel') as HTMLButtonElement;
+    expect(saveBtn).toBeDefined();
+    expect(discardBtn).toBeDefined();
+    expect(cancelBtn).toBeDefined();
+
+    // Initial focus moves to the first focusable control in the modal (Save)
+    expect(document.activeElement).toBe(saveBtn);
+
+    // Shift+Tab on first button wraps to last button (Cancel)
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Tab',
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(document.activeElement).toBe(cancelBtn);
+
+    // Tab on last button wraps back to first button (Save)
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Tab',
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(document.activeElement).toBe(saveBtn);
+
+    // Unrelated world updates while open must not reset focus back to Save
+    cancelBtn.focus();
+    expect(document.activeElement).toBe(cancelBtn);
+    await act(async () => {
+      app.world.emit('objects_changed', [{ ...mockObject }]);
+    });
+    expect(document.activeElement).toBe(cancelBtn);
+
+    // Clicking Cancel closes the modal and restores focus to the triggering control
+    await act(async () => {
+      cancelBtn.click();
+    });
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(app.world.selectedObject).not.toBeNull();
+    expect(document.activeElement).toBe(deselectBtn);
+  });
+
+  it('dismisses the confirmation modal on Escape without deselecting or reopening and restores focus', async () => {
+    const host = await mount(createElement(ObjectInspector));
+
+    const posX = host.querySelector('input[aria-label="Position X"]') as HTMLInputElement;
+    await act(async () => {
+      changeInput(posX, '160.0');
+    });
+
+    const deselectBtn = host.querySelector(
+      'button[aria-label="Deselect object"]',
+    ) as HTMLButtonElement;
+    deselectBtn.focus();
+    expect(document.activeElement).toBe(deselectBtn);
+
+    // Pressing Escape while dirty and modal closed opens the confirmation modal
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Escape',
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+
+    const dialog = host.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    const saveBtn = Array.from(dialog!.querySelectorAll('button')).find(
+      (b) => b.textContent === 'Save',
+    );
+    expect(document.activeElement).toBe(saveBtn);
+
+    // Pressing Escape while modal is open dismisses it without deselecting or reopening
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Escape',
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(app.world.selectedObject).not.toBeNull();
+    expect(app.objectEditPipeline.isDirty).toBe(true);
+    expect(document.activeElement).toBe(deselectBtn);
+  });
 });
