@@ -35,6 +35,66 @@ function patchLoginIdentity(content, channel, version) {
 }
 
 /**
+ * Forward client-supplied 32-character MD5 `id0` and `mac` hashes into the XML-RPC
+ * login payload (TPV_COMPLIANCE.md §2) instead of sharing one server `deviceToken.json`
+ * file or synthesizing a colon-separated MAC from the avatar name.
+ */
+function patchLoginHardwareIdentity(content) {
+  if (content.includes('const resolvedId0 = clientId0 ||')) return content; // already patched
+  const hardwareBlock = `        const nameHash = Utils_1.Utils.SHA1String(params.firstName + params.lastName + viewerDigest);
+        const macAddress = [];
+        for (let i = 0; i < 12; i = i + 2) {
+            macAddress.push(nameHash.substring(i, i + 2));
+        }
+        let hardwareID = null;
+        const hardwareIDFile = path.resolve(__dirname, 'deviceToken.json');
+        try {
+            const hwID = await fs.promises.readFile(hardwareIDFile);
+            const data = JSON.parse(hwID.toString('utf-8'));
+            hardwareID = data.id0;
+        }
+        catch (_e) {
+        }
+        if (hardwareID === null || !validator_1.default.isUUID(String(hardwareID), 'loose')) {
+            hardwareID = UUID_1.UUID.random().toString();
+            await fs.promises.writeFile(hardwareIDFile, JSON.stringify({ id0: hardwareID }));
+        }`;
+  const fieldsBlock = `                    id0: Utils_1.Utils.MD5String(String(hardwareID)),
+                    mac: macAddress.join(':'),`;
+  if (!content.includes(hardwareBlock) || !content.includes(fieldsBlock)) return null;
+
+  const replacementHardwareBlock = `        const clientId0 = typeof params.id0 === 'string' && /^[0-9a-f]{32}$/i.test(params.id0) ? params.id0.toLowerCase() : null;
+        const clientMac = typeof params.mac === 'string' && /^[0-9a-f]{32}$/i.test(params.mac) ? params.mac.toLowerCase() : null;
+        let hardwareID = null;
+        if (!clientId0 || !clientMac) {
+            const hardwareIDFile = path.resolve(__dirname, 'deviceToken.json');
+            try {
+                const hwID = await fs.promises.readFile(hardwareIDFile);
+                const data = JSON.parse(hwID.toString('utf-8'));
+                hardwareID = data.id0;
+            }
+            catch (_e) {
+            }
+            if (hardwareID === null || !validator_1.default.isUUID(String(hardwareID), 'loose')) {
+                hardwareID = UUID_1.UUID.random().toString();
+                try {
+                    await fs.promises.writeFile(hardwareIDFile, JSON.stringify({ id0: hardwareID }));
+                }
+                catch (_e) {
+                }
+            }
+        }
+        const resolvedId0 = clientId0 || Utils_1.Utils.MD5String(String(hardwareID));
+        const resolvedMac = clientMac || Utils_1.Utils.MD5String(String(hardwareID) + ':mac');`;
+  const replacementFieldsBlock = `                    id0: resolvedId0,
+                    mac: resolvedMac,`;
+
+  return content
+    .replace(hardwareBlock, replacementHardwareBlock)
+    .replace(fieldsBlock, replacementFieldsBlock);
+}
+
+/**
  * Seed capability endpoints can briefly return 404 while the simulator is bringing the agent's
  * capability host online. The upstream constructor makes one request, dumps the complete `got`
  * error, and leaves every subsequent capability lookup waiting forever. Replace that request with
@@ -151,7 +211,7 @@ function applyPatches(options = {}) {
     }
   }
 
-  // 3. LoginHandler.js: viewer identity
+  // 3. LoginHandler.js: viewer identity and persistent MD5 mac/id0 forwarding
   const loginPath = path.join(
     __dirname,
     '../node_modules/@caspertech/node-metaverse/dist/lib/LoginHandler.js',
@@ -159,17 +219,31 @@ function applyPatches(options = {}) {
   if (fs.existsSync(loginPath)) {
     const { channel, version } = readViewerIdentity();
     const original = fs.readFileSync(loginPath, 'utf8');
-    const patched = patchLoginIdentity(original, channel, version);
-    if (patched === null) {
+    const identityPatched = patchLoginIdentity(original, channel, version);
+    if (identityPatched === null) {
       const message =
         '[patch-metaverse] LoginHandler.js has an unexpected shape; the login would not identify as ' +
         channel +
         '.';
       if (strict) throw new Error(message);
       console.error(message);
-    } else if (patched !== original) {
-      fs.writeFileSync(loginPath, patched, 'utf8');
-      console.log('[patch-metaverse] Login now identifies as ' + channel + ' ' + version + '.');
+    } else {
+      const hardwarePatched = patchLoginHardwareIdentity(identityPatched);
+      if (hardwarePatched === null) {
+        const message =
+          '[patch-metaverse] LoginHandler.js has an unexpected hardware identity shape; client mac/id0 hashes were not wired.';
+        if (strict) throw new Error(message);
+        console.error(message);
+      } else if (hardwarePatched !== original) {
+        fs.writeFileSync(loginPath, hardwarePatched, 'utf8');
+        console.log(
+          '[patch-metaverse] Login now identifies as ' +
+            channel +
+            ' ' +
+            version +
+            ' with persistent MD5 mac/id0.',
+        );
+      }
     }
   }
 
@@ -484,6 +558,12 @@ export class AgentTypingMessage {
   }
 }
 
-module.exports = { readViewerIdentity, patchLoginIdentity, patchCapsSeedRetry, applyPatches };
+module.exports = {
+  readViewerIdentity,
+  patchLoginIdentity,
+  patchLoginHardwareIdentity,
+  patchCapsSeedRetry,
+  applyPatches,
+};
 
 if (require.main === module) applyPatches();

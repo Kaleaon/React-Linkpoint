@@ -36,7 +36,7 @@ export class SLProtocol extends Utils.EventEmitter {
     },
     osgrid: {
       name: 'OSGrid',
-      loginUrl: 'http://login.osgrid.org/',
+      loginUrl: 'https://login.osgrid.org/',
     },
     kitely: {
       name: 'Kitely',
