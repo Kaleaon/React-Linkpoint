@@ -220,6 +220,7 @@ describe('EconomyManager Subsystem', () => {
       destinationId: '99999999-8888-7777-6666-555555555555',
       amount: 250,
       transactionType: 5001,
+      transactionFlags: 1,
       description: 'Vendor Purchase',
     });
 

@@ -86,6 +86,16 @@ const { DirFindFlags } = require('@caspertech/node-metaverse/dist/lib/enums/DirF
 
 const TYPING_ANIM_UUID = 'c541c47f-e0c0-058b-ad1a-d6ae3a4584d9';
 
+/**
+ * Appends a query parameter to an opaque Second Life / OpenSim capability URL verbatim
+ * without rewriting its scheme or path (no trailing-slash mutation).
+ */
+function appendCapabilityQuery(capabilityUrl, paramName, paramValue) {
+  const base = String(capabilityUrl);
+  const separator = base.includes('?') ? '&' : '?';
+  return `${base}${separator}${encodeURIComponent(paramName)}=${encodeURIComponent(paramValue)}`;
+}
+
 // Canonical IMG_USE_BAKED_* sentinel UUIDs (Bakes-on-Mesh). These are resolved locally from
 // the wearer avatar's baked texture slots and must never be fetched over HTTP.
 const BAKED_SENTINEL_UUIDS = new Set([
@@ -796,7 +806,7 @@ class ViewerSession {
       const capability = await caps.getCapability('GetTexture');
       if (capability) {
         const response = await caps.requestGet(
-          `${String(capability).replace(/\/?$/, '/')}?texture_id=${encodeURIComponent(assetId)}`,
+          appendCapabilityQuery(capability, 'texture_id', assetId),
         );
         if (response?.body)
           return Buffer.isBuffer(response.body) ? response.body : Buffer.from(response.body);
@@ -825,7 +835,7 @@ class ViewerSession {
           const capability = await caps.getCapability(capName);
           if (capability) {
             const response = await caps.requestGet(
-              `${String(capability).replace(/\/?$/, '/')}?mesh_id=${encodeURIComponent(assetId)}`,
+              appendCapabilityQuery(capability, 'mesh_id', assetId),
               { responseType: 'buffer' },
             );
             if (response?.body)
@@ -855,7 +865,7 @@ class ViewerSession {
       try {
         const capUrl = await caps.getCapability('ViewerAsset');
         if (capUrl && typeof caps.requestGet === 'function') {
-          const url = `${String(capUrl).replace(/\/?$/, '/')}?notecard_id=${encodeURIComponent(assetId)}`;
+          const url = appendCapabilityQuery(capUrl, 'notecard_id', assetId);
           const response = await caps.requestGet(url, { responseType: 'buffer' });
           if (response?.body) {
             return Buffer.isBuffer(response.body) ? response.body : Buffer.from(response.body);
@@ -923,7 +933,7 @@ class ViewerSession {
       try {
         const capUrl = await caps.getCapability('ViewerAsset');
         if (capUrl && typeof caps.requestGet === 'function') {
-          const url = `${String(capUrl).replace(/\/?$/, '/')}?gesture_id=${encodeURIComponent(cleanId)}`;
+          const url = appendCapabilityQuery(capUrl, 'gesture_id', cleanId);
           const response = await caps.requestGet(url, { responseType: 'buffer' });
           if (response?.body) {
             const buf = Buffer.isBuffer(response.body) ? response.body : Buffer.from(response.body);
@@ -1831,6 +1841,8 @@ class ViewerSession {
       .then(() => this.send('terrain', serializeTerrain(region)))
       .catch(() => {});
 
+    const capsSnapshot = this.snapshotRegionCapabilities(region, reply);
+
     return {
       login: true,
       // Returned after a successful multi-factor login so this device is not asked again.
@@ -1840,6 +1852,8 @@ class ViewerSession {
       last_name: lastName,
       session_id: region?.circuit?.sessionID?.toString?.() || null,
       circuit_code: region?.circuit?.circuitCode ?? null,
+      seed_capability: capsSnapshot.seedCapability,
+      capabilities: capsSnapshot.capabilities,
       sim_name: region?.regionName || 'Unknown region',
       region_x: finite(region?.xCoordinate),
       region_y: finite(region?.yCoordinate),
@@ -1847,6 +1861,34 @@ class ViewerSession {
       message: reply?.loginMessage || 'Connected to Second Life',
       world_data: worldData,
     };
+  }
+
+  /** Snapshot current region seed_capability and capabilities (including ExtEnvironment) verbatim. */
+  snapshotRegionCapabilities(region = this.currentRegion(), loginReply = null) {
+    const caps = region?.caps;
+    const rawMap =
+      caps?.capabilities && typeof caps.capabilities === 'object' ? caps.capabilities : {};
+    const capabilities = {};
+    for (const [key, value] of Object.entries(rawMap)) {
+      if (typeof value === 'string' && value.trim()) {
+        capabilities[key] = value;
+      }
+    }
+    const seedCapability =
+      loginReply?.seed_capability ||
+      loginReply?.seedCapability ||
+      caps?.seedURL ||
+      region?.seedCapability ||
+      null;
+    return {
+      seedCapability: seedCapability ? String(seedCapability) : null,
+      capabilities,
+      regionName: region?.regionName || null,
+    };
+  }
+
+  getCapabilities() {
+    return this.snapshotRegionCapabilities(this.currentRegion());
   }
 
   // ---- communication ----------------------------------------------------------------------------
@@ -1878,10 +1920,19 @@ class ViewerSession {
       return this.sendIMTypingState({ recipientId: params.recipientId, isTyping });
     }
 
+    // Standard Second Life local typing indicator: ChatFromViewer (Type 4 = StartTyping,
+    // Type 5 = StopTyping) on channel 0. Never send fabricated 0xFFFF0016 (SetSimStatusInDatabase).
     const circuit = this.currentRegion()?.circuit;
-    const agentId = this.identity?.agent_id || this.bot?.agent?.agentID;
+    const agentId = this.identity?.agentId || this.identity?.agent_id || this.bot?.agent?.agentID;
 
-    if (circuit?.sendMessage && agentId) {
+    const comms = this.bot?.clientCommands?.comms;
+    if (
+      comms &&
+      (typeof comms.startTypingLocal === 'function' || typeof comms.stopTypingLocal === 'function')
+    ) {
+      if (isTyping) await comms.startTypingLocal?.().catch(() => {});
+      else await comms.stopTypingLocal?.().catch(() => {});
+    } else if (circuit?.sendMessage && agentId) {
       try {
         const agentUuid = typeof agentId === 'string' ? new UUID(agentId) : agentId;
         const sessionUuid = circuit.sessionID
@@ -1918,12 +1969,6 @@ class ViewerSession {
       } catch (err) {
         console.warn('[ViewerSession] Spatial typing packet dispatch warning:', err);
       }
-    }
-
-    const comms = this.bot?.clientCommands?.comms;
-    if (comms) {
-      if (isTyping) comms.startTypingLocal?.().catch(() => {});
-      else comms.stopTypingLocal?.().catch(() => {});
     }
 
     return { sent: true };
@@ -2084,8 +2129,19 @@ class ViewerSession {
 
   // ---- agent actions ----------------------------------------------------------------------------
 
-  teleport(params) {
-    return actions.teleport(this.requireBot(), params);
+  async teleport(params) {
+    const result = await actions.teleport(this.requireBot(), params);
+    const capsSnapshot = this.snapshotRegionCapabilities(this.currentRegion());
+    this.send('region-changed', {
+      regionName: capsSnapshot.regionName,
+      seed_capability: capsSnapshot.seedCapability,
+      capabilities: capsSnapshot.capabilities,
+    });
+    return {
+      ...result,
+      seed_capability: capsSnapshot.seedCapability,
+      capabilities: capsSnapshot.capabilities,
+    };
   }
   touchObject(params) {
     return actions.touchObject(this.requireBot(), params);
@@ -2637,10 +2693,17 @@ class ViewerSession {
     const region = this.currentRegion();
     const handle = region?.regionHandle;
     if (!region?.caps || handle === undefined || handle === null) return;
-    this.neighbors?.setCurrent(
-      BigInt.asUintN(64, BigInt(handle.toString())).toString(),
-      region.caps,
-    );
+    const handleStr = BigInt.asUintN(64, BigInt(handle.toString())).toString();
+    if (this.lastRegionHandle && this.lastRegionHandle !== handleStr) {
+      const capsSnapshot = this.snapshotRegionCapabilities(region);
+      this.send('region-changed', {
+        regionName: capsSnapshot.regionName,
+        seed_capability: capsSnapshot.seedCapability,
+        capabilities: capsSnapshot.capabilities,
+      });
+    }
+    this.lastRegionHandle = handleStr;
+    this.neighbors?.setCurrent(handleStr, region.caps);
   }
 
   /**
@@ -5296,4 +5359,5 @@ module.exports = {
   TerminateFriendshipMessage,
   sanitizeParcelProperties,
   truncateUtf8Bytes,
+  appendCapabilityQuery,
 };

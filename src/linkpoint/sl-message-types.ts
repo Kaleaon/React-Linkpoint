@@ -1255,6 +1255,10 @@ export class LLQuaternion {
     public w: number = 1,
   ) {}
 
+  /**
+   * Unpacks a Second Life 12-byte packed unit quaternion (x, y, z as Float32 LE),
+   * reconstructing w = sqrt(max(0, 1 - x^2 - y^2 - z^2)).
+   */
   static unpack(buffer: ArrayBuffer): LLQuaternion {
     if (buffer.byteLength < 12) {
       throw new RangeError('An LLQuaternion wire value requires 12 bytes (3x Float32)');

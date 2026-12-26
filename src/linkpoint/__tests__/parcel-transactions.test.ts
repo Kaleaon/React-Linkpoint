@@ -104,7 +104,9 @@ describe('Parcel Land Transaction Controls & Serialization', () => {
         agentId: '11111111-2222-3333-4444-555555555555',
         sessionId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
         localId: 101,
+        flags: 0x00000001,
         parcelFlags: 0x00000001 | 0x00000002, // Fly + Scripts
+        salePrice: 500,
         category: 11, // Park
         name: 'Test Park',
         desc: 'A nice community space',

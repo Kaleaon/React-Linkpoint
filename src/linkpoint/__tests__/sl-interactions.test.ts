@@ -463,6 +463,29 @@ describe('inventory offers and group invites', () => {
     expect(pending.size).toBe(0);
   });
 
+  it('declines task inventory offer with dialog 11 (TaskInventoryDeclined)', async () => {
+    const pending = new PendingInteractions();
+    const offerEvent = {
+      from: 'object-123',
+      requestID: 'req-task-789',
+      message: 'Object Gift',
+      dialog: 9,
+    };
+    const id = pending.add('inventory-offer', offerEvent);
+    const sendImprovedIM = vi.fn().mockResolvedValue(undefined);
+    const bot = { clientCommands: { comms: { sendImprovedInstantMessage: sendImprovedIM } } };
+
+    await expect(declineInventoryOffer(bot, pending, { id })).resolves.toEqual({ declined: true });
+    expect(sendImprovedIM).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: 'object-123',
+        dialog: 11,
+        id: 'req-task-789',
+      }),
+    );
+    expect(pending.size).toBe(0);
+  });
+
   it('catches network error gracefully during inventory offer decline and cleans up pending state', async () => {
     const pending = new PendingInteractions();
     const id = pending.add('inventory-offer', { from: 'sender-789' });

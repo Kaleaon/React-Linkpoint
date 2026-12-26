@@ -55,7 +55,8 @@ function patchCapsSeedRetry(content) {
             console.error('Error getting seed capability');
             console.error(err);
         });`;
-  const replacement = `        const requestSeed = async () => {
+  const replacement = `        this.seedURL = seedURL;
+        const requestSeed = async () => {
             const maxAttempts = 30;
             let lastError;
             for (let attempt = 0; attempt < maxAttempts && this.active; attempt++) {
@@ -87,7 +88,15 @@ function patchCapsSeedRetry(content) {
             console.warn('[Caps] Seed capability unavailable after retries' + (status ? ' (HTTP ' + status + ')' : '') + ': ' + ((lastError && lastError.message) || lastError));
         };
         void requestSeed();`;
-  if (content.includes('const requestSeed = async () => {')) return content;
+  if (content.includes('const requestSeed = async () => {')) {
+    if (!content.includes('this.seedURL = seedURL;')) {
+      return content.replace(
+        'const requestSeed = async () => {',
+        'this.seedURL = seedURL;\n        const requestSeed = async () => {',
+      );
+    }
+    return content;
+  }
   if (!content.includes(original)) return null;
   return content.replace(original, replacement);
 }
@@ -351,6 +360,7 @@ function applyPatches(options = {}) {
       );
     }
   }
+
   // 8. TextureEntry.js: use BigInt face bitfields so BoM avatar texture slots 32..43+ do not overflow 32-bit shifts
   const tePath = path.join(
     __dirname,

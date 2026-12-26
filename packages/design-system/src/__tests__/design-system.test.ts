@@ -124,4 +124,71 @@ describe("@linkpoint/design-system subpath exports & functional requirements", (
     const artDecoTheme = await loadTheme("art-deco");
     expect(artDecoTheme).toBeDefined();
   });
+
+  it("Semantic contrast tokens: enforces WCAG 2.2 AA contrast invariants across all 24 palettes", () => {
+    const paletteKeys = Object.keys(PALETTES);
+    expect(paletteKeys.length).toBe(24);
+
+    for (const key of paletteKeys) {
+      const V = computeThemeTokens("terminal", key);
+      const vars = generateCssVariables(V);
+
+      // Required semantic tokens exist and map to CSS custom properties
+      for (const tok of [
+        "focusRing",
+        "onerr",
+        "onok",
+        "onwarn",
+        "scrimBg",
+        "scrimInk",
+        "scrimInk2",
+        "scrimPri",
+        "scrimInfo",
+      ] as const) {
+        expect(V[tok], `[${key}] missing token ${tok}`).toBeTruthy();
+        expect(vars[`--${tok}`], `[${key}] missing CSS var --${tok}`).toBe(V[tok]);
+        expect(vars[`--color-${tok}`], `[${key}] missing CSS var --color-${tok}`).toBe(V[tok]);
+      }
+
+      // WCAG 2.2 SC 1.4.11: focusRing >= 3:1 against bg, surf, surf2
+      for (const surface of [V.bg, V.surf, V.surf2]) {
+        expect(
+          contrastRatio(V.focusRing, surface),
+          `[${key}] focusRing (${V.focusRing}) vs surface (${surface})`
+        ).toBeGreaterThanOrEqual(3.0);
+      }
+
+      // WCAG 2.2 SC 1.4.11: Toggle active knob onpriC >= 3:1 against priC track
+      expect(
+        contrastRatio(V.onpriC, V.priC),
+        `[${key}] onpriC (${V.onpriC}) vs priC (${V.priC})`
+      ).toBeGreaterThanOrEqual(3.0);
+
+      // WCAG 2.2 SC 1.4.3: paired status inks >= 4.5:1 against status fills
+      expect(
+        contrastRatio(V.onerr, V.err),
+        `[${key}] onerr (${V.onerr}) vs err (${V.err})`
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(V.onok, V.ok),
+        `[${key}] onok (${V.onok}) vs ok (${V.ok})`
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(V.onwarn, V.warn),
+        `[${key}] onwarn (${V.onwarn}) vs warn (${V.warn})`
+      ).toBeGreaterThanOrEqual(4.5);
+
+      // WCAG 2.2 SC 1.4.3: all scrim foregrounds >= 4.5:1 against scrimBg and fallback #111418
+      for (const scrimFg of [V.scrimInk, V.scrimInk2, V.scrimPri, V.scrimInfo]) {
+        expect(
+          contrastRatio(scrimFg, V.scrimBg),
+          `[${key}] scrim fg (${scrimFg}) vs scrimBg (${V.scrimBg})`
+        ).toBeGreaterThanOrEqual(4.5);
+        expect(
+          contrastRatio(scrimFg, "#111418"),
+          `[${key}] scrim fg (${scrimFg}) vs fallback #111418`
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
 });

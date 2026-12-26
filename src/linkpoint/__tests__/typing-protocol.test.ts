@@ -12,6 +12,11 @@ const TYPING_ANIM_UUID = 'c541c47f-e0c0-058b-ad1a-d6ae3a4584d9';
 
 describe('Typing Protocol Parity Suite', () => {
   describe('Canonical Spatial Typing Packets (ChatFromViewer + AgentAnimation)', () => {
+    it('preserves authoritative Message.SetSimStatusInDatabase at 0xFFFF0016 without fabricated AgentTyping', () => {
+      expect(Message.SetSimStatusInDatabase).toBe(4294901782);
+      expect((Message as Record<string, unknown>).AgentTyping).toBeUndefined();
+    });
+
     it('uses canonical ChatFromViewer (Low 80) and AgentAnimation (High 5) message IDs', () => {
       const chatMsg = new ChatFromViewerMessage();
       const animMsg = new AgentAnimationMessage();

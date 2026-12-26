@@ -649,7 +649,7 @@ describe('ItemPropertiesFloater & Desktop Windowing Integration', { timeout: 150
     expect(primaryFloater).not.toBeNull();
 
     // Open row action menu and click "Compare in New Window" -> spawns secondary floater
-    const actionMenuBtn = rowA?.querySelector(
+    const actionMenuBtn = rowA?.parentElement?.querySelector(
       'button[aria-label="Actions for Skyline Penthouse Shell"]',
     ) as HTMLButtonElement | null;
     expect(actionMenuBtn).not.toBeNull();
