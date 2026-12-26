@@ -1034,7 +1034,9 @@ export default function World3D({ desktopBackdrop = false }) {
             voiceState={voice.state}
             voiceMuted={voice.muted}
             onToggleMic={() => app.voice.setMuted(!voice.muted)}
-            onJoinVoice={() => void app.voice.connect().catch(() => {})}
+            onJoinVoice={() =>
+              void app.voice.connect({ grid: app.auth.user?.grid }).catch(() => {})
+            }
             onZoomIn={() => {
               app.world.camera3d?.zoom(0.2);
               refresh();
@@ -1119,7 +1121,9 @@ export default function World3D({ desktopBackdrop = false }) {
                   minSize={24}
                   padding="2px 8px"
                   disabled={!app.auth.isLoggedIn()}
-                  onClick={() => void app.voice.connect().catch(() => {})}
+                  onClick={() =>
+                    void app.voice.connect({ grid: app.auth.user?.grid }).catch(() => {})
+                  }
                   style={{
                     fontSize: '10px',
                     fontWeight: 700,

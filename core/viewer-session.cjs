@@ -852,6 +852,7 @@ class ViewerSession {
     this.decodedAssets = new Map();
     this.friendPresence = new Map();
     this.voiceSessionCaps = new Map();
+    this.voiceWebrtcSupport = new WeakMap();
     /** Friend names already resolved, by lowercase id, so a later list does not ask the grid again. */
     this.friendNames = new Map();
     this.soundRequests = new Set();
@@ -3110,11 +3111,41 @@ class ViewerSession {
     return caps;
   }
 
+  /**
+   * Verify via `SimulatorFeatures` that the region advertises `VoiceServerType === 'webrtc'`,
+   * matching `NeighborRegions.resolveWebrtc`. Caches only confirmed WebRTC regions per `Caps`
+   * instance so region teleports re-check and transient HTTP errors can recover.
+   */
+  async ensureWebrtcVoiceSupported(caps) {
+    if (!caps?.getCapability || typeof caps.capsPerformXMLGet !== 'function') {
+      throw new Error('WebRTC voice is not supported in this region');
+    }
+    if (this.voiceWebrtcSupport.get(caps) === true) return;
+    let featuresUrl;
+    try {
+      featuresUrl = await caps.getCapability('SimulatorFeatures');
+    } catch {
+      throw new Error('WebRTC voice is not supported in this region');
+    }
+    if (!featuresUrl) {
+      throw new Error('WebRTC voice is not supported in this region');
+    }
+    const features = await caps.capsPerformXMLGet(featuresUrl);
+    if (features?.VoiceServerType !== 'webrtc') {
+      const serverType = features?.VoiceServerType ? String(features.VoiceServerType) : 'none';
+      throw new Error(
+        `WebRTC voice is not supported in this region (VoiceServerType: ${serverType})`,
+      );
+    }
+    this.voiceWebrtcSupport.set(caps, true);
+  }
+
   async voiceProvision({ body, regionHandle } = {}) {
     const clean = sanitizeVoiceBody(body, VOICE_PROVISION_KEYS);
     if (clean.jsep?.type !== 'offer' || typeof clean.jsep.sdp !== 'string' || !clean.jsep.sdp)
       throw new Error('A WebRTC offer is required');
     const caps = this.voiceCaps(regionHandle);
+    await this.ensureWebrtcVoiceSupported(caps);
     const url = await caps?.getCapability?.('ProvisionVoiceAccountRequest');
     if (!url) throw new Error('Voice is not available in this region');
     const response = await caps.capsPerformXMLPost(url, clean);

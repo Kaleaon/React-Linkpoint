@@ -584,6 +584,24 @@ export class LinkpointApp {
     // The voice channel follows the avatar's parcel: its own channel, the estate channel, or none (parcel flags).
     this.parcelSound.on('agent_parcel', () => this.updateVoiceChannel());
 
+    const forwardSelfPose = (
+      position = this.world.avatarPosition,
+      rotation = this.world.avatarRotation,
+    ) => {
+      if (!position) return;
+      this.voice.updateSpatial({
+        avatarPosition: position,
+        avatarRotation: rotation ?? [0, 0, 0, 1],
+      });
+    };
+
+    this.world.on('self_pose_changed', (pose?: any) => {
+      forwardSelfPose(
+        pose?.position ?? this.world.avatarPosition,
+        pose?.rotation ?? this.world.avatarRotation,
+      );
+    });
+
     this.world.on('nearby_changed', (users: any[]) => {
       if (Array.isArray(users)) {
         users.forEach((u) => {
@@ -592,24 +610,25 @@ export class LinkpointApp {
           }
         });
       }
-      if (this.world.avatarPosition) {
-        this.voice.updateSpatial({
-          avatarPosition: this.world.avatarPosition,
-          ...(this.world.avatarRotation ? { avatarRotation: this.world.avatarRotation } : {}),
-        });
-      }
+      forwardSelfPose();
     });
   }
 
-  /** The ear follows the camera, the viewer's default (`MediaSoundsEarLocation` 0). */
+  /** The ear follows the camera, the viewer's default (`MediaSoundsEarLocation` / `VoiceEarLocation` 0). */
   private wireSoundListener() {
     this.world.on('camera_changed', () => {
       const camera = this.world.camera3d;
-      if (camera)
+      if (camera) {
+        const position = camera.position as [number, number, number];
         this.audio.setListener({
-          position: camera.position as [number, number, number],
+          position,
           forward: camera.viewDirection(),
         });
+        this.voice.updateSpatial({
+          cameraPosition: position,
+          cameraRotation: camera.slQuaternion(),
+        });
+      }
     });
     // UI sounds the viewer plays for L$ changes, with its threshold (UISndMoneyChangeThreshold).
     let lastBalance: number | null = null;
