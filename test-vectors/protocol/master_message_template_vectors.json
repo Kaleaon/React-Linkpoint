@@ -5767,6 +5767,365 @@
       ]
     },
     {
+      "name": "MoveInventoryItem",
+      "ts_constant": "MOVE_INVENTORY_ITEM",
+      "kotlin_constant": "MoveInventoryItem",
+      "frequency": "Low",
+      "message_number": 268,
+      "wire_id": 4294902028,
+      "wire_id_hex": "0xffff010c",
+      "wire_id_bytes_hex": "ffff010c",
+      "trust": "NotTrusted",
+      "encoding": "Zerocoded",
+      "flags": [],
+      "viewer_outbound_eligible": true,
+      "used_in": [
+        "src/linkpoint/sl-message-types.ts",
+        "android-kotlin/core/src/main/kotlin/app/linkpoint/core/net/Wire.kt",
+        "android-kotlin/core/src/main/kotlin/app/linkpoint/core/net/Messages.kt"
+      ],
+      "blocks": [
+        {
+          "name": "AgentData",
+          "quantity": "Single",
+          "count": 1,
+          "fields": [
+            {
+              "name": "AgentID",
+              "type": "LLUUID",
+              "size_bytes": 16
+            },
+            {
+              "name": "SessionID",
+              "type": "LLUUID",
+              "size_bytes": 16
+            },
+            {
+              "name": "Stamp",
+              "type": "BOOL",
+              "size_bytes": 1
+            }
+          ]
+        },
+        {
+          "name": "InventoryData",
+          "quantity": "Variable",
+          "count": null,
+          "fields": [
+            {
+              "name": "ItemID",
+              "type": "LLUUID",
+              "size_bytes": 16
+            },
+            {
+              "name": "FolderID",
+              "type": "LLUUID",
+              "size_bytes": 16
+            },
+            {
+              "name": "NewName",
+              "type": "Variable 1",
+              "size_bytes": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "CopyInventoryItem",
+      "ts_constant": "COPY_INVENTORY_ITEM",
+      "kotlin_constant": "CopyInventoryItem",
+      "frequency": "Low",
+      "message_number": 269,
+      "wire_id": 4294902029,
+      "wire_id_hex": "0xffff010d",
+      "wire_id_bytes_hex": "ffff010d",
+      "trust": "NotTrusted",
+      "encoding": "Zerocoded",
+      "flags": [],
+      "viewer_outbound_eligible": true,
+      "used_in": [
+        "src/linkpoint/sl-message-types.ts",
+        "android-kotlin/core/src/main/kotlin/app/linkpoint/core/net/Wire.kt"
+      ],
+      "blocks": [
+        {
+          "name": "AgentData",
+          "quantity": "Single",
+          "count": 1,
+          "fields": [
+            {
+              "name": "AgentID",
+              "type": "LLUUID",
+              "size_bytes": 16
+            },
+            {
+              "name": "SessionID",
+              "type": "LLUUID",
+              "size_bytes": 16
+            }
+          ]
+        },
+        {
+          "name": "InventoryData",
+          "quantity": "Variable",
+          "count": null,
+          "fields": [
+            {
+              "name": "CallbackID",
+              "type": "U32",
+              "size_bytes": 4
+            },
+            {
+              "name": "OldAgentID",
+              "type": "LLUUID",
+              "size_bytes": 16
+            },
+            {
+              "name": "OldItemID",
+              "type": "LLUUID",
+              "size_bytes": 16
+            },
+            {
+              "name": "NewFolderID",
+              "type": "LLUUID",
+              "size_bytes": 16
+            },
+            {
+              "name": "NewName",
+              "type": "Variable 1",
+              "size_bytes": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "RemoveInventoryItem",
+      "ts_constant": "REMOVE_INVENTORY_ITEM",
+      "kotlin_constant": "RemoveInventoryItem",
+      "frequency": "Low",
+      "message_number": 270,
+      "wire_id": 4294902030,
+      "wire_id_hex": "0xffff010e",
+      "wire_id_bytes_hex": "ffff010e",
+      "trust": "NotTrusted",
+      "encoding": "Unencoded",
+      "flags": [],
+      "viewer_outbound_eligible": true,
+      "used_in": [
+        "src/linkpoint/sl-message-types.ts",
+        "android-kotlin/core/src/main/kotlin/app/linkpoint/core/net/Wire.kt",
+        "android-kotlin/core/src/main/kotlin/app/linkpoint/core/net/Messages.kt"
+      ],
+      "blocks": [
+        {
+          "name": "AgentData",
+          "quantity": "Single",
+          "count": 1,
+          "fields": [
+            {
+              "name": "AgentID",
+              "type": "LLUUID",
+              "size_bytes": 16
+            },
+            {
+              "name": "SessionID",
+              "type": "LLUUID",
+              "size_bytes": 16
+            }
+          ]
+        },
+        {
+          "name": "InventoryData",
+          "quantity": "Variable",
+          "count": null,
+          "fields": [
+            {
+              "name": "ItemID",
+              "type": "LLUUID",
+              "size_bytes": 16
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "CreateInventoryFolder",
+      "ts_constant": "CREATE_INVENTORY_FOLDER",
+      "kotlin_constant": "CreateInventoryFolder",
+      "frequency": "Low",
+      "message_number": 273,
+      "wire_id": 4294902033,
+      "wire_id_hex": "0xffff0111",
+      "wire_id_bytes_hex": "ffff0111",
+      "trust": "NotTrusted",
+      "encoding": "Unencoded",
+      "flags": [],
+      "viewer_outbound_eligible": true,
+      "used_in": [
+        "src/linkpoint/sl-message-types.ts",
+        "android-kotlin/core/src/main/kotlin/app/linkpoint/core/net/Wire.kt",
+        "android-kotlin/core/src/main/kotlin/app/linkpoint/core/net/Messages.kt"
+      ],
+      "blocks": [
+        {
+          "name": "AgentData",
+          "quantity": "Single",
+          "count": 1,
+          "fields": [
+            {
+              "name": "AgentID",
+              "type": "LLUUID",
+              "size_bytes": 16
+            },
+            {
+              "name": "SessionID",
+              "type": "LLUUID",
+              "size_bytes": 16
+            }
+          ]
+        },
+        {
+          "name": "FolderData",
+          "quantity": "Single",
+          "count": 1,
+          "fields": [
+            {
+              "name": "FolderID",
+              "type": "LLUUID",
+              "size_bytes": 16
+            },
+            {
+              "name": "ParentID",
+              "type": "LLUUID",
+              "size_bytes": 16
+            },
+            {
+              "name": "Type",
+              "type": "S8",
+              "size_bytes": 1
+            },
+            {
+              "name": "Name",
+              "type": "Variable 1",
+              "size_bytes": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "MoveInventoryFolder",
+      "ts_constant": "MOVE_INVENTORY_FOLDER",
+      "kotlin_constant": "MoveInventoryFolder",
+      "frequency": "Low",
+      "message_number": 275,
+      "wire_id": 4294902035,
+      "wire_id_hex": "0xffff0113",
+      "wire_id_bytes_hex": "ffff0113",
+      "trust": "NotTrusted",
+      "encoding": "Zerocoded",
+      "flags": [],
+      "viewer_outbound_eligible": true,
+      "used_in": [
+        "src/linkpoint/sl-message-types.ts",
+        "android-kotlin/core/src/main/kotlin/app/linkpoint/core/net/Wire.kt",
+        "android-kotlin/core/src/main/kotlin/app/linkpoint/core/net/Messages.kt"
+      ],
+      "blocks": [
+        {
+          "name": "AgentData",
+          "quantity": "Single",
+          "count": 1,
+          "fields": [
+            {
+              "name": "AgentID",
+              "type": "LLUUID",
+              "size_bytes": 16
+            },
+            {
+              "name": "SessionID",
+              "type": "LLUUID",
+              "size_bytes": 16
+            },
+            {
+              "name": "Stamp",
+              "type": "BOOL",
+              "size_bytes": 1
+            }
+          ]
+        },
+        {
+          "name": "InventoryData",
+          "quantity": "Variable",
+          "count": null,
+          "fields": [
+            {
+              "name": "FolderID",
+              "type": "LLUUID",
+              "size_bytes": 16
+            },
+            {
+              "name": "ParentID",
+              "type": "LLUUID",
+              "size_bytes": 16
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "RemoveInventoryFolder",
+      "ts_constant": "REMOVE_INVENTORY_FOLDER",
+      "kotlin_constant": "RemoveInventoryFolder",
+      "frequency": "Low",
+      "message_number": 276,
+      "wire_id": 4294902036,
+      "wire_id_hex": "0xffff0114",
+      "wire_id_bytes_hex": "ffff0114",
+      "trust": "NotTrusted",
+      "encoding": "Unencoded",
+      "flags": [],
+      "viewer_outbound_eligible": true,
+      "used_in": [
+        "src/linkpoint/sl-message-types.ts",
+        "android-kotlin/core/src/main/kotlin/app/linkpoint/core/net/Wire.kt",
+        "android-kotlin/core/src/main/kotlin/app/linkpoint/core/net/Messages.kt"
+      ],
+      "blocks": [
+        {
+          "name": "AgentData",
+          "quantity": "Single",
+          "count": 1,
+          "fields": [
+            {
+              "name": "AgentID",
+              "type": "LLUUID",
+              "size_bytes": 16
+            },
+            {
+              "name": "SessionID",
+              "type": "LLUUID",
+              "size_bytes": 16
+            }
+          ]
+        },
+        {
+          "name": "FolderData",
+          "quantity": "Variable",
+          "count": null,
+          "fields": [
+            {
+              "name": "FolderID",
+              "type": "LLUUID",
+              "size_bytes": 16
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "CreateInventoryItem",
       "ts_constant": "CREATE_INVENTORY_ITEM",
       "kotlin_constant": "CreateInventoryItem",
