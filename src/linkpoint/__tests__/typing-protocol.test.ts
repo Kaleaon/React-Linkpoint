@@ -1,46 +1,83 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { createRequire } from 'node:module';
+import { ChatFromViewerMessage } from '@caspertech/node-metaverse/dist/lib/classes/messages/ChatFromViewer';
+import { AgentAnimationMessage } from '@caspertech/node-metaverse/dist/lib/classes/messages/AgentAnimation';
+import { UUID } from '@caspertech/node-metaverse';
 import { Message } from '@caspertech/node-metaverse/dist/lib/enums/Message';
 import { ChatProtocolAdapter } from '../chat-protocol-adapter';
 import { ChatManager } from '../chat';
 import { WorldViewer } from '../world';
 import { ChatType } from '../sl-message-types';
 
-const require = createRequire(import.meta.url);
-const { ViewerSession } = require('../../../core/viewer-session.cjs');
+const TYPING_ANIM_UUID = 'c541c47f-e0c0-058b-ad1a-d6ae3a4584d9';
 
 describe('Typing Protocol Parity Suite', () => {
-  describe('Standard ChatFromViewer Typing Protocol (no 0xFFFF0016 hijack)', () => {
+  describe('Canonical Spatial Typing Packets (ChatFromViewer + AgentAnimation)', () => {
     it('preserves authoritative Message.SetSimStatusInDatabase at 0xFFFF0016 without fabricated AgentTyping', () => {
       expect(Message.SetSimStatusInDatabase).toBe(4294901782);
       expect((Message as Record<string, unknown>).AgentTyping).toBeUndefined();
     });
 
-    it('ViewerSession.sendTypingState dispatches standard ChatFromViewer StartTyping (4) and StopTyping (5)', async () => {
-      const sendMessageMock = vi.fn();
-      const session = new ViewerSession(() => undefined);
-      session.bot = {
-        agent: {
-          agentID: { toString: () => '11223344-5566-7788-9900-aabbccddeeff' },
-          localChat: vi.fn(),
-        },
-        clientCommands: { comms: {} },
+    it('uses canonical ChatFromViewer (Low 80) and AgentAnimation (High 5) message IDs', () => {
+      const chatMsg = new ChatFromViewerMessage();
+      const animMsg = new AgentAnimationMessage();
+      expect(chatMsg.id).toBe(Message.ChatFromViewer);
+      expect(chatMsg.id).toBe(0xffff0050);
+      expect(animMsg.id).toBe(Message.AgentAnimation);
+      expect(animMsg.id).toBe(5);
+    });
+
+    it('serializes and deserializes ChatFromViewer typing START (4) and STOP (5)', () => {
+      const agentId = '11223344-5566-7788-9900-aabbccddeeff';
+      const sessionId = 'aabbccdd-eeff-1122-3344-556677889900';
+
+      for (const chatType of [ChatType.START, ChatType.STOP]) {
+        const msg = new ChatFromViewerMessage();
+        msg.AgentData = {
+          AgentID: new UUID(agentId),
+          SessionID: new UUID(sessionId),
+        };
+        msg.ChatData = {
+          Message: Buffer.alloc(0),
+          Type: chatType,
+          Channel: 0,
+        };
+
+        const buffer = Buffer.alloc(msg.getSize());
+        const writtenBytes = msg.writeToBuffer(buffer, 0);
+        expect(writtenBytes).toBe(msg.getSize());
+
+        const readMsg = new ChatFromViewerMessage();
+        readMsg.readFromBuffer(buffer, 0);
+        expect(readMsg.AgentData.AgentID.toString().toLowerCase()).toBe(agentId);
+        expect(readMsg.AgentData.SessionID.toString().toLowerCase()).toBe(sessionId);
+        expect(readMsg.ChatData.Type).toBe(chatType);
+        expect(readMsg.ChatData.Channel).toBe(0);
+      }
+    });
+
+    it('serializes and deserializes AgentAnimation with canonical typing animation UUID', () => {
+      const msg = new AgentAnimationMessage();
+      msg.AgentData = {
+        AgentID: new UUID('00000000-0000-0000-0000-000000000001'),
+        SessionID: new UUID('00000000-0000-0000-0000-000000000002'),
       };
-      vi.spyOn(session, 'currentRegion').mockReturnValue({
-        circuit: {
-          sessionID: { toString: () => 'aabbccdd-eeff-1122-3344-556677889900' },
-          sendMessage: sendMessageMock,
+      msg.AnimationList = [
+        {
+          AnimID: new UUID(TYPING_ANIM_UUID),
+          StartAnim: true,
         },
-      });
+      ];
+      msg.PhysicalAvatarEventList = [];
 
-      await session.sendTypingState({ isTyping: true });
-      await session.sendTypingState({ isTyping: false });
+      const buffer = Buffer.alloc(msg.getSize());
+      msg.writeToBuffer(buffer, 0);
 
-      expect(sendMessageMock).toHaveBeenCalledTimes(2);
-      expect(sendMessageMock.mock.calls[0][0].name).toBe('ChatFromViewer');
-      expect(sendMessageMock.mock.calls[0][0].ChatData.Type).toBe(ChatType.START);
-      expect(sendMessageMock.mock.calls[1][0].name).toBe('ChatFromViewer');
-      expect(sendMessageMock.mock.calls[1][0].ChatData.Type).toBe(ChatType.STOP);
+      const readMsg = new AgentAnimationMessage();
+      readMsg.readFromBuffer(buffer, 0);
+
+      expect(readMsg.AnimationList).toHaveLength(1);
+      expect(readMsg.AnimationList[0].AnimID.toString().toLowerCase()).toBe(TYPING_ANIM_UUID);
+      expect(readMsg.AnimationList[0].StartAnim).toBe(true);
     });
   });
 

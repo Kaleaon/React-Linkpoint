@@ -120,8 +120,9 @@ describe('Direct Reliable UDP LeaveGroupRequest with Inline Confirmation', () =>
       expect(sendMessageMock).toHaveBeenCalledTimes(3);
       expect(sendMessageMock.mock.calls[0][0].name).toBe('LeaveGroupRequest');
       expect(sendMessageMock.mock.calls[1][0].name).toBe('GroupTitleUpdate');
-      expect(sendMessageMock.mock.calls[1][0].id).toBe(0xffff0179 >>> 0);
+      expect(sendMessageMock.mock.calls[1][0].id).toBe(0xffff0179);
       expect(sendMessageMock.mock.calls[1][0].AgentData.GroupID.toString()).toBe(zeroUuid);
+      expect(sendMessageMock.mock.calls[1][0].AgentData.TitleRoleID.toString()).toBe(zeroUuid);
       expect(sendMessageMock.mock.calls[2][0].name).toBe('ActivateGroup');
       expect(sendMessageMock.mock.calls[2][0].AgentData.GroupID.toString()).toBe(zeroUuid);
 

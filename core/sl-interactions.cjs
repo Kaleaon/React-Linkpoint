@@ -230,42 +230,94 @@ async function acceptLure(bot, pending, params) {
   return { accepted: true, message: result && result.message ? String(result.message) : '' };
 }
 
-/** Decline a teleport lure and notify the sender. */
+const IM_DIALOG_INVENTORY_DECLINED = 6;
+const IM_DIALOG_TASK_INVENTORY_OFFERED = 9;
+const IM_DIALOG_TASK_INVENTORY_DECLINED = 11;
+const IM_DIALOG_LURE_DECLINED = 24;
+
+function resolveInventoryDeclineDialog(offer, params) {
+  if (
+    params?.fromObject ||
+    params?.fromTask ||
+    params?.isTask ||
+    offer?.fromObject ||
+    offer?.fromTask ||
+    offer?.isTask ||
+    offer?.dialog === IM_DIALOG_TASK_INVENTORY_OFFERED ||
+    offer?.type === IM_DIALOG_TASK_INVENTORY_OFFERED
+  ) {
+    return IM_DIALOG_TASK_INVENTORY_DECLINED;
+  }
+  return IM_DIALOG_INVENTORY_DECLINED;
+}
+
+/** Decline a teleport lure by sending ImprovedInstantMessage dialog 24 (DenyTeleport / LURE_DECLINED). */
 async function declineLure(bot, pending, params) {
   const lure = pending.get('lure', params && params.id);
   const senderId =
-    idString(lure.from || lure.fromId || lure.agentID || lure.agentId) ||
-    params?.agentId ||
-    '00000000-0000-0000-0000-000000000000';
+    idString(lure.from || lure.fromId || lure.agentID || lure.agentId) || params?.agentId || '';
   const sessionId =
-    idString(lure.sessionID || lure.sessionId || lure.invitingSessionId) ||
+    idString(
+      lure.lureID || lure.lureId || lure.sessionID || lure.sessionId || lure.invitingSessionId,
+    ) ||
     params?.sessionId ||
-    '00000000-0000-0000-0000-000000000000';
-
-  const packet =
-    params && params.packet
-      ? params.packet
-      : {
-          messageName: 'DeclineTeleport',
-          messageId: 0xffff0048,
-          agentId: senderId,
-          sessionId: sessionId,
-        };
+    '';
 
   const comms = commands(bot).comms;
-  if (senderId && comms && typeof comms.sendInstantMessage === 'function') {
+  if (senderId && comms) {
     try {
-      await comms.sendInstantMessage(senderId, 'Teleport offer declined');
+      if (typeof comms.sendImprovedInstantMessage === 'function') {
+        await comms.sendImprovedInstantMessage({
+          to: senderId,
+          recipientId: senderId,
+          toAgentId: senderId,
+          dialog: IM_DIALOG_LURE_DECLINED,
+          id: sessionId,
+          sessionId,
+          message: 'Teleport offer declined',
+        });
+      } else if (typeof comms.sendInstantMessage === 'function') {
+        await comms.sendInstantMessage(
+          senderId,
+          'Teleport offer declined',
+          IM_DIALOG_LURE_DECLINED,
+        );
+      }
     } catch {
       // Ignore network/messaging error during decline, still remove lure locally
     }
-  }
-
-  if (bot && typeof bot.sendPacket === 'function') {
-    try {
-      bot.sendPacket('DeclineTeleport', packet);
-    } catch {
-      // Ignore network packet errors
+  } else {
+    const circuit = bot?.currentRegion?.circuit || bot?.circuit;
+    if (senderId && circuit && typeof circuit.sendMessage === 'function') {
+      try {
+        const { UUID, Utils } = require('@caspertech/node-metaverse');
+        const {
+          ImprovedInstantMessageMessage,
+        } = require('@caspertech/node-metaverse/dist/lib/classes/messages/ImprovedInstantMessage');
+        const { PacketFlags } = require('@caspertech/node-metaverse/dist/lib/enums/PacketFlags');
+        const im = new ImprovedInstantMessageMessage();
+        im.AgentData = {
+          AgentID: bot?.agent?.agentID ? new UUID(String(bot.agent.agentID)) : UUID.zero(),
+          SessionID: circuit.sessionID ? new UUID(String(circuit.sessionID)) : UUID.zero(),
+        };
+        im.MessageBlock = {
+          FromGroup: false,
+          ToAgentID: new UUID(senderId),
+          ParentEstateID: 0,
+          RegionID: UUID.zero(),
+          Position: { x: 0, y: 0, z: 0 },
+          Offline: 0,
+          Dialog: IM_DIALOG_LURE_DECLINED,
+          ID: sessionId ? new UUID(sessionId) : UUID.zero(),
+          Timestamp: Math.floor(Date.now() / 1000),
+          FromAgentName: Utils.StringToBuffer(''),
+          Message: Utils.StringToBuffer('Teleport offer declined'),
+          BinaryBucket: Buffer.alloc(0),
+        };
+        circuit.sendMessage(im, PacketFlags?.Reliable ?? 0x40);
+      } catch {
+        // Ignore network packet errors during decline
+      }
     }
   }
 
@@ -338,7 +390,7 @@ async function acceptGroupNoticeAttachment(bot, pending, params = {}) {
   return { accepted: true, groupId: groupId || null, attachmentItemId: attachmentItemId || null };
 }
 
-/** Decline an inventory offer. */
+/** Decline an inventory offer using dialog 6 (InventoryDeclined) or 11 (TaskInventoryDeclined). */
 async function declineInventoryOffer(bot, pending, params) {
   let offer = null;
   if (params && params.id && pending && typeof pending.get === 'function') {
@@ -349,11 +401,7 @@ async function declineInventoryOffer(bot, pending, params) {
     }
   }
   const senderId = idString(offer && (offer.from || offer.fromId || offer.fromID));
-  // Official Second Life InstantMessageDialog values:
-  //   4 = InventoryOffered, 5 = InventoryAccepted, 6 = InventoryDeclined
-  //   9 = TaskInventoryOffered, 10 = TaskInventoryAccepted, 11 = TaskInventoryDeclined
-  const isTaskOffer = Boolean(offer && (offer.dialog === 9 || offer.fromTask === true));
-  const declineDialog = isTaskOffer ? 11 : 6;
+  const declineDialog = resolveInventoryDeclineDialog(offer, params);
 
   try {
     const cmd = commands(bot);
@@ -371,11 +419,7 @@ async function declineInventoryOffer(bot, pending, params) {
         message: (offer && offer.message) || '',
       });
     } else if (cmd.comms && typeof cmd.comms.sendInstantMessage === 'function' && senderId) {
-      if (cmd.comms.sendInstantMessage.length >= 3) {
-        await cmd.comms.sendInstantMessage(senderId, '', declineDialog);
-      } else {
-        await cmd.comms.sendInstantMessage(senderId, '');
-      }
+      await cmd.comms.sendInstantMessage(senderId, '', declineDialog);
     } else {
       console.warn(
         '[sl-interactions] Unable to send inventory decline packet: missing network dispatch interface',

@@ -36,7 +36,7 @@ describe('DirEventsQuery and Search Subsystem', () => {
   });
 
   describe('DirEventsQueryMessage Packet Serialization', () => {
-    it('instantiates message with authoritative DirFindQuery opcode (0xFFFF001F) and defaults', () => {
+    it('instantiates message with correct defaults and canonical DirFindQuery packet ID', () => {
       const msg = new DirEventsQueryMessage({
         agentId: '11111111-1111-1111-1111-111111111111',
         sessionId: '22222222-2222-2222-2222-222222222222',
@@ -45,11 +45,11 @@ describe('DirEventsQuery and Search Subsystem', () => {
 
       expect(msg.name).toBe('DirFindQuery');
       expect(msg.id).toBe(MESSAGE_DIR_EVENTS_QUERY);
-      expect(msg.id).toBe(0xffff001f >>> 0);
+      expect(msg.id).toBe(0xffff001f);
       expect(msg.AgentData.AgentID.toString()).toBe('11111111-1111-1111-1111-111111111111');
       expect(msg.AgentData.SessionID.toString()).toBe('22222222-2222-2222-2222-222222222222');
       expect(Utils.BufferToStringSimple(msg.QueryData.QueryText)).toBe('u|0|Music Festival');
-      expect(msg.QueryData.QueryFlags & 0x00000008).toBe(0x00000008); // DirFindFlags.Events
+      expect(msg.QueryData.QueryFlags & 32).toBe(32); // DirFindFlags.DateEvents
     });
 
     it('calculates correct byte size with getSize()', () => {
@@ -58,7 +58,7 @@ describe('DirEventsQuery and Search Subsystem', () => {
         dateText: 'u',
       });
 
-      // 57 base bytes + 17 ("u|0|Live Concert\0") = 74
+      // 57 base bytes (AgentID 16 + SessionID 16 + QueryID 16 + len 1 + QueryFlags 4 + QueryStart 4) + 17 ("u|0|Live Concert\0") = 74
       expect(msg.getSize()).toBe(74);
     });
 
@@ -92,11 +92,12 @@ describe('DirEventsQuery and Search Subsystem', () => {
       expect(queryTextLen).toBe(17);
       const queryText = Utils.BufferToStringSimple(buf.subarray(49, 49 + queryTextLen));
       expect(queryText).toBe('u|20|Beach Party');
+      expect(buf[49 + queryTextLen - 1]).toBe(0); // NUL-terminated
 
       let pos = 49 + queryTextLen;
       const queryFlags = buf.readUInt32LE(pos);
       pos += 4;
-      expect(queryFlags & 0x00000008).toBe(0x00000008); // DirFindFlags.Events
+      expect(queryFlags & 32).toBe(32); // DirFindFlags.DateEvents
 
       const queryStart = buf.readInt32LE(pos);
       expect(queryStart).toBe(0);

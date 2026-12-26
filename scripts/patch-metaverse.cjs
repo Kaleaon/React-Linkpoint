@@ -435,68 +435,6 @@ function applyPatches(options = {}) {
     }
   }
 
-  // 8. Clean up any legacy AgentTyping patch that previously collided with
-  // SetSimStatusInDatabase (Low 22 = 0xFFFF0016 = 4294901782). Standard Second Life
-  // local typing uses ChatFromViewer (Type 4 = StartTyping, Type 5 = StopTyping)
-  // and AgentAnimation (ANIM_AGENT_TYPE).
-  const messageEnumPath = path.join(
-    __dirname,
-    '../node_modules/@caspertech/node-metaverse/dist/lib/enums/Message.js',
-  );
-  if (fs.existsSync(messageEnumPath)) {
-    let enumCode = fs.readFileSync(messageEnumPath, 'utf8');
-    const legacyLine = '\n    Message[Message["AgentTyping"] = 4294901782] = "AgentTyping";';
-    if (enumCode.includes(legacyLine)) {
-      enumCode = enumCode.replace(legacyLine, '');
-      fs.writeFileSync(messageEnumPath, enumCode, 'utf8');
-    }
-  }
-
-  const messageEnumDtsPath = path.join(
-    __dirname,
-    '../node_modules/@caspertech/node-metaverse/dist/lib/enums/Message.d.ts',
-  );
-  if (fs.existsSync(messageEnumDtsPath)) {
-    let enumDtsCode = fs.readFileSync(messageEnumDtsPath, 'utf8');
-    const legacyDtsLine = '\n    AgentTyping = 4294901782,';
-    if (enumDtsCode.includes(legacyDtsLine)) {
-      enumDtsCode = enumDtsCode.replace(legacyDtsLine, '');
-      fs.writeFileSync(messageEnumDtsPath, enumDtsCode, 'utf8');
-    }
-  }
-
-  const messageClassesPath = path.join(
-    __dirname,
-    '../node_modules/@caspertech/node-metaverse/dist/lib/classes/MessageClasses.js',
-  );
-  if (fs.existsSync(messageClassesPath)) {
-    let mcCode = fs.readFileSync(messageClassesPath, 'utf8');
-    let mcModified = false;
-    if (mcCode.includes('\n__exportStar(require("./messages/AgentTyping"), exports);')) {
-      mcCode = mcCode.replace('\n__exportStar(require("./messages/AgentTyping"), exports);', '');
-      mcModified = true;
-    }
-    if (mcCode.includes('messages[4294901782] = "AgentTypingMessage";\n')) {
-      mcCode = mcCode.replace('messages[4294901782] = "AgentTypingMessage";\n', '');
-      mcModified = true;
-    }
-    if (mcModified) {
-      fs.writeFileSync(messageClassesPath, mcCode, 'utf8');
-    }
-  }
-
-  const messageClassesDtsPath = path.join(
-    __dirname,
-    '../node_modules/@caspertech/node-metaverse/dist/lib/classes/MessageClasses.d.ts',
-  );
-  if (fs.existsSync(messageClassesDtsPath)) {
-    let mcDtsCode = fs.readFileSync(messageClassesDtsPath, 'utf8');
-    if (mcDtsCode.includes('\nexport * from "./messages/AgentTyping";\n')) {
-      mcDtsCode = mcDtsCode.replace('\nexport * from "./messages/AgentTyping";\n', '');
-      fs.writeFileSync(messageClassesDtsPath, mcDtsCode, 'utf8');
-    }
-  }
-
   // 8. TextureEntry.js: use BigInt face bitfields so BoM avatar texture slots 32..43+ do not overflow 32-bit shifts
   const tePath = path.join(
     __dirname,
