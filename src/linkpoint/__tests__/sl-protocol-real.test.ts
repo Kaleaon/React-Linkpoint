@@ -25,7 +25,10 @@ describe('SLProtocol custom grids and HTTPS enforcement', () => {
   });
 
   it.each([
+    'http://login.osgrid.org/',
     'http://login.example-grid.test/',
+    'ftp://login.example-grid.test/',
+    'javascript:alert(1)',
     'https://user:password@login.example-grid.test/',
     'not a URL',
   ])('rejects unsafe custom endpoint %s', (endpoint) => {

@@ -1,62 +1,46 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { AgentTypingMessage } from '@caspertech/node-metaverse/dist/lib/classes/messages/AgentTyping';
+import { createRequire } from 'node:module';
 import { Message } from '@caspertech/node-metaverse/dist/lib/enums/Message';
 import { ChatProtocolAdapter } from '../chat-protocol-adapter';
 import { ChatManager } from '../chat';
 import { WorldViewer } from '../world';
 import { ChatType } from '../sl-message-types';
 
+const require = createRequire(import.meta.url);
+const { ViewerSession } = require('../../../core/viewer-session.cjs');
+
 describe('Typing Protocol Parity Suite', () => {
-  describe('AgentTyping UDP Packet Serialization & Deserialization', () => {
-    it('registers AgentTyping message ID correctly as 4294901782 (0xffff0016)', () => {
-      const msg = new AgentTypingMessage();
-      expect(msg.id).toBe(Message.AgentTyping);
-      expect(msg.id).toBe(4294901782);
+  describe('Standard ChatFromViewer Typing Protocol (no 0xFFFF0016 hijack)', () => {
+    it('preserves authoritative Message.SetSimStatusInDatabase at 0xFFFF0016 without fabricated AgentTyping', () => {
+      expect(Message.SetSimStatusInDatabase).toBe(4294901782);
+      expect((Message as Record<string, unknown>).AgentTyping).toBeUndefined();
     });
 
-    it('serializes and deserializes AgentTyping UDP packet buffer (33 bytes)', () => {
-      const msg = new AgentTypingMessage();
-      const agentId = '11223344-5566-7788-9900-aabbccddeeff';
-      const sessionId = 'aabbccdd-eeff-1122-3344-556677889900';
-
-      msg.AgentData = {
-        AgentID: agentId,
-        SessionID: sessionId,
+    it('ViewerSession.sendTypingState dispatches standard ChatFromViewer StartTyping (4) and StopTyping (5)', async () => {
+      const sendMessageMock = vi.fn();
+      const session = new ViewerSession(() => undefined);
+      session.bot = {
+        agent: {
+          agentID: { toString: () => '11223344-5566-7788-9900-aabbccddeeff' },
+          localChat: vi.fn(),
+        },
+        clientCommands: { comms: {} },
       };
-      msg.Data = {
-        Typing: true,
-      };
+      vi.spyOn(session, 'currentRegion').mockReturnValue({
+        circuit: {
+          sessionID: { toString: () => 'aabbccdd-eeff-1122-3344-556677889900' },
+          sendMessage: sendMessageMock,
+        },
+      });
 
-      const buffer = Buffer.alloc(100);
-      const writtenBytes = msg.writeToBuffer(buffer, 0);
+      await session.sendTypingState({ isTyping: true });
+      await session.sendTypingState({ isTyping: false });
 
-      expect(writtenBytes).toBe(33);
-
-      const readMsg = new AgentTypingMessage();
-      readMsg.readFromBuffer(buffer, 0);
-
-      expect(readMsg.AgentData.AgentID.toString().toLowerCase()).toBe(agentId.toLowerCase());
-      expect(readMsg.AgentData.SessionID.toString().toLowerCase()).toBe(sessionId.toLowerCase());
-      expect(readMsg.Data.Typing).toBe(true);
-    });
-
-    it('handles false typing state (TYPING_STOP)', () => {
-      const msg = new AgentTypingMessage();
-      msg.AgentData = {
-        AgentID: '00000000-0000-0000-0000-000000000001',
-        SessionID: '00000000-0000-0000-0000-000000000002',
-      };
-      msg.Data = {
-        Typing: false,
-      };
-
-      const buffer = Buffer.alloc(33);
-      msg.writeToBuffer(buffer, 0);
-
-      const readMsg = new AgentTypingMessage();
-      readMsg.readFromBuffer(buffer, 0);
-
-      expect(readMsg.Data.Typing).toBe(false);
+      expect(sendMessageMock).toHaveBeenCalledTimes(2);
+      expect(sendMessageMock.mock.calls[0][0].name).toBe('ChatFromViewer');
+      expect(sendMessageMock.mock.calls[0][0].ChatData.Type).toBe(ChatType.START);
+      expect(sendMessageMock.mock.calls[1][0].name).toBe('ChatFromViewer');
+      expect(sendMessageMock.mock.calls[1][0].ChatData.Type).toBe(ChatType.STOP);
     });
   });
 

@@ -440,14 +440,11 @@ describe('inventory offers and group invites', () => {
     await expect(declineInventoryOffer(bot2, pending, { id: id2 })).resolves.toEqual({
       declined: true,
     });
-    expect(respondFn).toHaveBeenCalledWith(
-      expect.objectContaining({ from: expect.anything() }),
-      10,
-    );
+    expect(respondFn).toHaveBeenCalledWith(expect.objectContaining({ from: expect.anything() }), 6);
     expect(pending.size).toBe(0);
   });
 
-  it('declines inventory offer with sendImprovedInstantMessage packet and dialog 10', async () => {
+  it('declines inventory offer with sendImprovedInstantMessage packet and dialog 6 (InventoryDeclined)', async () => {
     const pending = new PendingInteractions();
     const offerEvent = { from: 'sender-123', requestID: 'req-456', message: 'Gift' };
     const id = pending.add('inventory-offer', offerEvent);
@@ -458,8 +455,31 @@ describe('inventory offers and group invites', () => {
     expect(sendImprovedIM).toHaveBeenCalledWith(
       expect.objectContaining({
         to: 'sender-123',
-        dialog: 10,
+        dialog: 6,
         id: 'req-456',
+      }),
+    );
+    expect(pending.size).toBe(0);
+  });
+
+  it('declines task inventory offer with dialog 11 (TaskInventoryDeclined)', async () => {
+    const pending = new PendingInteractions();
+    const offerEvent = {
+      from: 'object-123',
+      requestID: 'req-task-789',
+      message: 'Object Gift',
+      dialog: 9,
+    };
+    const id = pending.add('inventory-offer', offerEvent);
+    const sendImprovedIM = vi.fn().mockResolvedValue(undefined);
+    const bot = { clientCommands: { comms: { sendImprovedInstantMessage: sendImprovedIM } } };
+
+    await expect(declineInventoryOffer(bot, pending, { id })).resolves.toEqual({ declined: true });
+    expect(sendImprovedIM).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: 'object-123',
+        dialog: 11,
+        id: 'req-task-789',
       }),
     );
     expect(pending.size).toBe(0);

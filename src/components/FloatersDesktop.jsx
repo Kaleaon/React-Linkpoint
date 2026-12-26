@@ -16,6 +16,7 @@ import NotecardFloater from './NotecardFloater.jsx';
 import ItemPropertiesFloater from './ItemPropertiesFloater.tsx';
 import LandmarkFloater from './LandmarkFloater.jsx';
 import TeleportHistoryFloater from './TeleportHistoryFloater.jsx';
+import FloaterChrome from './FloaterChrome.tsx';
 
 // Ported from the `isFloat` block: desktop SL isn't a screen stack, it's N
 // resizable windows over one scene (the `FLOATERS` window model — position,
@@ -382,10 +383,10 @@ export default function FloatersDesktop() {
 
       {openFloaters.map((f) => {
         if (f.id === 'Notecard') {
-          return <NotecardFloater key={f.id} />;
+          return <NotecardFloater key={f.id} onOpenLayoutDialog={openLayoutDialog} />;
         }
         if (f.id === 'CreateLandmark') {
-          return <LandmarkFloater key={f.id} />;
+          return <LandmarkFloater key={f.id} onOpenLayoutDialog={openLayoutDialog} />;
         }
         if (f.id === 'Teleport History') {
           return <TeleportHistoryFloater key={f.id} onOpenLayoutDialog={openLayoutDialog} />;
@@ -402,330 +403,34 @@ export default function FloatersDesktop() {
         const r = actions.flR(f.id);
         const act = f.id === state.screen;
         const rows = act ? null : fBody[f.id] || [];
-        const fs = floaterStyle(kind, { V, t, act, ink });
         const isMaximized = !!state.flMax?.[f.id];
         const totalW =
           typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1440;
         const availW = Math.max(216, totalW - G.rail);
-        const btnSize = kind === 'metro' ? 24 : kind === 'sweep' ? 18 : 17;
-        const btnFont = kind === 'metro' ? '700 13px/1 ' + t.dfont : '700 11px/1 ' + t.dfont;
         return (
-          <div
+          <FloaterChrome
             key={f.id}
-            onMouseDown={() => actions.flFocus(f.id)}
-            style={{
-              position: 'absolute',
-              left: r.x + DESKTOP_RAIL + 'px',
-              top: r.y + DESKTOP_TOP + 'px',
-              width: r.w + 'px',
-              height: r.h + 'px',
-              zIndex: act ? 60 : 10 + Math.max(0, state.flZ.indexOf(f.id)),
-              display: 'flex',
-              flexDirection: 'column',
-              background: V.surf,
-              overflow: 'hidden',
-              boxSizing: 'border-box',
-              ...fs.frame,
-            }}
+            floaterId={f.id}
+            title={f.title}
+            icon={f.icon}
+            active={act}
+            isMaximized={isMaximized}
+            rect={r}
+            availW={availW}
+            minWidth={f.minW || 216}
+            zIndex={act ? 60 : 10 + Math.max(0, state.flZ.indexOf(f.id))}
+            resizeZIndex={10}
+            includeSrOnlyResizeButton
+            onFocus={() => actions.flFocus(f.id)}
+            onStartDrag={(e) => actions.flDrag(f.id, e, 'move')}
+            onMove={(dx, dy) => actions.flMove(f.id, dx, dy)}
+            onSnap={(mode) => actions.flSnap(f.id, mode)}
+            onMinimize={() => actions.flToggle(f.id)}
+            onClose={() => actions.flClose(f.id)}
+            onStartResize={(e) => actions.flDrag(f.id, e, 'size')}
+            onResize={(dw, dh) => actions.flResize(f.id, dw, dh)}
+            onOpenLayoutDialog={openLayoutDialog}
           >
-            <div
-              onMouseDown={(e) => actions.flDrag(f.id, e, 'move')}
-              style={{
-                flex: 'none',
-                height: G.bar + 'px',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '7px',
-                cursor: 'move',
-                userSelect: 'none',
-                ...fs.bar,
-              }}
-            >
-              {kind === 'sweep' && (
-                <span
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    height: '100%',
-                    padding: '0 8px',
-                    background: act ? V.sec : V.sec2,
-                    color: act ? V.bg : V.onsec,
-                    borderRadius: 0,
-                    font: '700 9.5px/1 ' + t.dfont,
-                    letterSpacing: '.1em',
-                    flex: 'none',
-                    marginRight: '4px',
-                  }}
-                >
-                  {act ? 'LCARS' : 'SYS'}
-                </span>
-              )}
-              {kind !== 'metro' && <Icon name={f.icon} size={13} />}
-              <span
-                role="separator"
-                tabIndex={0}
-                aria-roledescription="window move handle"
-                aria-label={`${f.title} move handle`}
-                aria-valuenow={r.x}
-                aria-valuemin={0}
-                aria-valuemax={Math.max(0, availW - r.w)}
-                aria-orientation="horizontal"
-                onFocus={() => {
-                  if (!act) actions.flFocus(f.id);
-                }}
-                onKeyDown={(e) => {
-                  const step = e.shiftKey ? 50 : 10;
-                  let handled = false;
-                  if (e.key === 'ArrowLeft') {
-                    actions.flMove(f.id, -step, 0);
-                    handled = true;
-                  } else if (e.key === 'ArrowRight') {
-                    actions.flMove(f.id, step, 0);
-                    handled = true;
-                  } else if (e.key === 'ArrowUp') {
-                    actions.flMove(f.id, 0, -step);
-                    handled = true;
-                  } else if (e.key === 'ArrowDown') {
-                    actions.flMove(f.id, 0, step);
-                    handled = true;
-                  }
-                  if (handled) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                  }
-                }}
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  font: 'inherit',
-                  letterSpacing: 'inherit',
-                  textTransform: 'inherit',
-                  overflow: 'hidden',
-                  whiteSpace: 'nowrap',
-                  textOverflow: 'ellipsis',
-                  cursor: 'move',
-                }}
-              >
-                {f.title}
-              </span>
-
-              {/* Snap Left */}
-              <button
-                type="button"
-                role="button"
-                tabIndex={0}
-                aria-label="Snap Left"
-                title="Snap Left"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  actions.flSnap(f.id, 'left');
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    actions.flSnap(f.id, 'left');
-                  }
-                }}
-                style={{
-                  width: btnSize + 'px',
-                  height: btnSize + 'px',
-                  flex: 'none',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  padding: 0,
-                  margin: 0,
-                  ...fs.control,
-                  font: btnFont,
-                  cursor: 'pointer',
-                  opacity: 0.85,
-                }}
-              >
-                &#x25E7;
-              </button>
-
-              {/* Snap Right */}
-              <button
-                type="button"
-                role="button"
-                tabIndex={0}
-                aria-label="Snap Right"
-                title="Snap Right"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  actions.flSnap(f.id, 'right');
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    actions.flSnap(f.id, 'right');
-                  }
-                }}
-                style={{
-                  width: btnSize + 'px',
-                  height: btnSize + 'px',
-                  flex: 'none',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  padding: 0,
-                  margin: 0,
-                  ...fs.control,
-                  font: btnFont,
-                  cursor: 'pointer',
-                  opacity: 0.85,
-                }}
-              >
-                &#x25E8;
-              </button>
-
-              {/* Maximize / Restore */}
-              <button
-                type="button"
-                role="button"
-                tabIndex={0}
-                aria-label={isMaximized ? 'Restore' : 'Maximize'}
-                title={isMaximized ? 'Restore' : 'Maximize'}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  actions.flSnap(f.id, isMaximized ? 'restore' : 'maximize');
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    actions.flSnap(f.id, isMaximized ? 'restore' : 'maximize');
-                  }
-                }}
-                style={{
-                  width: btnSize + 'px',
-                  height: btnSize + 'px',
-                  flex: 'none',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  padding: 0,
-                  margin: 0,
-                  ...fs.control,
-                  font: btnFont,
-                  cursor: 'pointer',
-                  opacity: 0.85,
-                }}
-              >
-                {isMaximized ? '\u274F' : '\u25A1'}
-              </button>
-
-              {/* Layout & Position */}
-              <button
-                type="button"
-                role="button"
-                tabIndex={0}
-                aria-haspopup="dialog"
-                aria-label="Layout & Position"
-                title="Layout & Position"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  openLayoutDialog(f.id, 'all', e.currentTarget);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    openLayoutDialog(f.id, 'all', e.currentTarget);
-                  }
-                }}
-                style={{
-                  width: btnSize + 'px',
-                  height: btnSize + 'px',
-                  flex: 'none',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  padding: 0,
-                  margin: 0,
-                  ...fs.control,
-                  font: btnFont,
-                  cursor: 'pointer',
-                  opacity: 0.85,
-                }}
-              >
-                <Icon name="move" size={11} />
-              </button>
-
-              {/* Minimize */}
-              <button
-                type="button"
-                role="button"
-                tabIndex={0}
-                aria-label="Minimize"
-                title="Minimize"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  actions.flToggle(f.id);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    actions.flToggle(f.id);
-                  }
-                }}
-                style={{
-                  width: btnSize + 'px',
-                  height: btnSize + 'px',
-                  flex: 'none',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  padding: 0,
-                  margin: 0,
-                  ...fs.control,
-                  font: btnFont,
-                  cursor: 'pointer',
-                  opacity: 0.85,
-                }}
-              >
-                &minus;
-              </button>
-
-              {/* Close */}
-              <button
-                type="button"
-                role="button"
-                tabIndex={0}
-                aria-label="Close"
-                title="Close"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  actions.flClose(f.id);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    actions.flClose(f.id);
-                  }
-                }}
-                style={{
-                  width: btnSize + 'px',
-                  height: btnSize + 'px',
-                  flex: 'none',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  padding: 0,
-                  margin: 0,
-                  ...fs.control,
-                  font: btnFont,
-                  cursor: 'pointer',
-                  opacity: 0.85,
-                }}
-              >
-                &times;
-              </button>
-            </div>
             {rows ? (
               <div
                 style={{
@@ -772,86 +477,7 @@ export default function FloatersDesktop() {
             ) : (
               <div style={{ flex: 1, minHeight: 0, background: 'transparent' }} />
             )}
-            <div
-              role="separator"
-              tabIndex={0}
-              aria-roledescription="window resize grip"
-              aria-label={`${f.title} resize grip`}
-              aria-valuenow={r.w}
-              aria-valuemin={f.minW || 216}
-              aria-valuemax={availW}
-              aria-orientation="horizontal"
-              onMouseDown={(e) => actions.flDrag(f.id, e, 'size')}
-              onKeyDown={(e) => {
-                const step = e.shiftKey ? 50 : 10;
-                let handled = false;
-                if (e.key === 'ArrowRight') {
-                  actions.flResize(f.id, step, 0);
-                  handled = true;
-                } else if (e.key === 'ArrowLeft') {
-                  actions.flResize(f.id, -step, 0);
-                  handled = true;
-                } else if (e.key === 'ArrowDown') {
-                  actions.flResize(f.id, 0, step);
-                  handled = true;
-                } else if (e.key === 'ArrowUp') {
-                  actions.flResize(f.id, 0, -step);
-                  handled = true;
-                }
-                if (handled) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                } else if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  openLayoutDialog(f.id, 'dimensions', e.currentTarget);
-                }
-              }}
-              style={{
-                position: 'absolute',
-                right: 0,
-                bottom: 0,
-                width: '15px',
-                height: '15px',
-                zIndex: 10,
-                cursor: 'nwse-resize',
-                background: 'linear-gradient(135deg,transparent 0 52%,' + fs.grip + ' 52% 100%)',
-                outline: 'none',
-              }}
-            />
-            <button
-              type="button"
-              role="button"
-              tabIndex={0}
-              aria-haspopup="dialog"
-              aria-label="Resize window"
-              title="Resize window"
-              onClick={(e) => {
-                e.stopPropagation();
-                openLayoutDialog(f.id, 'dimensions', e.currentTarget);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  openLayoutDialog(f.id, 'dimensions', e.currentTarget);
-                }
-              }}
-              style={{
-                position: 'absolute',
-                right: 0,
-                bottom: 0,
-                width: 1,
-                height: 1,
-                padding: 0,
-                margin: -1,
-                overflow: 'hidden',
-                clip: 'rect(0, 0, 0, 0)',
-                whiteSpace: 'nowrap',
-                border: 0,
-              }}
-            />
-          </div>
+          </FloaterChrome>
         );
       })}
 

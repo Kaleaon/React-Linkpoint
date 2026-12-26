@@ -286,8 +286,8 @@ export class XMLRPCClient {
   static getDeviceLoginHashes(): { mac: string; id0: string } {
     const deviceId = this.getOrCreateDeviceId();
     return {
-      mac: SparkMD5.hash(`${deviceId}:mac`),
-      id0: SparkMD5.hash(deviceId),
+      mac: SparkMD5.hash(`${deviceId}:mac`).toLowerCase(),
+      id0: SparkMD5.hash(deviceId).toLowerCase(),
     };
   }
 

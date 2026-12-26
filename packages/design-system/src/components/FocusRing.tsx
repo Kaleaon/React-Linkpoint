@@ -1,7 +1,7 @@
 import React, { useState, useCallback } from 'react';
 
 export interface UseFocusRingOptions {
-  /** Focus ring color token or CSS color (default: 'var(--pri, #6cff9a)') */
+  /** Focus ring color token or CSS color (default: 'var(--focusRing, var(--priText, #6cff9a))') */
   ringColor?: string;
   /** Outline width in pixels (default: 2) */
   ringWidth?: number;
@@ -41,7 +41,7 @@ export interface UseFocusRingResult {
  */
 export function useFocusRing(options: UseFocusRingOptions = {}): UseFocusRingResult {
   const {
-    ringColor = 'var(--pri, #6cff9a)',
+    ringColor = 'var(--focusRing, var(--priText, #6cff9a))',
     ringWidth = 2,
     ringOffset = 2,
     borderRadius,
@@ -92,7 +92,7 @@ export function useFocusRing(options: UseFocusRingOptions = {}): UseFocusRingRes
 export interface FocusRingProps {
   /** Single interactive React element child */
   children: React.ReactElement<any>;
-  /** Focus ring color token or CSS color (default: 'var(--pri, #6cff9a)') */
+  /** Focus ring color token or CSS color (default: 'var(--focusRing, var(--priText, #6cff9a))') */
   ringColor?: string;
   /** Outline width in pixels (default: 2) */
   ringWidth?: number;
@@ -122,7 +122,7 @@ export interface FocusRingProps {
 export const FocusRing = React.forwardRef<HTMLElement, FocusRingProps>(function FocusRing(
   {
     children,
-    ringColor = 'var(--pri, #6cff9a)',
+    ringColor = 'var(--focusRing, var(--priText, #6cff9a))',
     ringWidth = 2,
     ringOffset = 2,
     borderRadius,

@@ -12,6 +12,7 @@ const READ_ONLY_CALLS = new Set([
   'requestPayPrice',
   'getObjectPayQuote',
   'getDiagnostics',
+  'getCapabilities',
   'getFriends',
   'getGroups',
   'getGroupDetails',
@@ -389,6 +390,13 @@ export class SLBridge extends Utils.EventEmitter {
   }
   fetchShape() {
     return this.call<{ itemId: string; name: string; values: Record<string, number> }>('getShape');
+  }
+  fetchCapabilities() {
+    return this.call<{
+      seedCapability: string | null;
+      capabilities: Record<string, string>;
+      regionName?: string | null;
+    }>('getCapabilities');
   }
   saveShape(params: { values: Record<string, number>; name?: string }) {
     return this.call<{ saved: string; baked: boolean; reason?: string }>('saveShape', params);

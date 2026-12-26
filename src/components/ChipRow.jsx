@@ -3,6 +3,8 @@ import { useApp } from '../context/AppContext.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
 import { inkOn } from '@linkpoint/design-system/tokens';
 import { app } from '../linkpoint/app';
+import SplitActionChip from './SplitActionChip.jsx';
+import PresenceIndicator from './PresenceIndicator.jsx';
 
 // Ported from `chips`/`chipList`/`activeChip` — Chat's IM/GROUP thread picker.
 // In Lumiya design, IMs ONLY show in-use chats, never the full friend list.
@@ -89,87 +91,62 @@ export default function ChipRow() {
         const unreadCount = threadObj?.unreadCount || 0;
 
         return (
-          <div
+          <SplitActionChip
             key={n}
-            onClick={() => actions.setChip(n)}
-            role="button"
-            tabIndex={0}
-            aria-label={`Chat with ${n}`}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                actions.setChip(n);
-              }
-            }}
+            onPrimaryClick={() => actions.setChip(n)}
+            pressed={active}
             style={{
               ...chipBase,
-              ...(curTab === 'IM' ? { paddingRight: '6px' } : null),
+              padding: curTab === 'IM' ? '0 6px 0 0' : 0,
+              gap: '2px',
+              cursor: 'default',
               ...(active ? { borderColor: V.pri, background: V.priC, color: V.onpriC } : null),
             }}
+            primaryStyle={{
+              height: '100%',
+              padding: curTab === 'IM' ? '0 4px 0 10px' : '0 10px',
+              gap: '6px',
+              borderRadius: 'inherit',
+            }}
+            onSecondaryClick={curTab === 'IM' ? (e) => handleCloseSession(e, n) : undefined}
+            secondaryLabel={curTab === 'IM' ? `Close conversation with ${n}` : undefined}
+            secondaryTitle={curTab === 'IM' ? `Close conversation with ${n}` : undefined}
+            secondaryMinSize={24}
+            secondaryPadding={0}
+            secondaryStyle={{
+              fontSize: '12px',
+              opacity: 0.65,
+            }}
+            secondaryContent={curTab === 'IM' ? '\u00d7' : null}
           >
-            <span
-              style={{
-                width: '7px',
-                height: '7px',
-                borderRadius: '50%',
-                flex: 'none',
-                background: isOnline ? V.ok : V.ink2,
-              }}
-            />
+            <PresenceIndicator isOnline={isOnline} />{' '}
             <span style={{ font: '500 11px/1 ' + t.font, whiteSpace: 'nowrap' }}>{n}</span>
             {unreadCount > 0 && (
-              <span
-                style={{
-                  padding: '1px 5px',
-                  borderRadius: '10px',
-                  fontSize: '9px',
-                  fontWeight: 700,
-                  background: V.bdg || '#ef4444',
-                  color: '#fff',
-                }}
-              >
-                {unreadCount}
-              </span>
+              <>
+                {' '}
+                <span
+                  style={{
+                    padding: '1px 5px',
+                    borderRadius: '10px',
+                    fontSize: '9px',
+                    fontWeight: 700,
+                    background: V.bdg || '#ef4444',
+                    color: '#fff',
+                  }}
+                >
+                  {unreadCount}
+                  <span className="sr-only"> unread</span>
+                </span>
+              </>
             )}
-            {curTab === 'IM' && (
-              <button
-                type="button"
-                onClick={(e) => handleCloseSession(e, n)}
-                style={{
-                  background: 'transparent',
-                  border: 0,
-                  padding: 0,
-                  fontSize: '12px',
-                  color: 'inherit',
-                  opacity: 0.65,
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  minWidth: '24px',
-                  minHeight: '24px',
-                }}
-                title={`Close conversation with ${n}`}
-                aria-label={`Close conversation with ${n}`}
-              >
-                &times;
-              </button>
-            )}
-          </div>
+          </SplitActionChip>
         );
       })}
       {curTab === 'IM' && (
-        <div
+        <button
+          type="button"
           onClick={() => actions.openSearch('Chat', 'FRIENDS')}
-          role="button"
-          tabIndex={0}
           aria-label="Start new Instant Message"
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              actions.openSearch('Chat', 'FRIENDS');
-            }
-          }}
           style={{
             ...chipBase,
             borderStyle: consoleLayout ? 'none' : 'dashed',
@@ -177,9 +154,11 @@ export default function ChipRow() {
           }}
           title="Start conversation with friend or resident"
         >
-          <span style={{ font: '700 12px/1 ' + t.font, flex: 'none' }}>+</span>
+          <span aria-hidden="true" style={{ font: '700 12px/1 ' + t.font, flex: 'none' }}>
+            +
+          </span>
           <span style={{ font: '600 11px/1 ' + t.font, whiteSpace: 'nowrap' }}>NEW IM</span>
-        </div>
+        </button>
       )}
     </div>
   );

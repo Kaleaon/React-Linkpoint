@@ -39,4 +39,16 @@ describe('XMLRPCClient', () => {
       expect(xml1).not.toContain(String(deviceId));
     });
   });
+
+  describe('generateID0()', () => {
+    it('persists across logins and returns a 32-character lowercase MD5 hash', () => {
+      Utils.storage.remove('linkpoint_id0');
+
+      const id1 = XMLRPCClient.generateID0();
+      const id2 = XMLRPCClient.generateID0();
+
+      expect(id1).toMatch(/^[0-9a-f]{32}$/);
+      expect(id1).toBe(id2);
+    });
+  });
 });

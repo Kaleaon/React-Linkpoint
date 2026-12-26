@@ -16,8 +16,9 @@ export function generateCssVariables(tokens: TokenInput): Record<string, string>
   if (!tokens || typeof tokens !== "object") return vars;
 
   const colorKeys = new Set([
-    "bg", "surf", "surf2", "ink", "ink2", "pri", "priText", "onpri", "priC", "onpriC",
-    "sec", "onsec", "sec2", "bdg", "onbdg", "info", "outv", "ok", "err", "warn",
+    "bg", "surf", "surf2", "ink", "ink2", "pri", "priText", "focusRing", "onpri", "priC", "onpriC",
+    "sec", "onsec", "sec2", "bdg", "onbdg", "info", "outv", "ok", "onok", "err", "onerr", "warn", "onwarn",
+    "scrimBg", "scrimInk", "scrimInk2", "scrimPri", "scrimInfo",
     "sky1", "sky2", "gnd", "gnd2"
   ]);
   const radiusKeys = new Set(["rs", "rl", "rp", "navr"]);

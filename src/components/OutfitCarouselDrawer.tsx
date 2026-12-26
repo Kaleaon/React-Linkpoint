@@ -54,7 +54,7 @@ export const OutfitCarouselDrawer: React.FC<OutfitCarouselDrawerProps> = ({
 
   const buttonStyle: React.CSSProperties = {
     background: V.surf,
-    color: V.pri,
+    color: V.priText,
     border: `1px solid ${V.outv}`,
     borderRadius: V.rs || '4px',
     fontSize: '11px',
@@ -79,15 +79,15 @@ export const OutfitCarouselDrawer: React.FC<OutfitCarouselDrawerProps> = ({
           maxHeight: '30vh',
           display: 'flex',
           flexDirection: 'column',
-          background: 'rgba(0, 0, 0, 0.85)',
-          border: `1px solid ${V.pri}`,
+          background: V.scrimBg,
+          border: `1px solid ${V.scrimPri}`,
           borderRadius: V.rs || '8px',
           padding: '10px',
           boxSizing: 'border-box',
           backdropFilter: 'blur(8px)',
           boxShadow: '0 8px 32px rgba(0, 0, 0, 0.75)',
           zIndex: 35,
-          color: V.ink,
+          color: V.scrimInk,
           font: `400 11px/1.4 ${t.font}`,
           overflowY: 'auto',
           ...style,
@@ -103,8 +103,8 @@ export const OutfitCarouselDrawer: React.FC<OutfitCarouselDrawerProps> = ({
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <Icon name="shirt" size={16} style={{ color: V.pri }} />
-            <strong style={{ color: V.pri, letterSpacing: '0.08em', fontSize: '11px' }}>
+            <Icon name="shirt" size={16} style={{ color: V.scrimPri }} />
+            <strong style={{ color: V.scrimPri, letterSpacing: '0.08em', fontSize: '11px' }}>
               OUTFIT CAROUSEL
             </strong>
           </div>
@@ -120,7 +120,7 @@ export const OutfitCarouselDrawer: React.FC<OutfitCarouselDrawerProps> = ({
               padding: 0,
               background: 'transparent',
               border: 0,
-              color: V.ink2,
+              color: V.scrimInk2,
             }}
           >
             <Icon name="x" size={16} />
@@ -135,7 +135,7 @@ export const OutfitCarouselDrawer: React.FC<OutfitCarouselDrawerProps> = ({
               style={{ padding: 12, justifyContent: 'center' }}
             />
           ) : (
-            <div role="status" style={{ padding: 12, textAlign: 'center', color: V.ink2 }}>
+            <div role="status" style={{ padding: 12, textAlign: 'center', color: V.scrimInk2 }}>
               {emptyMessage}
             </div>
           )
@@ -177,8 +177,7 @@ export const OutfitCarouselDrawer: React.FC<OutfitCarouselDrawerProps> = ({
                 <span
                   style={{
                     fontSize: '10px',
-                    opacity: 0.8,
-                    color: currentOutfit.worn ? V.pri : V.ink2,
+                    color: currentOutfit.worn ? V.priText : V.ink2,
                   }}
                 >
                   {currentOutfit.worn ? 'WORN · ' : ''}
