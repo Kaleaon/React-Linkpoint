@@ -732,6 +732,9 @@ export class SLBridge extends Utils.EventEmitter {
   async sendInstantMessage(recipientId: string, message: string) {
     await this.call('sendInstantMessage', { recipientId, message });
   }
+  async sendIMTypingState(recipientId: string, isTyping: boolean) {
+    await this.call('sendIMTypingState', { recipientId, isTyping });
+  }
   async sendGroupMessage(groupId: string, message: string) {
     await this.call('sendGroupMessage', { groupId, message });
   }

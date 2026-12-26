@@ -115,7 +115,8 @@ viewer).
   mic-toggle click sound is not played.
 - Grid mute list: `MuteListRequest`, the Xfer download (`llxfermanager.cpp`), `UpdateMuteListEntry`/`RemoveMuteListEntry`, and the flag rules of
   `LLMuteList`. No on-disk cache is kept, so the CRC sent is 0 and the simulator always sends the list; it sends nothing when the account has none,
-  which shows as a failed load after 15 s. Muting particles by owner is not applied (the particle data carries no owner).
+  so a 15 s timeout on an open circuit with no active Xfer resolves to an empty loaded mute list, while closed circuits, stalled Xfers, or `AbortXfer`
+  report a failed load. Muting particles by owner is not applied (the particle data carries no owner).
 - Sound-local parcels: `ParcelOverlay` and the agent parcel's bitmap and flags (`canHearSound`). Only the current region's overlay is known, so
   a sound in another region is treated as being in an ordinary parcel.
 - Gamepad: the viewer has no gamepad support, only six-axis joystick support (`LLViewerJoystick`). `moveAvatar` is ported (`joystick.ts`);
