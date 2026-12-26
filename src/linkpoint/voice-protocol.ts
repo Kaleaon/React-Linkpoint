@@ -94,9 +94,12 @@ export function signalingBody(
   return body;
 }
 
-/** STUN servers per grid: stun1..stunN.<grid>.secondlife.io:3478 (three on agni, two elsewhere). */
+/** STUN servers per grid: stun1..stunN.<grid>.secondlife.io:3478 (three on agni, two elsewhere). Returns [] for custom grid URLs. */
 export function iceServersForGrid(gridLoginId = 'agni'): RTCIceServer[] {
-  const grid = gridLoginId.toLowerCase().replace(/[^a-z0-9-]/g, '');
+  const grid = String(gridLoginId || '')
+    .trim()
+    .toLowerCase();
+  if (!grid || !/^[a-z0-9-]+$/.test(grid)) return [];
   const count = grid === 'agni' ? 3 : 2;
   return [
     {

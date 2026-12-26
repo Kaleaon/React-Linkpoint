@@ -65,8 +65,8 @@ viewer).
 - Voice: both per-person gain conversions now match `llvoicewebrtc.cpp`: `volume * 220`
   for a change and `volume * 200` when re-sending a stored gain on join.
 - Voice: the viewer's SDP rewrite appends its `fmtp` after the original on one line; we replace the line.
-- Voice: the default ear is the avatar, not the camera, because a camera quaternion in the SL frame
-  is not available; set `EarLocation.Camera` once it is.
+- Voice: the default ear is the camera (`EarLocation.Camera`, matching `VoiceEarLocation` 0) using
+  `Camera3D.slQuaternion()`, falling back to `EarLocation.Avatar` before the first camera pose arrives.
 - Particles: the distance and pixel-size throttles and HUD particles are not implemented.
   `ANGLE_CONE_EMPTY` emits nothing special,
   as in the viewer.
@@ -101,8 +101,10 @@ viewer).
   which nothing defines. So there is no official behaviour to port, and none was invented. Particles and flexible prims do use the wind.
 - Voice reconnect: the schedule is the viewer's (`RetryBackoff`), but the triggers are browser ones
   (peer `failed`, data channel closed unasked) because a browser has no renegotiation callback.
-- Voice channel: chosen from the parcel as `voiceConnectionStateMachine` does (own channel, estate channel, or none from
-  `PF_ALLOW_VOICE_CHAT` / `PF_USE_ESTATE_VOICE_CHAN`). The region-wide "voice enabled" flag is not consulted.
+- Voice channel: `ViewerSession.voiceProvision` gates WebRTC provisioning on `SimulatorFeatures`
+  (`VoiceServerType === 'webrtc'`), matching `NeighborRegions.resolveWebrtc`. Parcel channels are chosen
+  as `voiceConnectionStateMachine` does (own channel, estate channel, or none from
+  `PF_ALLOW_VOICE_CHAT` / `PF_USE_ESTATE_VOICE_CHAN`); the separate region-wide "voice enabled" flag is not consulted.
 - Cross-region voice: on the estate channel only, as in the viewer, listen-only connections to the neighbouring regions within 100 m.
   The viewer promotes a neighbour's connection when the avatar crosses a border; here the connections are rebuilt for the new
   region (a short gap). Neighbours are found from the event queue (`EnableSimulator`, `EstablishAgentCommunication`) by wrapping

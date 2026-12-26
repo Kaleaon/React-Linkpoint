@@ -905,11 +905,9 @@ export class WorldViewer extends Utils.EventEmitter {
     this.protocol.on('ParcelPropertiesUpdate', handleParcelData);
     this.protocol.on('scene:object-add', (object: any) => {
       this.upsertSceneObject(object);
-      this.followAvatar(object);
     });
     this.protocol.on('scene:object-update', (object: any) => {
       this.upsertSceneObject(object);
-      this.followAvatar(object);
     });
     this.protocol.on('scene:object-remove', (object: any) => this.removeSceneObject(object));
     this.protocol.on('scene:asset-ready', (asset: any) => this.applyAsset(asset));
@@ -2019,6 +2017,10 @@ export class WorldViewer extends Utils.EventEmitter {
       object.rotation.every(Number.isFinite)
     )
       this.avatarRotation = object.rotation as [number, number, number, number];
+    this.emit('self_pose_changed', {
+      position: this.avatarPosition,
+      rotation: this.avatarRotation,
+    });
     if (!this.camera3d || this.camera3d.preset === 'free') return true;
     this.camera3d.setOrbitTarget(object.position[0], object.position[1], object.position[2] + 1.2);
     if (this.camera3d.preset === 'rear' && Array.isArray(object.rotation)) {
@@ -2026,6 +2028,7 @@ export class WorldViewer extends Utils.EventEmitter {
       const heading = Math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z));
       this.camera3d.setRotation(-0.28, -Math.PI / 2 - heading, 0);
     }
+    this.emit('camera_changed', this.getCameraState());
     return true;
   }
 
@@ -2567,6 +2570,7 @@ export class WorldViewer extends Utils.EventEmitter {
     // A root prim moving changes every child prim's world transform even when
     // the simulator quite correctly sends no update for those children.
     if (merged.localId) this.reapplyChildren(merged.localId);
+    this.followAvatar(merged);
     this.syncHuds();
     if (emitChanged) {
       this.emit('objects_changed', this.objects);
@@ -3370,6 +3374,7 @@ export class WorldViewer extends Utils.EventEmitter {
     const agents = data?.AgentData_Fields || data?.agents || [];
     const you = Number(data?.Index_Field?.You ?? data?.youIndex ?? -1);
     const next: any[] = [];
+    let selfPoseUpdated = false;
     for (let index = 0; index < locations.length; index++) {
       const location = locations[index];
       const rawPos = [
@@ -3383,6 +3388,7 @@ export class WorldViewer extends Utils.EventEmitter {
       );
       if (index === you) {
         this.avatarPosition = position;
+        selfPoseUpdated = true;
         continue;
       }
       const agent = agents[index] || {};
@@ -3396,6 +3402,12 @@ export class WorldViewer extends Utils.EventEmitter {
           )
         : null;
       next.push({ id: String(id), position, distance });
+    }
+    if (selfPoseUpdated) {
+      this.emit('self_pose_changed', {
+        position: this.avatarPosition,
+        rotation: this.avatarRotation,
+      });
     }
     this.nearbyUsers = next;
     this.emit(
@@ -3504,6 +3516,11 @@ export class WorldViewer extends Utils.EventEmitter {
               false,
             );
             objectsChanged = true;
+          } else {
+            this.emit('self_pose_changed', {
+              position: this.avatarPosition,
+              rotation: this.avatarRotation,
+            });
           }
           // Recalculate distance and bearing for all nearby users
           this.nearbyUsers = this.nearbyUsers.map((u) => {

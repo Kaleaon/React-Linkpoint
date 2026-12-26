@@ -675,7 +675,9 @@ export default function Chat() {
                   <button
                     type="button"
                     disabled={!connected}
-                    onClick={() => void app.voice.connect().catch(() => {})}
+                    onClick={() =>
+                      void app.voice.connect({ grid: app.auth.user?.grid }).catch(() => {})
+                    }
                     style={{
                       padding: '2px 8px',
                       fontSize: '10px',
