@@ -15,23 +15,32 @@ object LlsdBinary {
 
     private const val BINARY_SENTINEL_MIN_LEN = 15 // "<?llsd/binary?>"
 
-    /** Parse one value starting at [start]. Detects the optional `<?llsd/binary?>` or `<?llsd/notation?>` header. */
+    /** Parse one value starting at [start]. Detects optional `<?llsd/binary?>` or `<?llsd/notation?>` headers (with or without spaces/newline). */
     fun parse(data: ByteArray, start: Int = 0): Parsed {
         var pos = start
         var forceBinary = false
         var forceNotation = false
-        // Skip an optional sentinel line (e.g. 16-byte "<?llsd/binary?>\n" or "<? llsd/binary ?>\n").
+        // Skip an optional sentinel header (e.g. "<?llsd/binary?>\n", "<? llsd/binary ?>\n", "<?llsd/binary?>", or "<?llsd/notation?>\n").
         if (data.size - pos >= BINARY_SENTINEL_MIN_LEN && data[pos].toInt() == '<'.code && data[pos + 1].toInt() == '?'.code) {
-            val headLen = minOf(24, data.size - pos)
-            val head = String(data, pos, headLen, Charsets.US_ASCII).lowercase()
-            val isBinaryHeader = head.contains("llsd/binary")
-            val isNotationHeader = head.contains("llsd/notation")
-            if (isBinaryHeader || isNotationHeader) {
-                val nl = (pos until data.size).firstOrNull { data[it].toInt() == '\n'.code }
-                    ?: throw IllegalArgumentException("Unterminated LLSD header")
-                pos = nl + 1
-                forceBinary = isBinaryHeader
-                forceNotation = isNotationHeader
+            val scanLen = minOf(40, data.size - pos)
+            val head = String(data, pos, scanLen, Charsets.US_ASCII)
+            val closeIdx = head.indexOf("?>")
+            if (closeIdx >= 2) {
+                val tag = head.substring(2, closeIdx).trim()
+                val isBinaryHeader = tag.equals("llsd/binary", ignoreCase = true)
+                val isNotationHeader = tag.equals("llsd/notation", ignoreCase = true)
+                if (isBinaryHeader || isNotationHeader) {
+                    pos += closeIdx + 2
+                    if (pos < data.size && data[pos].toInt() == '\r'.code) pos++
+                    if (pos < data.size && data[pos].toInt() == '\n'.code) pos++
+                    forceBinary = isBinaryHeader
+                    forceNotation = isNotationHeader
+                }
+            } else {
+                val lower = head.lowercase()
+                if (lower.contains("llsd/binary") || lower.contains("llsd/notation")) {
+                    throw IllegalArgumentException("Unterminated LLSD header")
+                }
             }
         }
         require(pos < data.size) { "Empty LLSD" }
