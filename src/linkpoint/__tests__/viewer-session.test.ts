@@ -134,6 +134,10 @@ describe('desktop simulator object bridge', () => {
       scale: [4, 5, 6],
       rotation: [0, 0, 0, 1],
       name: 'Decoded prim',
+      description: '',
+      updateFlags: 0,
+      ownerMask: 0,
+      canModify: false,
       shape: 'cube',
       assetKind: null,
       animatedMesh: false,
@@ -956,7 +960,7 @@ describe('live group detail bridge', () => {
     };
 
     const result = await session.purgeInventoryTrash({ folderId: trashId });
-    expect(result).toEqual({ success: true, folderId: trashId });
+    expect(result).toEqual({ success: true, folderId: trashId, transport: 'udp' });
     expect(sendMessage).toHaveBeenCalledTimes(1);
     const [msg] = sendMessage.mock.calls[0];
     expect(msg.name).toBe('PurgeInventoryDescendents');

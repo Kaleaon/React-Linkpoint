@@ -887,7 +887,7 @@ export const InventoryTree: React.FC<InventoryTreeProps> = ({
   );
 
   const handleDeleteNode = useCallback(
-    (flatNode: FlatTreeNode) => {
+    async (flatNode: FlatTreeNode) => {
       const isProtected = app.inventory.isProtectedFolder(flatNode.id);
       if (isProtected) {
         announce('System folders cannot be deleted');
@@ -900,9 +900,17 @@ export const InventoryTree: React.FC<InventoryTreeProps> = ({
         return;
       }
 
-      const success = app.inventory.moveToTrash(flatNode.id);
-      if (success) {
-        announce('Moved item to Trash');
+      try {
+        setFolderErrorAlert('');
+        const success = await app.inventory.moveToTrash(flatNode.id);
+        if (success) {
+          announce('Moved item to Trash');
+        }
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : 'Simulator network error';
+        const alertMsg = `Failed to move item to Trash: ${reason}`;
+        setFolderErrorAlert(alertMsg);
+        announce(alertMsg);
       }
     },
     [announce],
@@ -936,15 +944,25 @@ export const InventoryTree: React.FC<InventoryTreeProps> = ({
     }
   };
 
-  const handleConfirmMoveToFolder = () => {
+  const handleConfirmMoveToFolder = async () => {
     if (!moveTargetItem || !selectedTargetFolderId) return;
-    const targetFolder = app.inventory.folders.get(selectedTargetFolderId);
+    const itemToMove = moveTargetItem;
+    const targetFolderId = selectedTargetFolderId;
+    const targetFolder = app.inventory.folders.get(targetFolderId);
     const targetName = targetFolder?.name || 'Selected Folder';
-    const success = app.inventory.moveItemToFolder(moveTargetItem.id, selectedTargetFolderId);
-    if (success) {
-      announce(`Moved ${moveTargetItem.name} to folder ${targetName}`);
-    }
     setMoveTargetItem(null);
+    try {
+      setFolderErrorAlert('');
+      const success = await app.inventory.moveItemToFolder(itemToMove.id, targetFolderId);
+      if (success) {
+        announce(`Moved ${itemToMove.name} to folder ${targetName}`);
+      }
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : 'Simulator network error';
+      const alertMsg = `Failed to move ${itemToMove.name}: ${reason}`;
+      setFolderErrorAlert(alertMsg);
+      announce(alertMsg);
+    }
   };
 
   // Compute virtual list window bounds

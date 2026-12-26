@@ -18,6 +18,7 @@ import { Quaternion } from '@caspertech/node-metaverse/dist/lib/classes/Quaterni
 import { UUID } from '@caspertech/node-metaverse/dist/lib/classes/UUID';
 import { Utils } from '../utils';
 import { slBridge } from '../sl-bridge';
+import { evaluateObjectPermission } from '../permissions';
 
 export const MAX_UDP_PACKET_SIZE = 1200;
 
@@ -284,11 +285,22 @@ export class ObjectManagerExtended extends Utils.EventEmitter {
     return result;
   }
 
+  private assertModifyPermissionForIds(ids: Array<string | number>) {
+    for (const rawId of ids) {
+      const idStr = String(rawId);
+      if (!this.hasPermission(idStr, 'modify')) {
+        throw new Error(`Permission denied: object ${idStr} does not grant PERM_MODIFY`);
+      }
+    }
+  }
+
   /**
    * Links multiple objects with the last selected object as the root parent.
    * Updates internal parentChildMap and emits event notifications upon confirmation.
    */
   async linkObjects(params: any) {
+    const requestedIds = params?.objectLocalIds || params?.localIds || [];
+    this.assertModifyPermissionForIds(requestedIds);
     const result = await this.getBridge().linkObjects(params);
     if (result && result.rootLocalId !== undefined && Array.isArray(result.childLocalIds)) {
       const rootId = String(result.rootLocalId);
@@ -313,6 +325,8 @@ export class ObjectManagerExtended extends Utils.EventEmitter {
    * Delinks objects, updating internal parent-child relationships and emitting events.
    */
   async delinkObjects(params: any) {
+    const requestedIds = params?.objectLocalIds || params?.localIds || [];
+    this.assertModifyPermissionForIds(requestedIds);
     const result = await this.getBridge().delinkObjects(params);
     const ids = result?.objectLocalIds || params?.objectLocalIds || params?.localIds || [];
     for (const id of ids) {
@@ -327,6 +341,12 @@ export class ObjectManagerExtended extends Utils.EventEmitter {
    * Updates primitive parameters across the network, updates local cache and emits events.
    */
   async updatePrimParams(params: any) {
+    const requestedIds = [
+      ...(params?.localId !== undefined ? [params.localId] : []),
+      ...(params?.objectLocalId !== undefined ? [params.objectLocalId] : []),
+      ...(params?.objectLocalIds || params?.localIds || []),
+    ];
+    this.assertModifyPermissionForIds(requestedIds);
     const result = await this.getBridge().updatePrimParams(params);
     const targets =
       result?.objectLocalIds ||
@@ -347,6 +367,12 @@ export class ObjectManagerExtended extends Utils.EventEmitter {
    * Derezzes / deletes objects from the simulator and local maps.
    */
   async deleteObject(params: any) {
+    const requestedIds = [
+      ...(params?.localId !== undefined ? [params.localId] : []),
+      ...(params?.objectLocalId !== undefined ? [params.objectLocalId] : []),
+      ...(params?.objectLocalIds || params?.localIds || []),
+    ];
+    this.assertModifyPermissionForIds(requestedIds);
     const result = await this.getBridge().deleteObject(params);
     const ids =
       result?.objectLocalIds ||
@@ -430,18 +456,8 @@ export class ObjectManagerExtended extends Utils.EventEmitter {
 
   hasPermission(objectId: string, permType: string): boolean {
     const obj = this.objects.get(objectId);
-    if (!obj) return true;
-    if (obj.isAvatar || obj.avatar) return false;
-    const perms = obj.permissions;
-    if (!perms) return true;
-    if (perms.isAvatar || perms.avatar) return false;
-    if (permType === 'modify') {
-      if (perms.canModify === false || perms.modify === false) return false;
-      if (typeof perms.ownerMask === 'number') return (perms.ownerMask & 0x4000) !== 0;
-      if (typeof perms.canModify === 'boolean') return perms.canModify;
-      if (typeof perms.modify === 'boolean') return perms.modify;
-    }
-    return Boolean(perms[permType]);
+    if (!obj) return false;
+    return evaluateObjectPermission(obj, permType);
   }
 
   /**

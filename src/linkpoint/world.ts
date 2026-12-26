@@ -40,6 +40,7 @@ import { CoordinateNormalizer } from './coordinate-normalizer';
 import { MediaTexturePipeline } from './media-pipeline';
 import { ObjectMediaParser, type PrimFaceMedia, type MediaPlaybackState } from './world-viewer';
 import { economyService } from '../services/EconomyService';
+import { canModifyObject as evaluateCanModifyObject } from './permissions';
 
 export interface FlexiParams {
   softness: number;
@@ -490,18 +491,19 @@ export class WorldViewer extends Utils.EventEmitter {
   public canModifyObject(object: any): boolean {
     if (!object) return false;
     if (object.avatar || object.isAvatar) return false;
-    if (typeof object.canModify === 'boolean') return object.canModify;
-    if (object.permissions) {
-      if (typeof object.permissions.modify === 'boolean') return object.permissions.modify;
-      if (typeof object.permissions.canModify === 'boolean') return object.permissions.canModify;
-      if (typeof object.permissions.ownerMask === 'number') {
-        return (object.permissions.ownerMask & 0x4000) !== 0;
-      }
+    if (evaluateCanModifyObject(object)) return true;
+    if (
+      typeof object.canModify === 'boolean' ||
+      object.permissions != null ||
+      typeof object.ownerMask === 'number' ||
+      typeof object.owner_mask === 'number'
+    ) {
+      return false;
     }
-    if (this.objectsManager?.hasPermission) {
+    if (object.id && this.objectsManager?.hasPermission) {
       return this.objectsManager.hasPermission(object.id, 'modify');
     }
-    return true;
+    return false;
   }
 
   public setLocalEnvironment(hour: number | null) {
@@ -2332,6 +2334,12 @@ export class WorldViewer extends Utils.EventEmitter {
     const selection = this.selectedObject
       ? { ...this.selectedObject, hitPoint: hit?.point, distance: hit?.distance, canModify }
       : null;
+    if (this.selectedObject && slBridge.connected) {
+      const localId = Number(this.selectedObject.localId);
+      if (Number.isInteger(localId) && localId > 0) {
+        void slBridge.selectObject(localId).catch(() => {});
+      }
+    }
     this.emit('selection_changed', selection);
     return selection;
   }

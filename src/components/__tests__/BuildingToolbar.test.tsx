@@ -279,7 +279,12 @@ describe('BuildingToolbar Component', () => {
 
   it('switches to SHAPE PARAMS tab and updates shape params', async () => {
     const onUpdateShape = vi.fn();
-    const dummyObj = { id: 'obj-1', localId: 101, name: 'Sample Prim' };
+    const dummyObj = {
+      id: 'obj-1',
+      localId: 101,
+      name: 'Sample Prim',
+      permissions: { ownerMask: 0x00004000 },
+    };
     const host = await mount(
       <BuildingToolbar selectedObject={dummyObj} onUpdateShape={onUpdateShape} />,
     );
@@ -315,7 +320,12 @@ describe('BuildingToolbar Component', () => {
   });
 
   it('switches to LINKSET & DEREZ tab and verifies selection safety error on insufficient targets', async () => {
-    const dummyObj = { id: 'obj-1', localId: 101, name: 'Single Prim' };
+    const dummyObj = {
+      id: 'obj-1',
+      localId: 101,
+      name: 'Single Prim',
+      permissions: { ownerMask: 0x00004000 },
+    };
     const host = await mount(
       <BuildingToolbar selectedObject={dummyObj} selectedObjects={[dummyObj]} />,
     );
@@ -349,8 +359,18 @@ describe('BuildingToolbar Component', () => {
 
   it('triggers onLink when 2 or more objects are selected', async () => {
     const onLink = vi.fn();
-    const obj1 = { id: 'obj-1', localId: 101, name: 'Child Prim' };
-    const obj2 = { id: 'obj-2', localId: 102, name: 'Root Prim' };
+    const obj1 = {
+      id: 'obj-1',
+      localId: 101,
+      name: 'Child Prim',
+      permissions: { ownerMask: 0x00004000 },
+    };
+    const obj2 = {
+      id: 'obj-2',
+      localId: 102,
+      name: 'Root Prim',
+      permissions: { ownerMask: 0x00004000 },
+    };
     const host = await mount(
       <BuildingToolbar selectedObject={obj2} selectedObjects={[obj1, obj2]} onLink={onLink} />,
     );
@@ -378,7 +398,12 @@ describe('BuildingToolbar Component', () => {
   it('opens confirmation modal before derezzing and dispatches onDerez only after confirmation', async () => {
     const onDelink = vi.fn();
     const onDerez = vi.fn();
-    const dummyObj = { id: 'obj-1', localId: 101, name: 'Selected Prim' };
+    const dummyObj = {
+      id: 'obj-1',
+      localId: 101,
+      name: 'Selected Prim',
+      permissions: { ownerMask: 0x00004000 },
+    };
     app.world.region = { name: 'Ahern' };
 
     const host = await mount(
@@ -444,7 +469,12 @@ describe('BuildingToolbar Component', () => {
 
   it('cancels derez modal via Cancel button and Escape key while trapping keyboard focus', async () => {
     const onDerez = vi.fn();
-    const dummyObj = { id: 'obj-2', localId: 202, name: 'Sculpted Fountain' };
+    const dummyObj = {
+      id: 'obj-2',
+      localId: 202,
+      name: 'Sculpted Fountain',
+      permissions: { ownerMask: 0x00004000 },
+    };
 
     const host = await mount(
       <BuildingToolbar selectedObject={dummyObj} simulatorName="Morris" onDerez={onDerez} />,
@@ -510,7 +540,12 @@ describe('BuildingToolbar Component', () => {
   it('falls back to primitive shape and local ID when custom name and simulator metadata are missing', async () => {
     app.world.region = null;
     const onDerez = vi.fn();
-    const unnamedObj = { id: 'obj-3', localId: 303, shape: 'cylinder' };
+    const unnamedObj = {
+      id: 'obj-3',
+      localId: 303,
+      shape: 'cylinder',
+      permissions: { ownerMask: 0x00004000 },
+    };
 
     const host = await mount(<BuildingToolbar selectedObject={unnamedObj} onDerez={onDerez} />);
 
@@ -539,8 +574,18 @@ describe('BuildingToolbar Component', () => {
 
   it('dismisses the confirmation modal without deleting when object selection changes', async () => {
     const onDerez = vi.fn();
-    const firstObj = { id: 'obj-10', localId: 410, name: 'First Crate' };
-    const secondObj = { id: 'obj-20', localId: 420, name: 'Second Crate' };
+    const firstObj = {
+      id: 'obj-10',
+      localId: 410,
+      name: 'First Crate',
+      permissions: { ownerMask: 0x00004000 },
+    };
+    const secondObj = {
+      id: 'obj-20',
+      localId: 420,
+      name: 'Second Crate',
+      permissions: { ownerMask: 0x00004000 },
+    };
 
     const host = await mount(<BuildingToolbar selectedObject={firstObj} onDerez={onDerez} />);
 
@@ -592,5 +637,76 @@ describe('BuildingToolbar Component', () => {
     });
     expect(host.querySelector('[role="dialog"]')).toBeNull();
     expect(onDerez).not.toHaveBeenCalled();
+  });
+
+  it('blocks shape updates, linking, delinking, and derezzing when PERM_MODIFY is absent (fail-closed)', async () => {
+    const onUpdateShape = vi.fn();
+    const onLink = vi.fn();
+    const onDelink = vi.fn();
+    const onDerez = vi.fn();
+    const lockedObj1 = { id: 'obj-locked-1', localId: 501, name: 'No-Mod Prim 1' };
+    const lockedObj2 = {
+      id: 'obj-locked-2',
+      localId: 502,
+      name: 'No-Mod Prim 2',
+      permissions: { ownerMask: 0x00008000 }, // PERM_COPY only, no PERM_MODIFY
+    };
+
+    const host = await mount(
+      <BuildingToolbar
+        selectedObject={lockedObj1}
+        selectedObjects={[lockedObj1, lockedObj2]}
+        onUpdateShape={onUpdateShape}
+        onLink={onLink}
+        onDelink={onDelink}
+        onDerez={onDerez}
+      />,
+    );
+
+    // SHAPE PARAMS apply button should be disabled and blocked
+    const shapeTabBtn = Array.from(host.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'SHAPE PARAMS',
+    );
+    await act(async () => {
+      shapeTabBtn?.click();
+    });
+    const applyBtn = Array.from(host.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('APPLY SHAPE PARAMETERS'),
+    ) as HTMLButtonElement;
+    expect(applyBtn?.disabled).toBe(true);
+    await act(async () => {
+      applyBtn?.click();
+    });
+    expect(onUpdateShape).not.toHaveBeenCalled();
+
+    // LINKSET & DEREZ controls should be disabled and blocked
+    const linksetTabBtn = Array.from(host.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'LINKSET & DEREZ',
+    );
+    await act(async () => {
+      linksetTabBtn?.click();
+    });
+    const linkBtn = Array.from(host.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('LINK PRIMITIVES'),
+    ) as HTMLButtonElement;
+    const delinkBtn = Array.from(host.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('DELINK'),
+    ) as HTMLButtonElement;
+    const derezBtn = Array.from(host.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('DEREZ SELECTED OBJECT'),
+    ) as HTMLButtonElement;
+
+    expect(linkBtn?.disabled).toBe(true);
+    expect(delinkBtn?.disabled).toBe(true);
+    expect(derezBtn?.disabled).toBe(true);
+    await act(async () => {
+      linkBtn?.click();
+      delinkBtn?.click();
+      derezBtn?.click();
+    });
+    expect(onLink).not.toHaveBeenCalled();
+    expect(onDelink).not.toHaveBeenCalled();
+    expect(onDerez).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
   });
 });

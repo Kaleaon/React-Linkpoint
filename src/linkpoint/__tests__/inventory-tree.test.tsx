@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createElement, act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { app } from '../app';
+import { slBridge } from '../sl-bridge';
 import { InventoryTree } from '../../components/InventoryTree';
 import { AppProvider } from '../../context/AppContext.jsx';
 import { ThemeProvider } from '../../context/ThemeContext.jsx';
@@ -175,6 +176,11 @@ describe('InventoryTree Accessibility & Single-Pointer Movement', () => {
   });
 
   it('provides single-pointer Move to Folder option and moves item to target folder', async () => {
+    const moveSpy = vi
+      .spyOn(slBridge, 'moveInventoryItem')
+      .mockResolvedValue({ success: true, itemId: 'item-note', targetFolderId: 'folder-objects' });
+    (slBridge as any).connected = true;
+
     const host = await mount();
 
     // Open context menu for Welcome Notecard
@@ -204,6 +210,11 @@ describe('InventoryTree Accessibility & Single-Pointer Movement', () => {
     const confirmBtn = buttonByText(dialog as HTMLElement, 'Move to Folder');
     expect(confirmBtn).not.toBeNull();
     await click(confirmBtn);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    expect(moveSpy).toHaveBeenCalledWith('item-note', 'folder-objects');
 
     // Check item-note was moved into folder-objects
     const itemNote = app.inventory.items.get('item-note');
@@ -218,6 +229,8 @@ describe('InventoryTree Accessibility & Single-Pointer Movement', () => {
     // Live region check
     const statusRegion = host.querySelector('[role="status"]');
     expect(statusRegion?.textContent).toContain('Moved Welcome Notecard to folder Objects');
+
+    (slBridge as any).connected = false;
   });
 
   it('applies theme tokens from ThemeProvider to InventoryTree container, rows, icons, and menus', async () => {

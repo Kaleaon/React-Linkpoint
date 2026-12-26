@@ -72,6 +72,40 @@ class InventoryRepository(
         }
     }
 
+    suspend fun moveItem(itemId: String, targetFolderId: String): String {
+        if (aisClient == null) {
+            return udpDataSource.moveItem(itemId, targetFolderId)
+        }
+        return try {
+            aisClient.moveItem(itemId, targetFolderId)
+        } catch (e: AisCapabilityUnavailableException) {
+            udpDataSource.moveItem(itemId, targetFolderId)
+        } catch (e: AisHttpException) {
+            if (e.statusCode == 405 || e.statusCode == 501) {
+                udpDataSource.moveItem(itemId, targetFolderId)
+            } else {
+                throw e
+            }
+        }
+    }
+
+    suspend fun purgeCategory(folderId: String): Boolean {
+        if (aisClient == null) {
+            return udpDataSource.purgeFolder(folderId)
+        }
+        return try {
+            aisClient.purgeCategory(folderId)
+        } catch (e: AisCapabilityUnavailableException) {
+            udpDataSource.purgeFolder(folderId)
+        } catch (e: AisHttpException) {
+            if (e.statusCode == 405 || e.statusCode == 501) {
+                udpDataSource.purgeFolder(folderId)
+            } else {
+                throw e
+            }
+        }
+    }
+
     suspend fun deleteItem(itemId: String): Boolean {
         if (aisClient == null) {
             return udpDataSource.deleteItem(itemId)

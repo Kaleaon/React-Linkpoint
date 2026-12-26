@@ -747,10 +747,38 @@ class ViewerSession(
             }
             newItems[fid] = fm["items"].asLlsdList().orEmpty().mapNotNull { i ->
                 val im = i.asLlsdMap() ?: return@mapNotNull null
+                val pm = im["permissions"].asLlsdMap()
+                val nonZero = { u: UUID? -> u?.takeIf { it.mostSignificantBits != 0L || it.leastSignificantBits != 0L } }
+                val baseMask = (pm?.get("base_mask") as? Number)?.toInt() ?: AssetPermissions.PERM_NONE
+                val ownerMask = (pm?.get("owner_mask") as? Number)?.toInt() ?: AssetPermissions.PERM_NONE
+                val groupMask = (pm?.get("group_mask") as? Number)?.toInt() ?: AssetPermissions.PERM_NONE
+                val everyoneMask = (pm?.get("everyone_mask") as? Number)?.toInt() ?: AssetPermissions.PERM_NONE
+                val nextOwnerMask = (pm?.get("next_owner_mask") as? Number)?.toInt() ?: AssetPermissions.PERM_NONE
+                val isGroupOwned = (pm?.get("is_owner_group") as? Boolean) ?: false
+                val creatorId = nonZero((pm?.get("creator_id") as? UUID) ?: (im["creator_id"] as? UUID))
+                val ownerId = nonZero((pm?.get("owner_id") as? UUID) ?: (im["owner_id"] as? UUID))
+                val groupId = nonZero((pm?.get("group_id") as? UUID) ?: (im["group_id"] as? UUID))
+                val flags = (im["flags"] as? Number)?.toLong() ?: 0L
                 InventoryItem(
-                    im["item_id"] as? UUID ?: return@mapNotNull null, (im["parent_id"] as? UUID) ?: fid, im["name"]?.toString() ?: "",
-                    (im["type"] as? Number)?.toInt() ?: -1, (im["inv_type"] as? Number)?.toInt() ?: -1, im["desc"]?.toString() ?: "",
-                    (im["asset_id"] as? UUID)?.takeIf { it.mostSignificantBits != 0L || it.leastSignificantBits != 0L },
+                    id = im["item_id"] as? UUID ?: return@mapNotNull null,
+                    parentId = (im["parent_id"] as? UUID) ?: fid,
+                    name = im["name"]?.toString() ?: "",
+                    assetType = (im["type"] as? Number)?.toInt() ?: -1,
+                    invType = (im["inv_type"] as? Number)?.toInt() ?: -1,
+                    description = im["desc"]?.toString() ?: "",
+                    assetId = nonZero(im["asset_id"] as? UUID),
+                    permissions = PermissionMasks(
+                        baseMask = baseMask,
+                        ownerMask = ownerMask,
+                        groupMask = groupMask,
+                        everyoneMask = everyoneMask,
+                        nextOwnerMask = nextOwnerMask,
+                        groupOwned = isGroupOwned,
+                    ),
+                    creatorId = creatorId,
+                    ownerId = ownerId,
+                    groupId = groupId,
+                    flags = flags,
                 )
             }.sortedBy { it.name.lowercase() }
         }
@@ -758,6 +786,19 @@ class ViewerSession(
             // Replace the folder's contents wholesale rather than merging, so deleted items disappear.
             st.copy(folders = st.folders + folderUpdates.associateBy { it.id }, items = st.items + newItems, loaded = st.loaded + newItems.keys)
         }
+    }
+
+    /** Request ObjectProperties (CreatorID, OwnerID, and permission masks) for a selected scene object. */
+    fun selectObject(localId: Long) {
+        requireConnected()
+        if (localId <= 0L) return
+        circuit!!.send(Messages.objectSelect(agentId, sessionId, listOf(localId)))
+    }
+
+    fun deselectObject(localId: Long) {
+        requireConnected()
+        if (localId <= 0L) return
+        circuit!!.send(Messages.objectDeselect(agentId, sessionId, listOf(localId)))
     }
 
     /** Ask the grid for a resident's profile; null if it does not answer in time. */

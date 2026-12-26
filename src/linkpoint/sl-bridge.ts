@@ -780,10 +780,43 @@ export class SLBridge extends Utils.EventEmitter {
   }
   async purgeInventoryTrash(folderId?: string) {
     if (!this.connected) return { success: false };
-    return this.call<{ success: boolean; folderId?: string }>(
+    return this.call<{ success: boolean; folderId?: string; transport?: string }>(
       'purgeInventoryTrash',
       folderId ? { folderId } : {},
     );
+  }
+  async moveInventoryItem(itemId: string, targetFolderId: string, newName?: string) {
+    if (!this.connected) throw new Error('Not connected to simulator');
+    return this.call<{
+      success: boolean;
+      itemId: string;
+      targetFolderId: string;
+      transport?: string;
+    }>('moveInventoryItem', {
+      itemId,
+      targetFolderId,
+      ...(newName ? { newName } : {}),
+    });
+  }
+  async moveInventoryFolder(folderId: string, targetFolderId: string) {
+    if (!this.connected) throw new Error('Not connected to simulator');
+    return this.call<{
+      success: boolean;
+      folderId: string;
+      targetFolderId: string;
+      transport?: string;
+    }>('moveInventoryFolder', {
+      folderId,
+      targetFolderId,
+    });
+  }
+  async selectObject(localId: number) {
+    if (!this.connected) return { success: false };
+    return this.call<{ success: boolean; localIds: number[] }>('selectObject', { localId });
+  }
+  async deselectObject(localId: number) {
+    if (!this.connected) return { success: false };
+    return this.call<{ success: boolean; localIds: number[] }>('deselectObject', { localId });
   }
   async removeInventoryItem(itemId: string) {
     if (!this.connected) return { success: false };

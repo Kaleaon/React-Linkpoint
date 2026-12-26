@@ -102,6 +102,84 @@ object Messages {
         return Outgoing(Msg.AgentUpdate, w.toByteArray(), false)
     }
 
+    fun objectSelect(agentId: UUID, sessionId: UUID, localIds: List<Long>): Outgoing {
+        val w = agentData(agentId, sessionId).u8(localIds.size)
+        for (id in localIds) w.u32(id)
+        return Outgoing(Msg.ObjectSelect, w.toByteArray(), true)
+    }
+
+    fun objectDeselect(agentId: UUID, sessionId: UUID, localIds: List<Long>): Outgoing {
+        val w = agentData(agentId, sessionId).u8(localIds.size)
+        for (id in localIds) w.u32(id)
+        return Outgoing(Msg.ObjectDeselect, w.toByteArray(), true)
+    }
+
+    fun moveInventoryItem(agentId: UUID, sessionId: UUID, itemId: UUID, targetFolderId: UUID, newName: String = ""): Outgoing =
+        Outgoing(
+            Msg.MoveInventoryItem,
+            agentData(agentId, sessionId)
+                .bool(true) // Stamp
+                .u8(1)
+                .uuid(itemId)
+                .uuid(targetFolderId)
+                .str1(newName)
+                .toByteArray(),
+            true,
+        )
+
+    fun moveInventoryFolder(agentId: UUID, sessionId: UUID, folderId: UUID, targetFolderId: UUID): Outgoing =
+        Outgoing(
+            Msg.MoveInventoryFolder,
+            agentData(agentId, sessionId)
+                .bool(true) // Stamp
+                .u8(1)
+                .uuid(folderId)
+                .uuid(targetFolderId)
+                .toByteArray(),
+            true,
+        )
+
+    fun createInventoryFolder(agentId: UUID, sessionId: UUID, folderId: UUID, parentId: UUID, folderType: Int, name: String): Outgoing =
+        Outgoing(
+            Msg.CreateInventoryFolder,
+            agentData(agentId, sessionId)
+                .uuid(folderId)
+                .uuid(parentId)
+                .u8(folderType and 0xFF)
+                .str1(name)
+                .toByteArray(),
+            true,
+        )
+
+    fun removeInventoryFolder(agentId: UUID, sessionId: UUID, folderId: UUID): Outgoing =
+        Outgoing(
+            Msg.RemoveInventoryFolder,
+            agentData(agentId, sessionId)
+                .u8(1)
+                .uuid(folderId)
+                .toByteArray(),
+            true,
+        )
+
+    fun removeInventoryItem(agentId: UUID, sessionId: UUID, itemId: UUID): Outgoing =
+        Outgoing(
+            Msg.RemoveInventoryItem,
+            agentData(agentId, sessionId)
+                .u8(1)
+                .uuid(itemId)
+                .toByteArray(),
+            true,
+        )
+
+    fun purgeInventoryDescendents(agentId: UUID, sessionId: UUID, folderId: UUID): Outgoing =
+        Outgoing(
+            Msg.PurgeInventoryDescendents,
+            agentData(agentId, sessionId)
+                .uuid(folderId)
+                .toByteArray(),
+            true,
+        )
+
     /** chatType: 0 whisper, 1 normal, 2 shout. */
     fun chatFromViewer(agentId: UUID, sessionId: UUID, text: String, chatType: Int, channel: Int) =
         Outgoing(Msg.ChatFromViewer, agentData(agentId, sessionId).str2(text).u8(chatType).s32(channel).toByteArray(), true)

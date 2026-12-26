@@ -54,6 +54,7 @@ describe('ObjectInspector - Transactional Object Editing', () => {
     rotation: [0, 0, 0, 1],
     scale: [1.0, 1.0, 1.0],
     distance: 3.5,
+    permissions: { ownerMask: 0x00004000 },
   };
 
   beforeEach(() => {

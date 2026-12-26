@@ -55,9 +55,11 @@ data class AisItemEmbeddedMap(
 interface AisOperations {
     suspend fun copyCategory(folderId: String, targetFolderId: String): String
     suspend fun moveCategory(folderId: String, targetFolderId: String): String
+    suspend fun moveItem(itemId: String, targetFolderId: String): String
     suspend fun createFolder(parentId: String, name: String, folderType: Int = -1): String
     suspend fun deleteFolder(folderId: String): Boolean
     suspend fun deleteItem(itemId: String): Boolean
+    suspend fun purgeCategory(folderId: String): Boolean
     suspend fun postInventory(folderId: String, jsonPayload: String): String
 }
 
@@ -127,6 +129,29 @@ class AisClient(
             headers = mapOf("Destination" to "$capabilityUrl/category/$targetFolderId")
         )
         return extractIdFromResponse(response.body, folderId)
+    }
+
+    override suspend fun moveItem(itemId: String, targetFolderId: String): String {
+        val bodyPayload = "<llsd><map><key>parent_id</key><uuid>$targetFolderId</uuid></map></llsd>"
+        val response = transport.execute(
+            method = "PATCH",
+            url = "$capabilityUrl/item/$itemId",
+            body = bodyPayload,
+            headers = mapOf(
+                "Content-Type" to "application/llsd+xml",
+                "Accept" to "application/llsd+xml",
+            )
+        )
+        return extractIdFromResponse(response.body, itemId)
+    }
+
+    override suspend fun purgeCategory(folderId: String): Boolean {
+        val response = transport.execute(
+            method = "DELETE",
+            url = "$capabilityUrl/category/$folderId/children",
+            headers = mapOf("Accept" to "application/llsd+xml")
+        )
+        return response.statusCode in 200..299
     }
 
     override suspend fun createFolder(parentId: String, name: String, folderType: Int): String {

@@ -1,5 +1,6 @@
 package app.linkpoint.core.scene
 
+import app.linkpoint.core.model.PermissionMasks
 import java.util.UUID
 
 /** Shape parameters of a prim, already scaled to their natural units. */
@@ -68,8 +69,16 @@ data class SimObject(
     val particles: ParticleParams? = null,
     val updateFlags: Long = 0,
     val sound: ObjectSound? = null,
+    val creatorId: UUID? = null,
+    val ownerId: UUID? = null,
+    val groupId: UUID? = null,
+    val name: String? = null,
+    val description: String? = null,
+    val permissions: PermissionMasks? = null,
 ) {
     val isAvatar get() = pcode == PCode.AVATAR
+    /** Fail-closed: returns true only when non-avatar and ObjectProperties confirmed PERM_MODIFY. */
+    val canModify: Boolean get() = !isAvatar && (permissions?.canModify == true)
 }
 
 /** A change reported by a decoded update message. */
@@ -77,6 +86,15 @@ sealed class ObjectChange {
     data class Full(val obj: SimObject) : ObjectChange()
     /** Motion only (terse update); [textures] is set when the update carried a new texture entry. */
     data class Motion(val localId: Long, val position: Vec3, val rotation: Quat, val isAvatar: Boolean, val textures: TextureEntry?) : ObjectChange()
+    data class Properties(
+        val fullId: UUID,
+        val creatorId: UUID?,
+        val ownerId: UUID?,
+        val groupId: UUID?,
+        val permissions: PermissionMasks,
+        val name: String?,
+        val description: String?,
+    ) : ObjectChange()
     data class Killed(val localId: Long) : ObjectChange()
     /** Objects the simulator says exist but expects the viewer to request: we keep no cache. */
     data class NeedsFull(val localIds: List<Long>) : ObjectChange()
