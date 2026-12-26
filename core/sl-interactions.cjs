@@ -23,6 +23,13 @@ const MAX_PENDING = 50;
 
 const idString = (value) =>
   value && typeof value.toString === 'function' ? value.toString() : null;
+const bufString = (value) => {
+  if (value == null) return '';
+  if (Buffer.isBuffer(value)) {
+    return value.toString('utf8').replace(/\0+$/, '');
+  }
+  return String(value).replace(/\0+$/, '');
+};
 /** A finite number from a number or numeric string; anything else (null, '', booleans, objects) is treated as missing. */
 const finiteOr = (value, fallback) => {
   const usable = typeof value === 'number' || (typeof value === 'string' && value.trim() !== '');
@@ -140,6 +147,88 @@ function serializeGroupInvite(event) {
     fromName: String(event.fromName || 'Resident'),
     message: String(event.message || ''),
     inviteId: idString(event.inviteID),
+  };
+}
+
+/** Validate that a URL uses HTTPS exclusively (blocks http:, javascript:, data:, etc.). */
+function isSafeHttpsUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+/** Describe a ScriptQuestion (Low 188) UDP message for the client. */
+function serializeScriptQuestion(event) {
+  const data = event?.Data || event || {};
+  const experience = event?.Experience || {};
+  const questions = (Number(data.Questions ?? event?.questions ?? 0) || 0) >>> 0;
+  return {
+    taskId: idString(data.TaskID ?? event?.taskId),
+    itemId: idString(data.ItemID ?? event?.itemId),
+    objectName: bufString(data.ObjectName ?? event?.objectName) || 'Scripted Object',
+    ownerName: bufString(data.ObjectOwner ?? event?.ownerName),
+    questions,
+    experienceId: idString(experience.ExperienceID ?? event?.experienceId),
+  };
+}
+
+/** Describe a LoadURL (Low 194) UDP message for the client. */
+function serializeLoadURL(event) {
+  const data = event?.Data || event || {};
+  const url = bufString(data.URL ?? event?.url).trim();
+  return {
+    objectId: idString(data.ObjectID ?? event?.objectId),
+    objectName: bufString(data.ObjectName ?? event?.objectName) || 'Scripted Object',
+    ownerId: idString(data.OwnerID ?? event?.ownerId),
+    ownerIsGroup: Boolean(data.OwnerIsGroup ?? event?.ownerIsGroup),
+    message: bufString(data.Message ?? event?.message),
+    url,
+    httpsAllowed: isSafeHttpsUrl(url),
+  };
+}
+
+/** Describe a ScriptTeleportRequest (Low 195) UDP message for the client. */
+function serializeScriptTeleportRequest(event) {
+  const data = event?.Data || event || {};
+  return {
+    objectName: bufString(data.ObjectName ?? event?.objectName) || 'Scripted Object',
+    simName: bufString(data.SimName ?? event?.simName),
+    simPosition: vectorArray(data.SimPosition ?? event?.simPosition),
+    lookAt: vectorArray(data.LookAt ?? event?.lookAt),
+  };
+}
+
+/** Describe a ScriptControlChange (Low 189) UDP message for the client. */
+function serializeScriptControlChange(event) {
+  const rawList = Array.isArray(event?.Data)
+    ? event.Data
+    : Array.isArray(event?.controls)
+      ? event.controls
+      : [];
+  const entries = rawList.map((entry) => ({
+    takeControls: Boolean(entry?.TakeControls ?? entry?.takeControls),
+    controls: (Number(entry?.Controls ?? entry?.controls ?? 0) || 0) >>> 0,
+    passToAgent: Boolean(entry?.PassToAgent ?? entry?.passToAgent),
+  }));
+  let activeMask = 0;
+  let passToAgent = true;
+  for (const entry of entries) {
+    if (entry.takeControls) {
+      activeMask = (activeMask | entry.controls) >>> 0;
+      if (!entry.passToAgent) passToAgent = false;
+    } else {
+      activeMask = (activeMask & ~entry.controls) >>> 0;
+    }
+  }
+  return {
+    entries,
+    controls: activeMask,
+    taking: activeMask !== 0,
+    passToAgent,
   };
 }
 
@@ -408,6 +497,131 @@ function dismissInteraction(pending, params) {
   return { dismissed: pending.remove(params.id) };
 }
 
+function resolveCircuitAndAgent(bot) {
+  if (!bot) throw new Error('Not connected to a simulator');
+  const circuit = bot.currentRegion?.circuit || bot.circuit;
+  if (!circuit || typeof circuit.sendMessage !== 'function') {
+    throw new Error('Not connected to a simulator circuit');
+  }
+  const { UUID, PacketFlags } = require('@caspertech/node-metaverse');
+  const rawAgent = bot.agent?.agentID || bot.agent?.id || circuit.agentID;
+  const rawSession = circuit.sessionID || bot.agent?.sessionID;
+  const agentId = rawAgent instanceof UUID ? rawAgent : new UUID(String(rawAgent || UUID.zero()));
+  const sessionId =
+    rawSession instanceof UUID ? rawSession : new UUID(String(rawSession || UUID.zero()));
+  return { circuit, agentId, sessionId, UUID, PacketFlags };
+}
+
+/**
+ * Answer a `ScriptQuestion` (Low 188) by sending `ScriptAnswerYes` (Low 132).
+ * Passing `questions = 0` (or `grant = false`) denies the permission request.
+ */
+async function answerScriptQuestion(bot, pending, params = {}) {
+  const event = pending.get('script-question', params && params.id);
+  const { circuit, agentId, sessionId, UUID, PacketFlags } = resolveCircuitAndAgent(bot);
+  const {
+    ScriptAnswerYesMessage,
+  } = require('@caspertech/node-metaverse/dist/lib/classes/messages/ScriptAnswerYes');
+  const data = event?.Data || event || {};
+  const taskIdRaw = idString(data.TaskID ?? event?.taskId) || UUID.zero().toString();
+  const itemIdRaw = idString(data.ItemID ?? event?.itemId) || UUID.zero().toString();
+  const requestedMask = (Number(data.Questions ?? event?.questions ?? 0) || 0) >>> 0;
+  const grantedMask =
+    params.grant === false
+      ? 0
+      : params.questions !== undefined
+        ? (Number(params.questions) || 0) >>> 0
+        : requestedMask;
+
+  const msg = new ScriptAnswerYesMessage();
+  msg.AgentData = { AgentID: agentId, SessionID: sessionId };
+  msg.Data = {
+    TaskID: new UUID(taskIdRaw),
+    ItemID: new UUID(itemIdRaw),
+    Questions: grantedMask,
+  };
+  circuit.sendMessage(msg, PacketFlags.Reliable);
+  pending.remove(params.id);
+  return {
+    answered: true,
+    granted: grantedMask !== 0,
+    questions: grantedMask,
+    taskId: taskIdRaw,
+    itemId: itemIdRaw,
+  };
+}
+
+/**
+ * Send `RevokePermissions` (Low 193) to revoke script permissions on an object.
+ * `permissions` defaults to `0` (clear all grants).
+ */
+async function revokePermissions(bot, params = {}) {
+  const objectIdStr = String(params.objectId || params.taskId || '').trim();
+  if (!objectIdStr) throw new Error('An object UUID is required to revoke permissions');
+  const { circuit, agentId, sessionId, UUID, PacketFlags } = resolveCircuitAndAgent(bot);
+  const {
+    RevokePermissionsMessage,
+  } = require('@caspertech/node-metaverse/dist/lib/classes/messages/RevokePermissions');
+  const objectPermissions =
+    params.permissions !== undefined ? (Number(params.permissions) || 0) >>> 0 : 0;
+  const msg = new RevokePermissionsMessage();
+  msg.AgentData = { AgentID: agentId, SessionID: sessionId };
+  msg.Data = {
+    ObjectID: new UUID(objectIdStr),
+    ObjectPermissions: objectPermissions,
+  };
+  circuit.sendMessage(msg, PacketFlags.Reliable);
+  return { revoked: true, objectId: objectIdStr, permissions: objectPermissions };
+}
+
+/**
+ * Send `ForceScriptControlRelease` (Low 192) to immediately release all captured avatar controls.
+ */
+async function forceReleaseScriptControls(bot) {
+  const { circuit, agentId, sessionId, PacketFlags } = resolveCircuitAndAgent(bot);
+  const {
+    ForceScriptControlReleaseMessage,
+  } = require('@caspertech/node-metaverse/dist/lib/classes/messages/ForceScriptControlRelease');
+  const msg = new ForceScriptControlReleaseMessage();
+  msg.AgentData = { AgentID: agentId, SessionID: sessionId };
+  circuit.sendMessage(msg, PacketFlags.Reliable);
+  return { released: true };
+}
+
+/**
+ * Confirm and validate a `LoadURL` (Low 194) prompt. Strictly enforces HTTPS-only URLs.
+ */
+async function confirmLoadURL(pending, params = {}) {
+  const event = pending.get('load-url', params && params.id);
+  const serialized = serializeLoadURL(event);
+  if (!serialized.httpsAllowed) {
+    throw new Error('Blocked non-HTTPS URL: only https:// URLs may be opened from scripts');
+  }
+  pending.remove(params.id);
+  return { allowed: true, url: serialized.url };
+}
+
+/**
+ * Accept a `ScriptTeleportRequest` (Low 195) prompt and initiate simulator teleport.
+ */
+async function acceptScriptTeleport(bot, pending, params = {}) {
+  const event = pending.get('script-teleport', params && params.id);
+  const serialized = serializeScriptTeleportRequest(event);
+  const cmd = commands(bot);
+  const pos = serialized.simPosition || [128, 128, 25];
+  if (cmd.teleport && typeof cmd.teleport.teleportTo === 'function') {
+    await cmd.teleport.teleportTo(serialized.simName, pos[0], pos[1], pos[2]);
+  } else if (cmd.teleport && typeof cmd.teleport.teleport === 'function') {
+    await cmd.teleport.teleport(serialized.simName, pos[0], pos[1], pos[2]);
+  }
+  pending.remove(params.id);
+  return {
+    accepted: true,
+    simName: serialized.simName,
+    simPosition: serialized.simPosition,
+  };
+}
+
 /**
  * Subscribe to the library's script dialog, lure, inventory offer, and group invite events. `send(type, data)` is
  * the backend's event sink. Returns the subscriptions so the caller can drop them.
@@ -442,18 +656,70 @@ function subscribeInteractions(events, pending, send) {
   return subscriptions;
 }
 
+/**
+ * Subscribe to raw simulator UDP packets for ScriptQuestion (188), ScriptControlChange (189),
+ * LoadURL (194), and ScriptTeleportRequest (195) on a region circuit.
+ */
+function subscribeCircuitInteractions(circuit, pending, send) {
+  if (!circuit || typeof circuit.subscribeToMessages !== 'function') return [];
+  const { Message } = require('@caspertech/node-metaverse');
+  const subscription = circuit.subscribeToMessages(
+    [
+      Message.ScriptQuestion,
+      Message.ScriptControlChange,
+      Message.LoadURL,
+      Message.ScriptTeleportRequest,
+    ],
+    (packet) => {
+      const msg = packet?.message || packet;
+      const msgId = msg?.id ?? packet?.id;
+      if (msgId === Message.ScriptQuestion || msg?.name === 'ScriptQuestion') {
+        const id = pending.add('script-question', msg);
+        send('script-question', { id, receivedAt: Date.now(), ...serializeScriptQuestion(msg) });
+      } else if (msgId === Message.LoadURL || msg?.name === 'LoadURL') {
+        const id = pending.add('load-url', msg);
+        send('load-url', { id, receivedAt: Date.now(), ...serializeLoadURL(msg) });
+      } else if (msgId === Message.ScriptTeleportRequest || msg?.name === 'ScriptTeleportRequest') {
+        const id = pending.add('script-teleport', msg);
+        send('script-teleport', {
+          id,
+          receivedAt: Date.now(),
+          ...serializeScriptTeleportRequest(msg),
+        });
+      } else if (msgId === Message.ScriptControlChange || msg?.name === 'ScriptControlChange') {
+        send('script-control-change', {
+          receivedAt: Date.now(),
+          ...serializeScriptControlChange(msg),
+        });
+      }
+    },
+  );
+  return subscription ? [subscription] : [];
+}
+
 module.exports = {
   TEXT_BOX_MARKER,
   MAX_REPLY_BYTES,
   MAX_PENDING,
+  isSafeHttpsUrl,
   serializeScriptDialog,
   serializeLure,
   serializeGroupNotice,
   serializeInventoryOffer,
   serializeGroupInvite,
+  serializeScriptQuestion,
+  serializeLoadURL,
+  serializeScriptTeleportRequest,
+  serializeScriptControlChange,
   PendingInteractions,
   subscribeInteractions,
+  subscribeCircuitInteractions,
   respondScriptDialog,
+  answerScriptQuestion,
+  revokePermissions,
+  forceReleaseScriptControls,
+  confirmLoadURL,
+  acceptScriptTeleport,
   acceptLure,
   declineLure,
   acceptInventoryOffer,

@@ -49,7 +49,7 @@ describe('AgentKeyboard', () => {
     const h = harness();
     h.key('keydown', 'KeyA');
     h.advance(10);
-    expect(h.send).toHaveBeenLastCalledWith(AGENT_CONTROL.TURN_LEFT);
+    expect(h.send).toHaveBeenLastCalledWith(AGENT_CONTROL.TURN_LEFT | AGENT_CONTROL.YAW_POS);
     h.key('keyup', 'KeyA');
     h.key('keydown', 'KeyA', { shiftKey: true });
     expect(h.send).toHaveBeenLastCalledWith(AGENT_CONTROL.NUDGE_LEFT_POS);

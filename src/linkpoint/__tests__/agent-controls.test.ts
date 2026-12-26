@@ -44,8 +44,16 @@ describe('agent control flags', () => {
     expect(intentToFlags({ forward: -1 })).toBe(AGENT_CONTROL.AT_NEG);
     expect(intentToFlags({ right: 1 })).toBe(AGENT_CONTROL.LEFT_NEG);
     expect(intentToFlags({ right: -1 })).toBe(AGENT_CONTROL.LEFT_POS);
-    expect(intentToFlags({ turn: 1 })).toBe(AGENT_CONTROL.TURN_RIGHT);
+    expect(intentToFlags({ turn: 1 })).toBe(AGENT_CONTROL.TURN_RIGHT | AGENT_CONTROL.YAW_NEG);
+    expect(intentToFlags({ turn: -1 })).toBe(AGENT_CONTROL.TURN_LEFT | AGENT_CONTROL.YAW_POS);
     expect(intentToFlags({ up: -1, fly: true })).toBe(AGENT_CONTROL.UP_NEG | AGENT_CONTROL.FLY);
+  });
+
+  it('emits LBUTTON_DOWN/UP and ML_LBUTTON_DOWN/UP as unsigned flags', () => {
+    expect(intentToFlags({ leftButton: true })).toBe(AGENT_CONTROL.LBUTTON_DOWN);
+    expect(intentToFlags({ leftButtonUp: true })).toBe(AGENT_CONTROL.LBUTTON_UP);
+    expect(intentToFlags({ mouselookLeftButton: true })).toBe(AGENT_CONTROL.ML_LBUTTON_DOWN);
+    expect(intentToFlags({ mouselookLeftButtonUp: true })).toBe(AGENT_CONTROL.ML_LBUTTON_UP);
   });
 
   it('adds FAST_* only to axes that are moving', () => {
@@ -138,10 +146,27 @@ describe('AgentController', () => {
     const c = new AgentController();
     c.command('turn_left', true, 0);
     c.command('turn_left', true, 30);
-    expect(c.nextFlags(40)).toBe(AGENT_CONTROL.TURN_LEFT);
+    expect(c.nextFlags(40)).toBe(AGENT_CONTROL.TURN_LEFT | AGENT_CONTROL.YAW_POS);
     c.releaseAll();
     expect(c.nextFlags(50)).toBe(0);
     expect(c.command('spin_over', true, 0)).toBe(false);
+  });
+
+  it('emits LBUTTON_DOWN/UP in third-person and ML_LBUTTON_DOWN/UP in mouselook', () => {
+    const c = new AgentController();
+    c.mouselook = false;
+    c.setLeftButton(true);
+    expect(c.nextFlags(10)).toBe(AGENT_CONTROL.LBUTTON_DOWN);
+    c.setLeftButton(false);
+    expect(c.nextFlags(20)).toBe(AGENT_CONTROL.LBUTTON_UP);
+    expect(c.nextFlags(30)).toBe(0);
+
+    c.mouselook = true;
+    c.setLeftButton(true);
+    expect(c.nextFlags(40)).toBe((AGENT_CONTROL.ML_LBUTTON_DOWN | AGENT_CONTROL.MOUSELOOK) >>> 0);
+    c.setLeftButton(false);
+    expect(c.nextFlags(50)).toBe((AGENT_CONTROL.ML_LBUTTON_UP | AGENT_CONTROL.MOUSELOOK) >>> 0);
+    expect(c.nextFlags(60)).toBe(AGENT_CONTROL.MOUSELOOK);
   });
 });
 

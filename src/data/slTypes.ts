@@ -326,14 +326,192 @@ export interface SystemDialog {
 /**
  * Script permissions a scripted object may request, as named in the protocol.
  * The viewer must list every requested permission before the resident grants.
+ *
+ * Grounded in `secondlife/lsl-definitions` (`lsl_definitions.yaml` `ScriptPermission` group).
  */
+export interface ScriptPermissionDefinition {
+  readonly key: ScriptPermissionName;
+  readonly bit: number;
+  readonly label: string;
+  readonly description: string;
+  readonly highRisk?: boolean;
+}
+
+export type ScriptPermissionName =
+  | 'PERMISSION_DEBIT'
+  | 'PERMISSION_TAKE_CONTROLS'
+  | 'PERMISSION_REMAP_CONTROLS'
+  | 'PERMISSION_TRIGGER_ANIMATION'
+  | 'PERMISSION_ATTACH'
+  | 'PERMISSION_RELEASE_OWNERSHIP'
+  | 'PERMISSION_CHANGE_LINKS'
+  | 'PERMISSION_CHANGE_JOINTS'
+  | 'PERMISSION_CHANGE_PERMISSIONS'
+  | 'PERMISSION_TRACK_CAMERA'
+  | 'PERMISSION_CONTROL_CAMERA'
+  | 'PERMISSION_TELEPORT'
+  | 'PERMISSION_SILENT_ESTATE_MANAGEMENT'
+  | 'PERMISSION_OVERRIDE_ANIMATIONS'
+  | 'PERMISSION_RETURN_OBJECTS'
+  | 'PERMISSION_PRIVILEGED_LAND_ACCESS'
+  | 'PERMISSION_GAME_CONTROL';
+
+export const SCRIPT_PERMISSION_BITS: Readonly<Record<ScriptPermissionName, number>> = {
+  PERMISSION_DEBIT: 0x00002,
+  PERMISSION_TAKE_CONTROLS: 0x00004,
+  PERMISSION_REMAP_CONTROLS: 0x00008,
+  PERMISSION_TRIGGER_ANIMATION: 0x00010,
+  PERMISSION_ATTACH: 0x00020,
+  PERMISSION_RELEASE_OWNERSHIP: 0x00040,
+  PERMISSION_CHANGE_LINKS: 0x00080,
+  PERMISSION_CHANGE_JOINTS: 0x00100,
+  PERMISSION_CHANGE_PERMISSIONS: 0x00200,
+  PERMISSION_TRACK_CAMERA: 0x00400,
+  PERMISSION_CONTROL_CAMERA: 0x00800,
+  PERMISSION_TELEPORT: 0x01000,
+  PERMISSION_SILENT_ESTATE_MANAGEMENT: 0x04000,
+  PERMISSION_OVERRIDE_ANIMATIONS: 0x08000,
+  PERMISSION_RETURN_OBJECTS: 0x10000,
+  PERMISSION_PRIVILEGED_LAND_ACCESS: 0x80000,
+  PERMISSION_GAME_CONTROL: 0x100000,
+} as const;
+
+export const SCRIPT_PERMISSION_DEFINITIONS: readonly ScriptPermissionDefinition[] = [
+  {
+    key: 'PERMISSION_DEBIT',
+    bit: 0x00002,
+    label: 'Take Linden dollars (L$)',
+    description: 'take Linden dollars (L$) from your account',
+    highRisk: true,
+  },
+  {
+    key: 'PERMISSION_TAKE_CONTROLS',
+    bit: 0x00004,
+    label: 'Take controls',
+    description: 'act on your movement and control inputs',
+  },
+  {
+    key: 'PERMISSION_REMAP_CONTROLS',
+    bit: 0x00008,
+    label: 'Remap controls',
+    description: 'remap your movement controls',
+  },
+  {
+    key: 'PERMISSION_TRIGGER_ANIMATION',
+    bit: 0x00010,
+    label: 'Animate avatar',
+    description: 'animate your avatar',
+  },
+  {
+    key: 'PERMISSION_ATTACH',
+    bit: 0x00020,
+    label: 'Attach to avatar',
+    description: 'attach to your avatar',
+  },
+  {
+    key: 'PERMISSION_RELEASE_OWNERSHIP',
+    bit: 0x00040,
+    label: 'Release ownership',
+    description: 'release ownership and become public',
+  },
+  {
+    key: 'PERMISSION_CHANGE_LINKS',
+    bit: 0x00080,
+    label: 'Change links',
+    description: 'link and unlink its own parts',
+  },
+  {
+    key: 'PERMISSION_CHANGE_JOINTS',
+    bit: 0x00100,
+    label: 'Change joints',
+    description: 'change physical object joints',
+  },
+  {
+    key: 'PERMISSION_CHANGE_PERMISSIONS',
+    bit: 0x00200,
+    label: 'Change permissions',
+    description: 'change permissions on its inventory items',
+  },
+  {
+    key: 'PERMISSION_TRACK_CAMERA',
+    bit: 0x00400,
+    label: 'Track camera',
+    description: 'track your camera position and rotation',
+  },
+  {
+    key: 'PERMISSION_CONTROL_CAMERA',
+    bit: 0x00800,
+    label: 'Control camera',
+    description: 'control your camera',
+  },
+  {
+    key: 'PERMISSION_TELEPORT',
+    bit: 0x01000,
+    label: 'Teleport avatar',
+    description: 'teleport you to another location',
+  },
+  {
+    key: 'PERMISSION_SILENT_ESTATE_MANAGEMENT',
+    bit: 0x04000,
+    label: 'Silent estate management',
+    description: 'manage estate access without notifying you',
+  },
+  {
+    key: 'PERMISSION_OVERRIDE_ANIMATIONS',
+    bit: 0x08000,
+    label: 'Override animations',
+    description: 'override your default avatar animations',
+  },
+  {
+    key: 'PERMISSION_RETURN_OBJECTS',
+    bit: 0x10000,
+    label: 'Return objects',
+    description: 'return objects on land you own',
+  },
+  {
+    key: 'PERMISSION_PRIVILEGED_LAND_ACCESS',
+    bit: 0x80000,
+    label: 'Privileged land access',
+    description: 'perform privileged parcel and land queries',
+  },
+  {
+    key: 'PERMISSION_GAME_CONTROL',
+    bit: 0x100000,
+    label: 'Game controller input',
+    description: 'receive input from your game controller',
+  },
+] as const;
+
 export const SCRIPT_PERMISSIONS = {
+  // Legacy camelCase aliases retained for compatibility
   debit: 'take Linden dollars from your account',
   takeControls: 'take your movement controls',
+  remapControls: 'remap your movement controls',
   triggerAnimation: 'animate your avatar',
   attach: 'attach to your avatar',
+  releaseOwnership: 'release ownership and become public',
   changeLinks: 'link and unlink its own parts',
+  changeJoints: 'change physical object joints',
+  changePermissions: 'change permissions on its inventory items',
   trackCamera: 'track your camera',
   controlCamera: 'control your camera',
   teleport: 'teleport you',
+  silentEstateManagement: 'manage estate access without notifying you',
+  overrideAnimations: 'override your default avatar animations',
+  returnObjects: 'return objects on land you own',
+  privilegedLandAccess: 'perform privileged parcel and land queries',
+  gameControl: 'receive input from your game controller',
+  // Canonical LSL PERMISSION_* bitmasks
+  ...SCRIPT_PERMISSION_BITS,
 } as const;
+
+/** Decode a Second Life `ScriptQuestion` / `llRequestPermissions` bitmask into its definitions. */
+export function decodeScriptPermissionMask(mask: number): ScriptPermissionDefinition[] {
+  const normalized = (Number(mask) || 0) >>> 0;
+  return SCRIPT_PERMISSION_DEFINITIONS.filter((def) => (normalized & def.bit) === def.bit);
+}
+
+/** Returns true when a permission bitmask requests `PERMISSION_DEBIT` (`0x2`). */
+export function includesDebitPermission(mask: number): boolean {
+  return (((Number(mask) || 0) >>> 0) & SCRIPT_PERMISSION_BITS.PERMISSION_DEBIT) !== 0;
+}

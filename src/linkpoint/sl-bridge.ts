@@ -486,6 +486,34 @@ export class SLBridge extends Utils.EventEmitter {
   respondScriptDialog(params: { id: string; buttonIndex?: number; text?: string }) {
     return this.call<{ answered: boolean }>('respondScriptDialog', params);
   }
+  answerScriptQuestion(params: { id: string; grant?: boolean; questions?: number }) {
+    return this.call<{
+      answered: boolean;
+      granted: boolean;
+      questions: number;
+      taskId: string;
+      itemId: string;
+    }>('answerScriptQuestion', params);
+  }
+  revokePermissions(params: { objectId: string; permissions?: number }) {
+    return this.call<{ revoked: boolean; objectId: string; permissions: number }>(
+      'revokePermissions',
+      params,
+    );
+  }
+  forceReleaseScriptControls() {
+    return this.call<{ released: boolean }>('forceReleaseScriptControls', {});
+  }
+  confirmLoadURL(params: { id: string }) {
+    return this.call<{ allowed: boolean; url: string }>('confirmLoadURL', params);
+  }
+  acceptScriptTeleport(params: { id: string }) {
+    return this.call<{
+      accepted: boolean;
+      simName: string;
+      simPosition: [number, number, number] | null;
+    }>('acceptScriptTeleport', params);
+  }
   acceptLure(params: { id: string }) {
     return this.call<{ accepted: boolean; message: string }>('acceptLure', params);
   }
@@ -987,6 +1015,60 @@ export class SLBridge extends Utils.EventEmitter {
     text?: string;
   }): Promise<{ success: boolean; itemId: string; newAssetId?: string }> {
     return this.call('saveNotecard', params);
+  }
+  fetchLslSyntax(): Promise<{ available: boolean; regionName?: string | null; syntax: any }> {
+    return this.call('fetchLslSyntax', {});
+  }
+  fetchScript(
+    id: string,
+    itemId?: string,
+    taskId?: string,
+  ): Promise<{
+    id: string;
+    itemId?: string;
+    taskId?: string;
+    source: string;
+    data: string;
+    size: number;
+  }> {
+    return this.call('fetchScript', { id, itemId, taskId });
+  }
+  saveScript(params: {
+    itemId: string;
+    taskId?: string;
+    source: string;
+    target?: 'mono' | 'lsl2' | 'luau';
+    isRunning?: boolean;
+  }): Promise<{
+    success: boolean;
+    compiled: boolean;
+    errors: string[];
+    itemId: string;
+    taskId?: string;
+    newAssetId?: string | null;
+    target: 'mono' | 'lsl2' | 'luau';
+    capability?: string;
+  }> {
+    return this.call('saveScript', params);
+  }
+  getScriptRunning(params: {
+    objectId: string;
+    itemId: string;
+  }): Promise<{ objectId: string; itemId: string; running: boolean | null }> {
+    return this.call('getScriptRunning', params);
+  }
+  setScriptRunning(params: {
+    objectId: string;
+    itemId: string;
+    running: boolean;
+  }): Promise<{ objectId: string; itemId: string; running: boolean }> {
+    return this.call('setScriptRunning', params);
+  }
+  resetScript(params: {
+    objectId: string;
+    itemId: string;
+  }): Promise<{ reset: boolean; objectId: string; itemId: string }> {
+    return this.call('resetScript', params);
   }
   createLandmark(params: CreateLandmarkParams): Promise<CreateLandmarkResult> {
     return this.call<CreateLandmarkResult>('createLandmark', params);

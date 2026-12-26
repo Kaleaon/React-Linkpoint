@@ -69,14 +69,18 @@ export interface MovementIntent {
   nudgeRight?: number;
   nudgeUp?: number;
   leftButton?: boolean;
+  leftButtonUp?: boolean;
   mouselookLeftButton?: boolean;
+  mouselookLeftButtonUp?: boolean;
 }
 
 const sign = (value: number | undefined) => (value && value > 0 ? 1 : value && value < 0 ? -1 : 0);
 
 /**
  * Turn an intent into AgentUpdate control flags. SL names the strafe flags from the left
- * axis, so moving right sets LEFT_NEG. "Run" only adds FAST_* to axes that are moving.
+ * axis, so moving right sets LEFT_NEG. Turning right sets TURN_RIGHT | YAW_NEG (`0x200`)
+ * and turning left sets TURN_LEFT | YAW_POS (`0x100`) so scripted vehicles and HUDs
+ * receive `CONTROL_ROT_RIGHT` / `CONTROL_ROT_LEFT`. "Run" only adds FAST_* to axes that are moving.
  */
 export function intentToFlags(intent: MovementIntent): number {
   let flags = 0;
@@ -90,8 +94,8 @@ export function intentToFlags(intent: MovementIntent): number {
   else if (r < 0) flags |= AGENT_CONTROL.LEFT_POS;
   if (u > 0) flags |= AGENT_CONTROL.UP_POS;
   else if (u < 0) flags |= AGENT_CONTROL.UP_NEG;
-  if (t > 0) flags |= AGENT_CONTROL.TURN_RIGHT;
-  else if (t < 0) flags |= AGENT_CONTROL.TURN_LEFT;
+  if (t > 0) flags |= AGENT_CONTROL.TURN_RIGHT | AGENT_CONTROL.YAW_NEG;
+  else if (t < 0) flags |= AGENT_CONTROL.TURN_LEFT | AGENT_CONTROL.YAW_POS;
   if (intent.run) {
     if (f) flags |= AGENT_CONTROL.FAST_AT;
     if (r) flags |= AGENT_CONTROL.FAST_LEFT;
@@ -114,7 +118,9 @@ export function intentToFlags(intent: MovementIntent): number {
   if (intent.away) flags |= AGENT_CONTROL.AWAY;
   if (intent.finishAnim) flags |= AGENT_CONTROL.FINISH_ANIM;
   if (intent.leftButton) flags |= AGENT_CONTROL.LBUTTON_DOWN;
+  if (intent.leftButtonUp) flags |= AGENT_CONTROL.LBUTTON_UP;
   if (intent.mouselookLeftButton) flags |= AGENT_CONTROL.ML_LBUTTON_DOWN;
+  if (intent.mouselookLeftButtonUp) flags |= AGENT_CONTROL.ML_LBUTTON_UP;
   return flags >>> 0;
 }
 
@@ -129,7 +135,9 @@ export const ONE_SHOT_FLAGS: number =
     AGENT_CONTROL.NUDGE_LEFT_POS |
     AGENT_CONTROL.NUDGE_LEFT_NEG |
     AGENT_CONTROL.NUDGE_UP_POS |
-    AGENT_CONTROL.NUDGE_UP_NEG) >>>
+    AGENT_CONTROL.NUDGE_UP_NEG |
+    AGENT_CONTROL.LBUTTON_UP |
+    AGENT_CONTROL.ML_LBUTTON_UP) >>>
   0;
 
 /** AgentUpdate `Flags` bits (`AU_FLAGS_HIDETITLE`, `AU_FLAGS_CLIENT_AUTOPILOT`). */
@@ -211,6 +219,7 @@ export class AgentController {
   private lastWalkTap: { axis: string; at: number } | null = null;
   private tempRunAxis: string | null = null;
   private stopHeld = false;
+  private leftButtonDown = false;
   private pendingOneShots = 0;
   /** An analog source (a gamepad) layered over the keys: it fills any axis the keys leave idle. */
   private analog: Pick<MovementIntent, 'forward' | 'right' | 'up' | 'turn' | 'run'> | null = null;
@@ -277,6 +286,12 @@ export class AgentController {
     this.pressedAt.clear();
     this.tempRunAxis = null;
     this.stopHeld = false;
+    if (this.leftButtonDown) {
+      this.pendingOneShots |= this.mouselook
+        ? AGENT_CONTROL.ML_LBUTTON_UP
+        : AGENT_CONTROL.LBUTTON_UP;
+      this.leftButtonDown = false;
+    }
   }
 
   setFlying(on: boolean): void {
@@ -287,6 +302,16 @@ export class AgentController {
   }
   setAway(on: boolean): void {
     this.away = on;
+  }
+  setLeftButton(down: boolean): void {
+    if (down) {
+      this.leftButtonDown = true;
+    } else if (this.leftButtonDown) {
+      this.leftButtonDown = false;
+      this.pendingOneShots |= this.mouselook
+        ? AGENT_CONTROL.ML_LBUTTON_UP
+        : AGENT_CONTROL.LBUTTON_UP;
+    }
   }
   standUp(): void {
     this.pendingOneShots |= AGENT_CONTROL.STAND_UP;
@@ -315,6 +340,8 @@ export class AgentController {
       mouselook: this.mouselook,
       away: this.away,
       stop: this.stopHeld,
+      leftButton: this.leftButtonDown && !this.mouselook,
+      mouselookLeftButton: this.leftButtonDown && this.mouselook,
     };
     const walk = (
       pos: string,

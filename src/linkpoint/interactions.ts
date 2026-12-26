@@ -63,6 +63,57 @@ export interface GroupInviteRequest {
   inviteId: string | null;
 }
 
+export interface ScriptQuestionRequest {
+  kind: 'script-question';
+  id: string;
+  receivedAt: number;
+  taskId: string | null;
+  itemId: string | null;
+  objectName: string;
+  ownerName: string;
+  questions: number;
+  experienceId: string | null;
+}
+
+export interface LoadURLRequest {
+  kind: 'load-url';
+  id: string;
+  receivedAt: number;
+  objectId: string | null;
+  objectName: string;
+  ownerId: string | null;
+  ownerIsGroup: boolean;
+  message: string;
+  url: string;
+  httpsAllowed: boolean;
+}
+
+export interface ScriptTeleportPromptRequest {
+  kind: 'script-teleport';
+  id: string;
+  receivedAt: number;
+  objectName: string;
+  simName: string;
+  simPosition: [number, number, number] | null;
+  lookAt: [number, number, number] | null;
+}
+
+export interface ScriptControlState {
+  taking: boolean;
+  controls: number;
+  passToAgent: boolean;
+  updatedAt: number;
+}
+
+export interface GrantedScriptPermission {
+  objectId: string;
+  itemId: string | null;
+  objectName: string;
+  ownerName: string;
+  permissions: number;
+  grantedAt: number;
+}
+
 export type TeleportPhase =
   'initiating' | 'contacting' | 'preparing' | 'arriving' | 'completed' | 'failed' | 'cancelled';
 
@@ -79,7 +130,13 @@ export interface TeleportSession {
 }
 
 export type Interaction =
-  ScriptDialogRequest | LureRequest | InventoryOfferRequest | GroupInviteRequest;
+  | ScriptDialogRequest
+  | LureRequest
+  | InventoryOfferRequest
+  | GroupInviteRequest
+  | ScriptQuestionRequest
+  | LoadURLRequest
+  | ScriptTeleportPromptRequest;
 
 /** The button label a script uses (llTextBox) to ask for typed text instead of a choice. */
 export const TEXT_BOX_MARKER = '!!llTextBox!!';
@@ -99,10 +156,18 @@ export class InteractionsManager extends Utils.EventEmitter {
   private activeTeleport: TeleportSession | null = null;
   private lastCompletedTeleportSession: TeleportSession | null = null;
   private completionTimer: ReturnType<typeof setTimeout> | null = null;
+  private capturedControlState: ScriptControlState | null = null;
+  private grantsByObject = new Map<string, GrantedScriptPermission>();
+  private muteChecker: ((id: string, name?: string) => boolean) | null = null;
   private initialized = false;
 
   constructor(private protocol: SLConnectionFull) {
     super();
+  }
+
+  /** Attach a MuteList predicate so muted objects/owners are filtered out before queueing. */
+  setMuteChecker(checker: ((id: string, name?: string) => boolean) | null) {
+    this.muteChecker = checker;
   }
 
   init() {
@@ -111,6 +176,14 @@ export class InteractionsManager extends Utils.EventEmitter {
 
     this.protocol.on('script_dialog', (data: any) => this.add('script-dialog', data));
     this.protocol.on('script-dialog', (data: any) => this.add('script-dialog', data));
+    this.protocol.on('script_question', (data: any) => this.add('script-question', data));
+    this.protocol.on('script-question', (data: any) => this.add('script-question', data));
+    this.protocol.on('load_url', (data: any) => this.add('load-url', data));
+    this.protocol.on('load-url', (data: any) => this.add('load-url', data));
+    this.protocol.on('script_teleport', (data: any) => this.add('script-teleport', data));
+    this.protocol.on('script-teleport', (data: any) => this.add('script-teleport', data));
+    this.protocol.on('script_control_change', (data: any) => this.handleControlChange(data));
+    this.protocol.on('script-control-change', (data: any) => this.handleControlChange(data));
     this.protocol.on('lure', (data: any) => this.add('lure', data));
     this.protocol.on('inventory-offer', (data: any) => this.add('inventory-offer', data));
     this.protocol.on('inventory_offer', (data: any) => this.add('inventory-offer', data));
@@ -156,6 +229,60 @@ export class InteractionsManager extends Utils.EventEmitter {
   /** The request to show now: the oldest unanswered one. */
   get current(): Interaction | null {
     return this.list[0] || null;
+  }
+
+  /** Active script-captured controls reported by ScriptControlChange (Low 189), or null. */
+  get capturedControls(): ScriptControlState | null {
+    return this.capturedControlState;
+  }
+
+  /** Active runtime permission grants approved in this session. */
+  get grantedPermissions(): GrantedScriptPermission[] {
+    return Array.from(this.grantsByObject.values());
+  }
+
+  private handleControlChange(data: any) {
+    if (!data) return;
+    const controls = (Number(data.controls) || 0) >>> 0;
+    const taking = Boolean(data.taking ?? controls !== 0);
+    if (!taking || controls === 0) {
+      this.capturedControlState = null;
+    } else {
+      this.capturedControlState = {
+        taking: true,
+        controls,
+        passToAgent: Boolean(data.passToAgent),
+        updatedAt: Number.isFinite(data.receivedAt) ? data.receivedAt : Date.now(),
+      };
+    }
+    this.emit('script_controls_changed', this.capturedControlState);
+    this.changed();
+  }
+
+  private isSourceMuted(kind: Interaction['kind'], data: any): boolean {
+    if (!this.muteChecker) return false;
+    if (kind === 'script-dialog') {
+      const objectId = String(data?.objectId || '');
+      const objectName = String(data?.objectName || '');
+      const ownerName = String(data?.ownerName || '');
+      return (
+        this.muteChecker(objectId, objectName) ||
+        (ownerName ? this.muteChecker('', ownerName) : false)
+      );
+    }
+    if (kind === 'load-url') {
+      const objectId = String(data?.objectId || '');
+      const objectName = String(data?.objectName || '');
+      const ownerId = String(data?.ownerId || '');
+      return (
+        this.muteChecker(objectId, objectName) || (ownerId ? this.muteChecker(ownerId, '') : false)
+      );
+    }
+    if (kind === 'script-teleport') {
+      const objectName = String(data?.objectName || '');
+      return objectName ? this.muteChecker('', objectName) : false;
+    }
+    return false;
   }
 
   private clearCompletionTimer() {
@@ -342,6 +469,10 @@ export class InteractionsManager extends Utils.EventEmitter {
   private add(kind: Interaction['kind'], data: any) {
     if (!data || typeof data.id !== 'string' || !data.id) return;
     if (this.list.some((item) => item.id === data.id)) return;
+    if (this.isSourceMuted(kind, data)) {
+      this.emit('interaction_muted', { kind, id: data.id });
+      return;
+    }
     const base = {
       id: data.id,
       receivedAt: Number.isFinite(data.receivedAt) ? data.receivedAt : Date.now(),
@@ -360,6 +491,53 @@ export class InteractionsManager extends Utils.EventEmitter {
         buttons: Array.isArray(data.buttons) ? data.buttons.map(String) : [],
         textBox: Boolean(data.textBox),
         textBoxIndex: Number.isInteger(data.textBoxIndex) ? data.textBoxIndex : -1,
+      };
+    } else if (kind === 'script-question') {
+      item = {
+        ...base,
+        kind,
+        taskId: data.taskId ?? null,
+        itemId: data.itemId ?? null,
+        objectName: String(data.objectName || 'Scripted Object'),
+        ownerName: String(data.ownerName || ''),
+        questions: (Number(data.questions) || 0) >>> 0,
+        experienceId: data.experienceId ?? null,
+      };
+    } else if (kind === 'load-url') {
+      const url = String(data.url || '').trim();
+      let httpsAllowed = Boolean(data.httpsAllowed);
+      if (data.httpsAllowed === undefined) {
+        try {
+          httpsAllowed = new URL(url).protocol === 'https:';
+        } catch {
+          httpsAllowed = false;
+        }
+      }
+      item = {
+        ...base,
+        kind,
+        objectId: data.objectId ?? null,
+        objectName: String(data.objectName || 'Scripted Object'),
+        ownerId: data.ownerId ?? null,
+        ownerIsGroup: Boolean(data.ownerIsGroup),
+        message: String(data.message || ''),
+        url,
+        httpsAllowed,
+      };
+    } else if (kind === 'script-teleport') {
+      item = {
+        ...base,
+        kind,
+        objectName: String(data.objectName || 'Scripted Object'),
+        simName: String(data.simName || ''),
+        simPosition:
+          Array.isArray(data.simPosition) && data.simPosition.length === 3
+            ? (data.simPosition as [number, number, number])
+            : null,
+        lookAt:
+          Array.isArray(data.lookAt) && data.lookAt.length === 3
+            ? (data.lookAt as [number, number, number])
+            : null,
       };
     } else if (kind === 'lure') {
       item = {
@@ -420,9 +598,15 @@ export class InteractionsManager extends Utils.EventEmitter {
     (this.protocol as any).cancelActiveTeleport?.();
     this.busyIds.clear();
     const hadTeleport = this.activeTeleport !== null;
+    const hadControls = this.capturedControlState !== null;
+    const hadGrants = this.grantsByObject.size > 0;
     this.activeTeleport = null;
-    if (!this.list.length && !hadTeleport) return;
+    this.capturedControlState = null;
+    this.grantsByObject.clear();
+    if (!this.list.length && !hadTeleport && !hadControls && !hadGrants) return;
     this.list = [];
+    if (hadControls) this.emit('script_controls_changed', null);
+    if (hadGrants) this.emit('script_permissions_changed', []);
     this.changed();
   }
 
@@ -456,6 +640,92 @@ export class InteractionsManager extends Utils.EventEmitter {
   /** Answer a text box dialog with the typed text. */
   async answerText(id: string, text: string) {
     const result = await this.run(id, () => this.protocol.respondScriptDialog({ id, text }));
+    return Boolean(result);
+  }
+
+  /** Answer a ScriptQuestion (Low 188) by dispatching ScriptAnswerYes (Low 132). */
+  async answerScriptQuestion(id: string, grant: boolean, questions?: number) {
+    const req = this.list.find((item) => item.id === id && item.kind === 'script-question') as
+      ScriptQuestionRequest | undefined;
+    const mask = grant ? (questions ?? req?.questions ?? 0) >>> 0 : 0;
+    const result = await this.run(id, () =>
+      (this.protocol as any).answerScriptQuestion({ id, grant, questions: mask }),
+    );
+    if (result && req && grant && mask !== 0 && req.taskId) {
+      const existing = this.grantsByObject.get(req.taskId);
+      const mergedMask = ((existing?.permissions ?? 0) | mask) >>> 0;
+      this.grantsByObject.set(req.taskId, {
+        objectId: req.taskId,
+        itemId: req.itemId,
+        objectName: req.objectName,
+        ownerName: req.ownerName,
+        permissions: mergedMask,
+        grantedAt: Date.now(),
+      });
+      this.emit('script_permissions_changed', this.grantedPermissions);
+    }
+    return Boolean(result);
+  }
+
+  /** Revoke script permissions for one object via RevokePermissions (Low 193). */
+  async revokePermissions(objectId: string, permissions = 0): Promise<boolean> {
+    if (!objectId) return false;
+    await (this.protocol as any).revokePermissions({ objectId, permissions });
+    if (permissions === 0) {
+      this.grantsByObject.delete(objectId);
+    } else {
+      const existing = this.grantsByObject.get(objectId);
+      if (existing) {
+        existing.permissions = (existing.permissions & ~permissions) >>> 0;
+        if (existing.permissions === 0) this.grantsByObject.delete(objectId);
+      }
+    }
+    this.emit('script_permissions_changed', this.grantedPermissions);
+    return true;
+  }
+
+  /** Revoke all granted script permissions tracked in this session (or a target fallback object). */
+  async revokeAllPermissions(fallbackObjectId?: string): Promise<number> {
+    const targets = Array.from(this.grantsByObject.keys());
+    if (targets.length === 0 && fallbackObjectId) {
+      targets.push(fallbackObjectId);
+    }
+    let count = 0;
+    for (const objectId of targets) {
+      await (this.protocol as any).revokePermissions({ objectId, permissions: 0 });
+      this.grantsByObject.delete(objectId);
+      count += 1;
+    }
+    this.emit('script_permissions_changed', this.grantedPermissions);
+    return count;
+  }
+
+  /** Immediately release all script-captured avatar controls via ForceScriptControlRelease (Low 192). */
+  async forceReleaseControls(): Promise<boolean> {
+    await (this.protocol as any).forceReleaseScriptControls();
+    this.capturedControlState = null;
+    this.emit('script_controls_changed', null);
+    this.changed();
+    return true;
+  }
+
+  /** Confirm an HTTPS-only LoadURL (Low 194) prompt. Rejects non-HTTPS URLs. */
+  async confirmLoadURL(id: string): Promise<{ allowed: boolean; url: string } | null> {
+    const req = this.list.find((item) => item.id === id && item.kind === 'load-url') as
+      LoadURLRequest | undefined;
+    if (req && !req.httpsAllowed) {
+      this.emit('interaction_failed', {
+        id,
+        message: 'Blocked non-HTTPS URL: only https:// links are permitted.',
+      });
+      return null;
+    }
+    return await this.run(id, () => (this.protocol as any).confirmLoadURL({ id }));
+  }
+
+  /** Accept a ScriptTeleportRequest (Low 195) prompt. */
+  async acceptScriptTeleport(id: string): Promise<boolean> {
+    const result = await this.run(id, () => (this.protocol as any).acceptScriptTeleport({ id }));
     return Boolean(result);
   }
 
