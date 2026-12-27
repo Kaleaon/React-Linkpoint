@@ -91,6 +91,7 @@ object Msg {
     val LogoutRequest = low(252)
     val LogoutReply = low(253)
     val ImprovedInstantMessage = low(254)
+    val RetrieveInstantMessages = low(255)
     val UpdateInventoryItem = low(266)
     val MoveInventoryItem = low(268)
     val CopyInventoryItem = low(269)

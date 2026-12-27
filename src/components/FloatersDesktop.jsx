@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { useApp } from '../context/AppContext.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
 import { FLOATERS, CBTN } from '../theme/constants.js';
@@ -17,6 +17,10 @@ import ItemPropertiesFloater from './ItemPropertiesFloater.tsx';
 import LandmarkFloater from './LandmarkFloater.jsx';
 import TeleportHistoryFloater from './TeleportHistoryFloater.jsx';
 import FloaterChrome from './FloaterChrome.tsx';
+import CrystalLoader from './CrystalLoader.jsx';
+
+const ScriptFloater = lazy(() => import('./ScriptFloater.jsx'));
+const ScriptDebugFloater = lazy(() => import('./ScriptDebugFloater.jsx'));
 
 // Ported from the `isFloat` block: desktop SL isn't a screen stack, it's N
 // resizable windows over one scene (the `FLOATERS` window model — position,
@@ -121,6 +125,8 @@ export default function FloatersDesktop() {
   );
   const isCustomFloater =
     state.screen === 'Notecard' ||
+    state.screen === 'ScriptEditor' ||
+    state.screen === 'ScriptDebug' ||
     state.screen === 'CreateLandmark' ||
     state.screen === 'Teleport History' ||
     String(state.screen || '').startsWith('ItemPropertiesFloater');
@@ -390,6 +396,20 @@ export default function FloatersDesktop() {
         }
         if (f.id === 'Teleport History') {
           return <TeleportHistoryFloater key={f.id} onOpenLayoutDialog={openLayoutDialog} />;
+        }
+        if (f.id === 'ScriptEditor') {
+          return (
+            <Suspense key={f.id} fallback={<CrystalLoader size={28} />}>
+              <ScriptFloater onOpenLayoutDialog={openLayoutDialog} />
+            </Suspense>
+          );
+        }
+        if (f.id === 'ScriptDebug') {
+          return (
+            <Suspense key={f.id} fallback={<CrystalLoader size={28} />}>
+              <ScriptDebugFloater onOpenLayoutDialog={openLayoutDialog} />
+            </Suspense>
+          );
         }
         if (f.id === 'ItemPropertiesFloater') {
           return (

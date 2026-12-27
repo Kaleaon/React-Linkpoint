@@ -4618,6 +4618,43 @@
       ]
     },
     {
+      "name": "RetrieveInstantMessages",
+      "ts_constant": "RETRIEVE_INSTANT_MESSAGES",
+      "kotlin_constant": "RetrieveInstantMessages",
+      "frequency": "Low",
+      "message_number": 255,
+      "wire_id": 4294902015,
+      "wire_id_hex": "0xffff00ff",
+      "wire_id_bytes_hex": "ffff00ff",
+      "trust": "NotTrusted",
+      "encoding": "Unencoded",
+      "flags": [],
+      "viewer_outbound_eligible": true,
+      "used_in": [
+        "android-kotlin/core/src/main/kotlin/app/linkpoint/core/net/Wire.kt",
+        "core/viewer-session.cjs"
+      ],
+      "blocks": [
+        {
+          "name": "AgentData",
+          "quantity": "Single",
+          "count": 1,
+          "fields": [
+            {
+              "name": "AgentID",
+              "type": "LLUUID",
+              "size_bytes": 16
+            },
+            {
+              "name": "SessionID",
+              "type": "LLUUID",
+              "size_bytes": 16
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "DeRezObject",
       "ts_constant": "DE_REZ_OBJECT",
       "kotlin_constant": "DeRezObject",

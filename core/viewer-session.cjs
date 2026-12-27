@@ -411,11 +411,21 @@ const {
 const {
   SoundTriggerMessage,
 } = require('@caspertech/node-metaverse/dist/lib/classes/messages/SoundTrigger');
+const {
+  RetrieveInstantMessagesMessage,
+} = require('@caspertech/node-metaverse/dist/lib/classes/messages/RetrieveInstantMessages');
 const { Long } = require('@caspertech/node-metaverse/dist/lib/classes/LongUtil');
 
 const MAX_INVENTORY_BATCH_UPDATES = 100;
+const MAX_DISPLAY_NAME_BATCH = 100;
 const MAX_UDP_UPDATE_PACKET_BYTES = 1100;
 const ZERO_UUID_STRING = '00000000-0000-0000-0000-000000000000';
+
+function stripResidentSurname(name) {
+  const trimmed = String(name ?? '').trim();
+  if (!trimmed) return '';
+  return trimmed.replace(/\s+Resident$/i, '').trim() || trimmed;
+}
 
 function toSafeUuid(value) {
   if (!value) return UUID.zero();
@@ -1377,6 +1387,306 @@ class ViewerSession {
     );
   }
 
+  /**
+   * Download an LSL/SLua script source asset (`AssetType.LSLText = 10`) via `ViewerAsset`
+   * capability, falling back to `TransferRequest`. Capability URLs are preserved verbatim
+   * and failures are never persistently negative-cached.
+   */
+  async downloadScript(assetId) {
+    if (!assetId) throw new Error('A script asset ID is required');
+    const cleanId = String(assetId).trim();
+    const caps = this.currentRegion()?.caps;
+    if (caps?.getCapability) {
+      try {
+        const capUrl = await caps.getCapability('ViewerAsset');
+        if (capUrl && typeof caps.requestGet === 'function') {
+          const base = String(capUrl);
+          const sep = base.includes('?') ? '&' : '?';
+          const url = `${base}${sep}lsl_id=${encodeURIComponent(cleanId)}`;
+          const response = await caps.requestGet(url, { responseType: 'buffer' });
+          if (response?.body) {
+            return Buffer.isBuffer(response.body) ? response.body : Buffer.from(response.body);
+          }
+        }
+      } catch (capErr) {
+        const regionName = this.currentRegion()?.regionName || 'unknown';
+        console.warn(
+          `[SL Session] ViewerAsset script download failed (region=${regionName}):`,
+          capErr?.message || capErr,
+        );
+      }
+    }
+    if (this.bot?.clientCommands?.asset?.transfer) {
+      try {
+        const {
+          TransferChannelType,
+        } = require('@caspertech/node-metaverse/dist/lib/enums/TransferChannelType');
+        const {
+          TransferSourceType,
+        } = require('@caspertech/node-metaverse/dist/lib/enums/TransferSourceTypes');
+        const params = Buffer.alloc(20);
+        new UUID(cleanId).writeToBuffer(params, 0);
+        params.writeInt32LE(AssetType.LSLText ?? 10, 16);
+        const buffer = await this.bot.clientCommands.asset.transfer(
+          TransferChannelType.Asset,
+          TransferSourceType.Asset,
+          false,
+          params,
+        );
+        if (buffer && buffer.length > 0) return Buffer.from(buffer);
+      } catch (transferErr) {
+        console.warn(
+          `[SL Session] Script TransferRequest fallback failed for ${cleanId}:`,
+          transferErr?.message || transferErr,
+        );
+      }
+    }
+    throw new Error(`Script ${cleanId} unavailable: ViewerAsset and TransferRequest failed`);
+  }
+
+  async fetchScript({ id, itemId, taskId } = {}) {
+    const assetId = id || itemId;
+    if (!assetId) throw new Error('A script asset ID or item ID is required');
+    this.requireBot();
+    const buffer = await this.queueAssetDownload(() => this.downloadScript(assetId));
+    const source = buffer.toString('utf-8');
+    return {
+      id: assetId,
+      itemId: itemId || id,
+      ...(taskId ? { taskId } : {}),
+      source,
+      data: source,
+      size: buffer.length,
+    };
+  }
+
+  /**
+   * Fetch active-region compiler syntax metadata via the `LSLSyntax` HTTP capability.
+   * Capability URLs are opaque and preserved verbatim; never logged on error.
+   */
+  async fetchLslSyntax() {
+    this.requireBot();
+    const region = this.currentRegion();
+    const caps = region?.caps;
+    if (!caps) return { available: false, syntax: null };
+    try {
+      if (typeof caps.capsGet === 'function') {
+        const syntax = await caps.capsGet('LSLSyntax');
+        return {
+          available: Boolean(syntax),
+          regionName: region?.regionName || null,
+          syntax: syntax || null,
+        };
+      }
+      if (typeof caps.getCapability === 'function' && typeof caps.requestGet === 'function') {
+        const capUrl = await caps.getCapability('LSLSyntax');
+        if (!capUrl) return { available: false, syntax: null };
+        const response = await caps.requestGet(String(capUrl));
+        return {
+          available: Boolean(response?.body),
+          regionName: region?.regionName || null,
+          syntax: response?.body || null,
+        };
+      }
+    } catch (capErr) {
+      console.warn(
+        `[SL Session] LSLSyntax capability failed (region=${region?.regionName || 'unknown'}):`,
+        capErr?.message || capErr,
+      );
+    }
+    return { available: false, syntax: null };
+  }
+
+  /**
+   * Upload and compile an LSL or SLua script via `UpdateScriptAgent` (agent inventory)
+   * or `UpdateScriptTask` (in-world task inventory, with `UpdateTaskInventory` fallback).
+   * Enforces the 65,536-byte payload ceiling and supports `mono`, `lsl2`, and `luau` targets.
+   */
+  async saveScript({ itemId, taskId, source, data, target = 'mono', isRunning = true } = {}) {
+    if (!itemId) throw new Error('An inventory item ID is required to save script');
+    const allowedTargets = new Set(['mono', 'lsl2', 'luau']);
+    const normalizedTarget = String(target || 'mono').toLowerCase();
+    if (!allowedTargets.has(normalizedTarget)) {
+      throw new Error(`Unsupported script compiler target: ${target}`);
+    }
+    const rawSource = source !== undefined ? source : data;
+    if (rawSource === undefined || rawSource === null) {
+      throw new Error('Script source is required');
+    }
+    const payload = Buffer.isBuffer(rawSource)
+      ? rawSource
+      : Buffer.from(String(rawSource), 'utf-8');
+    if (payload.length > 65536) {
+      throw new Error('Script exceeds 65536 byte limit');
+    }
+    this.requireBot();
+    const region = this.currentRegion();
+    const caps = region?.caps;
+    if (!caps?.capsPostXML || !caps?.capsRequestUpload) {
+      throw new Error('Script upload capabilities are unavailable on this region');
+    }
+    const LLSD = require('@caspertech/llsd');
+    const isTask = Boolean(taskId);
+    const capCandidates = isTask
+      ? ['UpdateScriptTask', 'UpdateTaskInventory']
+      : ['UpdateScriptAgent'];
+    let lastError = null;
+    for (const capName of capCandidates) {
+      try {
+        const xmlPayload = isTask
+          ? {
+              item_id: new LLSD.UUID(String(itemId)),
+              task_id: new LLSD.UUID(String(taskId)),
+              is_script_running: isRunning ? 1 : 0,
+              target: normalizedTarget,
+            }
+          : {
+              item_id: new LLSD.UUID(String(itemId)),
+              target: normalizedTarget,
+            };
+        const result = await caps.capsPostXML(capName, xmlPayload);
+        if (result && result.uploader) {
+          const uploadResult = await caps.capsRequestUpload(result.uploader, payload);
+          const errors = Array.isArray(uploadResult?.errors) ? uploadResult.errors.map(String) : [];
+          const compiled =
+            typeof uploadResult?.compiled === 'boolean'
+              ? uploadResult.compiled
+              : errors.length === 0 &&
+                Boolean(uploadResult?.state === 'complete' || uploadResult?.new_asset_id);
+          const newAssetId = uploadResult?.new_asset_id ? String(uploadResult.new_asset_id) : null;
+          return {
+            success: compiled && errors.length === 0,
+            compiled,
+            errors,
+            itemId: String(itemId),
+            ...(isTask ? { taskId: String(taskId) } : {}),
+            newAssetId,
+            target: normalizedTarget,
+            capability: capName,
+          };
+        }
+      } catch (capErr) {
+        lastError = capErr;
+        console.warn(
+          `[SL Session] ${capName} capability failed (region=${region?.regionName || 'unknown'}):`,
+          capErr?.message || capErr,
+        );
+      }
+    }
+    throw new Error(
+      `Failed to save script: ${lastError?.message || 'UpdateScript capability unavailable'}`,
+    );
+  }
+
+  /**
+   * Query whether a task script is currently running via `GetScriptRunning` (Low 243).
+   * Receives `ScriptRunningReply` (Low 244) from the simulator; never sends `ScriptRunningReply`.
+   */
+  async getScriptRunning({ objectId, itemId } = {}) {
+    if (!objectId || !itemId) {
+      throw new Error('Both objectId and itemId are required for GetScriptRunning');
+    }
+    const bot = this.requireBot();
+    const circuit = this.currentRegion()?.circuit || bot.circuit;
+    if (!circuit || typeof circuit.sendMessage !== 'function') {
+      throw new Error('Simulator circuit unavailable');
+    }
+    const {
+      GetScriptRunningMessage,
+    } = require('@caspertech/node-metaverse/dist/lib/classes/messages/GetScriptRunning');
+    const msg = new GetScriptRunningMessage();
+    msg.Script = {
+      ObjectID: new UUID(String(objectId)),
+      ItemID: new UUID(String(itemId)),
+    };
+    circuit.sendMessage(msg, PacketFlags.Reliable);
+    if (typeof circuit.waitForMessage === 'function') {
+      try {
+        const reply = await circuit.waitForMessage(Message.ScriptRunningReply, 5000, (packet) => {
+          const m = packet?.message || packet;
+          return (
+            m?.Script?.ObjectID?.toString?.() === String(objectId) &&
+            m?.Script?.ItemID?.toString?.() === String(itemId)
+          );
+        });
+        const replyMsg = reply?.message || reply;
+        return {
+          objectId: String(objectId),
+          itemId: String(itemId),
+          running: Boolean(replyMsg?.Script?.Running),
+        };
+      } catch {
+        // Fall through and let asynchronous ScriptRunningReply update the UI when it arrives
+      }
+    }
+    return { objectId: String(objectId), itemId: String(itemId), running: null };
+  }
+
+  /**
+   * Start or stop a task script via `SetScriptRunning` (Low 245).
+   */
+  async setScriptRunning({ objectId, itemId, running = true } = {}) {
+    if (!objectId || !itemId) {
+      throw new Error('Both objectId and itemId are required for SetScriptRunning');
+    }
+    const bot = this.requireBot();
+    const circuit = this.currentRegion()?.circuit || bot.circuit;
+    if (!circuit || typeof circuit.sendMessage !== 'function') {
+      throw new Error('Simulator circuit unavailable');
+    }
+    const {
+      SetScriptRunningMessage,
+    } = require('@caspertech/node-metaverse/dist/lib/classes/messages/SetScriptRunning');
+    const agentId =
+      bot.agent?.agentID ||
+      (this.identity?.agentId ? new UUID(this.identity.agentId) : UUID.zero());
+    const sessionId = circuit.sessionID || UUID.zero();
+    const msg = new SetScriptRunningMessage();
+    msg.AgentData = {
+      AgentID: agentId instanceof UUID ? agentId : new UUID(String(agentId)),
+      SessionID: sessionId instanceof UUID ? sessionId : new UUID(String(sessionId)),
+    };
+    msg.Script = {
+      ObjectID: new UUID(String(objectId)),
+      ItemID: new UUID(String(itemId)),
+      Running: Boolean(running),
+    };
+    circuit.sendMessage(msg, PacketFlags.Reliable);
+    return { objectId: String(objectId), itemId: String(itemId), running: Boolean(running) };
+  }
+
+  /**
+   * Reset a task script via `ScriptReset` (Low 246).
+   */
+  async resetScript({ objectId, itemId } = {}) {
+    if (!objectId || !itemId) {
+      throw new Error('Both objectId and itemId are required for ScriptReset');
+    }
+    const bot = this.requireBot();
+    const circuit = this.currentRegion()?.circuit || bot.circuit;
+    if (!circuit || typeof circuit.sendMessage !== 'function') {
+      throw new Error('Simulator circuit unavailable');
+    }
+    const {
+      ScriptResetMessage,
+    } = require('@caspertech/node-metaverse/dist/lib/classes/messages/ScriptReset');
+    const agentId =
+      bot.agent?.agentID ||
+      (this.identity?.agentId ? new UUID(this.identity.agentId) : UUID.zero());
+    const sessionId = circuit.sessionID || UUID.zero();
+    const msg = new ScriptResetMessage();
+    msg.AgentData = {
+      AgentID: agentId instanceof UUID ? agentId : new UUID(String(agentId)),
+      SessionID: sessionId instanceof UUID ? sessionId : new UUID(String(sessionId)),
+    };
+    msg.Script = {
+      ObjectID: new UUID(String(objectId)),
+      ItemID: new UUID(String(itemId)),
+    };
+    circuit.sendMessage(msg, PacketFlags.Reliable);
+    return { reset: true, objectId: String(objectId), itemId: String(itemId) };
+  }
+
   loadTexture(assetId) {
     if (!assetId) return;
     const normalized = String(assetId).toLowerCase();
@@ -1552,23 +1862,53 @@ class ViewerSession {
       timestamp: Date.now(),
     }));
     this.subscribe(events.onInstantMessage, 'im', (event) => {
-      if (event.dialog === 41 || event.dialog === 42) {
+      const dialog =
+        typeof event.dialog === 'number'
+          ? event.dialog
+          : event.flags === 2
+            ? 41
+            : event.flags === 4
+              ? 42
+              : 0;
+      const fromName = stripResidentSurname(event.fromName) || '—';
+      if (dialog === 41 || dialog === 42) {
         this.send('im_typing', {
           fromId: event.from?.toString(),
-          fromName: event.fromName || 'Resident',
-          isTyping: event.dialog === 41,
+          fromName,
+          isTyping: dialog === 41,
           timestamp: Date.now(),
         });
       }
       return {
         id: newId(),
         fromId: event.from?.toString(),
-        fromName: event.fromName || 'Resident',
+        fromName,
         message: event.message,
-        dialog: event.dialog,
+        dialog,
+        offline: Number(event.offline) || 0,
         timestamp: Date.now(),
       };
     });
+    if (events.onGroupChat) {
+      this.subscribe(events.onGroupChat, 'group-chat', (event) => {
+        const groupId =
+          event.groupID?.toString?.() ||
+          event.groupId?.toString?.() ||
+          event.sessionID?.toString?.() ||
+          event.sessionId?.toString?.() ||
+          '';
+        return {
+          id: newId(),
+          groupId,
+          ...(event.groupName ? { groupName: event.groupName } : {}),
+          fromId: event.from?.toString?.() || event.fromId?.toString?.(),
+          fromName: stripResidentSurname(event.fromName) || '—',
+          message: event.message,
+          dialog: 17,
+          timestamp: Date.now(),
+        };
+      });
+    }
     if (events.onAgentTyping) {
       this.subscribe(events.onAgentTyping, 'typing', (event) => ({
         agentId: event.from?.toString() || event.agentId?.toString(),
@@ -1654,6 +1994,31 @@ class ViewerSession {
         this.send(type, data),
       ),
     );
+    // Raw circuit subscriptions for ScriptQuestion (188), ScriptControlChange (189),
+    // LoadURL (194), ScriptTeleportRequest (195), and receive-only ScriptRunningReply (244).
+    const activeCircuit = this.currentRegion()?.circuit || this.bot?.circuit;
+    if (activeCircuit) {
+      this.subscriptions.push(
+        ...interactions.subscribeCircuitInteractions(activeCircuit, this.pending, (type, data) =>
+          this.send(type, data),
+        ),
+      );
+      if (typeof activeCircuit.subscribeToMessages === 'function') {
+        const runningSub = activeCircuit.subscribeToMessages(
+          [Message.ScriptRunningReply],
+          (packet) => {
+            const msg = packet?.message || packet;
+            if (!msg?.Script) return;
+            this.send('script-running-reply', {
+              objectId: msg.Script.ObjectID?.toString?.() || null,
+              itemId: msg.Script.ItemID?.toString?.() || null,
+              running: Boolean(msg.Script.Running),
+            });
+          },
+        );
+        if (runningSub) this.subscriptions.push(runningSub);
+      }
+    }
     if (events?.onBalanceUpdated) {
       this.subscriptions.push(
         events.onBalanceUpdated.subscribe((event) => {
@@ -1821,6 +2186,27 @@ class ViewerSession {
     );
     this.subscriptions.push({ unsubscribe: () => this.muteLoader?.cancel() });
     this.muteLoader.request();
+
+    // Ask the simulator to deliver stored offline IMs, notices, and offers once the circuit is ready.
+    const retrieveCircuit = region?.circuit;
+    const retrieveAgentId = this.bot.agent?.agentID;
+    if (retrieveCircuit?.sendMessage && retrieveAgentId) {
+      try {
+        const retrieveMsg = new RetrieveInstantMessagesMessage();
+        retrieveMsg.AgentData = {
+          AgentID:
+            typeof retrieveAgentId === 'string' ? new UUID(retrieveAgentId) : retrieveAgentId,
+          SessionID: retrieveCircuit.sessionID
+            ? typeof retrieveCircuit.sessionID === 'string'
+              ? new UUID(retrieveCircuit.sessionID)
+              : retrieveCircuit.sessionID
+            : UUID.zero(),
+        };
+        retrieveCircuit.sendMessage(retrieveMsg, PacketFlags.Reliable);
+      } catch (err) {
+        console.warn('[SL Session] RetrieveInstantMessages warning:', err?.message || err);
+      }
+    }
 
     let inventoryRootId = '';
     try {
@@ -2516,11 +2902,15 @@ class ViewerSession {
       ControlFlags.AGENT_CONTROL_LEFT_NEG,
       ControlFlags.AGENT_CONTROL_UP_POS,
       ControlFlags.AGENT_CONTROL_UP_NEG,
+      ControlFlags.AGENT_CONTROL_YAW_POS,
+      ControlFlags.AGENT_CONTROL_YAW_NEG,
       ControlFlags.AGENT_CONTROL_TURN_LEFT,
       ControlFlags.AGENT_CONTROL_TURN_RIGHT,
       ControlFlags.AGENT_CONTROL_FAST_AT,
       ControlFlags.AGENT_CONTROL_FAST_LEFT,
       ControlFlags.AGENT_CONTROL_FAST_UP,
+      ControlFlags.AGENT_CONTROL_LBUTTON_DOWN,
+      ControlFlags.AGENT_CONTROL_ML_LBUTTON_DOWN,
     ];
     for (const flag of directional) agent.clearControlFlag(flag);
     const choose = (value, positive, negative) => {
@@ -2536,14 +2926,28 @@ class ViewerSession {
       ControlFlags.AGENT_CONTROL_TURN_RIGHT,
       ControlFlags.AGENT_CONTROL_TURN_LEFT,
     );
+    // Scripted vehicles and HUDs listen for CONTROL_ROT_LEFT (YAW_POS 0x100) and CONTROL_ROT_RIGHT (YAW_NEG 0x200).
+    choose(params.turn, ControlFlags.AGENT_CONTROL_YAW_NEG, ControlFlags.AGENT_CONTROL_YAW_POS);
     if (params.run && params.forward) agent.setControlFlag(ControlFlags.AGENT_CONTROL_FAST_AT);
     if (params.run && params.right) agent.setControlFlag(ControlFlags.AGENT_CONTROL_FAST_LEFT);
     if (params.run && params.up) agent.setControlFlag(ControlFlags.AGENT_CONTROL_FAST_UP);
+    if (params.leftButton) agent.setControlFlag(ControlFlags.AGENT_CONTROL_LBUTTON_DOWN);
+    if (params.mouselookLeftButton)
+      agent.setControlFlag(ControlFlags.AGENT_CONTROL_ML_LBUTTON_DOWN);
     agent.sendAgentUpdate();
-    return { moving: Boolean(params.forward || params.right || params.up || params.turn) };
+    return {
+      moving: Boolean(
+        params.forward ||
+        params.right ||
+        params.up ||
+        params.turn ||
+        params.leftButton ||
+        params.mouselookLeftButton,
+      ),
+    };
   }
   // Flags the client owns when it sends a full flag word: everything except what the library sets itself.
-  // One-shot flags (stop, stand up, sit on ground, nudges) are cleared right after the update that carries them.
+  // One-shot flags (stop, stand up, sit on ground, nudges, mouse button releases) are cleared right after the update that carries them.
   setControlFlags(agent, requested) {
     const flags = Number(requested);
     if (!Number.isInteger(flags) || flags < 0 || flags > 0xffffffff)
@@ -2558,7 +2962,7 @@ class ViewerSession {
     agent.sendAgentUpdate();
     for (let bit = 0; bit < 32; bit++)
       if ((oneShot >>> bit) & 1) agent.clearControlFlag((1 << bit) | 0);
-    return { moving: Boolean(flags & 0x0600003f), flags };
+    return { moving: Boolean(flags & 0x0600033f), flags };
   }
   async grantUserRights(params = {}) {
     const bot = this.requireBot();
@@ -2818,6 +3222,21 @@ class ViewerSession {
   respondScriptDialog(params = {}) {
     return interactions.respondScriptDialog(this.requireBot(), this.pending, params);
   }
+  answerScriptQuestion(params = {}) {
+    return interactions.answerScriptQuestion(this.requireBot(), this.pending, params);
+  }
+  revokePermissions(params = {}) {
+    return interactions.revokePermissions(this.requireBot(), params);
+  }
+  forceReleaseScriptControls() {
+    return interactions.forceReleaseScriptControls(this.requireBot());
+  }
+  confirmLoadURL(params = {}) {
+    return interactions.confirmLoadURL(this.pending, params);
+  }
+  acceptScriptTeleport(params = {}) {
+    return interactions.acceptScriptTeleport(this.requireBot(), this.pending, params);
+  }
   acceptLure(params = {}) {
     return interactions.acceptLure(this.requireBot(), this.pending, params);
   }
@@ -3015,16 +3434,18 @@ class ViewerSession {
       const friend = friendCommands?.getFriend(buddy.buddyID);
       const known = this.friendNames.get(String(id).toLowerCase());
       if (friend && !isPlaceholder(friend.getName?.())) {
-        this.friendNames.set(String(id).toLowerCase(), friend.getName());
+        const cleanName = stripResidentSurname(friend.getName());
+        this.friendNames.set(String(id).toLowerCase(), cleanName);
         results.push({
           ...serializeFriend(friend, { id }),
+          name: cleanName,
           onlineStatus: online(id, Boolean(friend.online)),
           ...rights(buddy),
         });
       } else if (known) {
         results.push({
           id,
-          name: known,
+          name: stripResidentSurname(known),
           onlineStatus: online(id, Boolean(friend?.online)),
           ...rights(buddy),
         });
@@ -3033,40 +3454,16 @@ class ViewerSession {
       }
     }
 
-    const nameOf = (res) =>
-      res.getName?.() || `${res.getFirstName?.() || ''} ${res.getLastName?.() || ''}`.trim();
-    const names = new Map();
-    const grid = bot.clientCommands?.grid;
-    if (unresolved.length && grid) {
-      const BATCH = 50;
-      for (let i = 0; i < unresolved.length; i += BATCH) {
-        const batch = unresolved.slice(i, i + BATCH);
-        try {
-          const resolved = await grid.avatarKey2Name(batch);
-          for (const res of Array.isArray(resolved) ? resolved : [resolved]) {
-            if (res) names.set(res.getKey().toString().toLowerCase(), nameOf(res));
-          }
-        } catch (error) {
-          // One unknown key fails the whole batch, so ask for each friend on its own.
-          console.warn(
-            '[SL Session] avatarKey2Name batch resolution warning:',
-            error?.message || error,
-          );
-          const singles = await Promise.allSettled(batch.map((key) => grid.avatarKey2Name(key)));
-          singles.forEach((single, index) => {
-            if (single.status === 'fulfilled' && single.value)
-              names.set(batch[index].toString().toLowerCase(), nameOf(single.value));
-          });
-        }
-      }
-    }
+    const resolvedNames = unresolved.length
+      ? (await this.resolveAvatarNames({ ids: unresolved.map((k) => k.toString()) })).names
+      : {};
     for (const key of unresolved) {
       const id = key.toString();
-      const name = names.get(id.toLowerCase());
+      const name = resolvedNames[id] || resolvedNames[id.toLowerCase()];
       if (name) this.friendNames.set(id.toLowerCase(), name);
       results.push({
         id,
-        name: name || `Resident (${id.slice(0, 8)})`,
+        name: name || '—',
         onlineStatus: online(id, Boolean(friendCommands?.getFriend(key)?.online)),
         ...rights(buddyList.find((b) => b.buddyID?.toString() === id)),
       });
@@ -3460,14 +3857,23 @@ class ViewerSession {
       throw new Error('Valid group ID required');
     const groups = this.requireBot().clientCommands?.groups;
     if (!groups) throw new Error('Group interface unavailable');
-    if (section === 'members')
-      return (await groups.getMemberList(groupId)).map((m) => ({
-        id: m.AgentID.toString(),
-        title: m.Title,
-        onlineStatus: m.OnlineStatus,
-        isOwner: m.IsOwner,
-        powers: m.AgentPowers?.toString(),
-      }));
+    if (section === 'members') {
+      const rawMembers = await groups.getMemberList(groupId);
+      const memberIds = rawMembers.map((m) => m.AgentID.toString());
+      const { names } = await this.resolveAvatarNames({ ids: memberIds });
+      return rawMembers.map((m) => {
+        const id = m.AgentID.toString();
+        const resolvedName = names[id] || names[id.toLowerCase()];
+        return {
+          id,
+          ...(resolvedName ? { name: resolvedName } : {}),
+          title: m.Title,
+          onlineStatus: m.OnlineStatus,
+          isOwner: m.IsOwner,
+          powers: m.AgentPowers?.toString(),
+        };
+      });
+    }
     if (section === 'roles')
       return (await groups.getGroupRoles(groupId)).map((r) => ({
         id: r.RoleID.toString(),
@@ -3730,7 +4136,8 @@ class ViewerSession {
           .map((id) => String(id || '').trim())
           .filter((id) => id.length > 0 && id !== ZERO_UUID_STRING),
       ),
-    ).slice(0, MAX_INVENTORY_BATCH_UPDATES);
+    );
+    const requestedByLower = new Map(cleanIds.map((id) => [id.toLowerCase(), id]));
 
     const names = {};
     const isValidResolvedName = (val) => {
@@ -3741,29 +4148,42 @@ class ViewerSession {
       return (
         lower !== 'unknown' &&
         lower !== 'unknown avatar' &&
+        lower !== 'unknown friend' &&
+        lower !== 'resident' &&
         lower !== 'loading...' &&
         lower !== '(loading)' &&
         lower !== 'n/a' &&
+        trimmed !== '—' &&
         trimmed !== ZERO_UUID_STRING
       );
     };
+    const recordResolved = (rawId, rawLabel) => {
+      const idStr = String(rawId || '').trim();
+      const label = stripResidentSurname(rawLabel);
+      if (!idStr || !isValidResolvedName(label)) return;
+      const lower = idStr.toLowerCase();
+      this._avatarNameCache.set(lower, label);
+      const requestedKey = requestedByLower.get(lower) || idStr;
+      names[requestedKey] = label;
+    };
 
-    const selfId = this.identity?.agent_id || this.bot?.agent?.agentID?.toString?.();
+    const selfId =
+      this.identity?.agentId || this.identity?.agent_id || this.bot?.agent?.agentID?.toString?.();
     const selfName =
       this.identity?.display_name ||
       this.identity?.full_name ||
-      (this.identity?.first_name
-        ? `${this.identity.first_name} ${this.identity.last_name || ''}`.trim()
+      (this.identity?.firstName || this.identity?.first_name
+        ? `${this.identity.firstName || this.identity.first_name} ${this.identity.lastName || this.identity.last_name || ''}`.trim()
         : '');
     if (selfId && isValidResolvedName(selfName)) {
-      this._avatarNameCache.set(selfId, selfName);
+      this._avatarNameCache.set(String(selfId).toLowerCase(), stripResidentSurname(selfName));
     }
 
     const unresolved = [];
     for (const id of cleanIds) {
-      const cached = this._avatarNameCache.get(id);
+      const cached = this._avatarNameCache.get(id.toLowerCase()) || this._avatarNameCache.get(id);
       if (isValidResolvedName(cached)) {
-        names[id] = cached;
+        names[id] = stripResidentSurname(cached);
       } else {
         unresolved.push(id);
       }
@@ -3785,14 +4205,13 @@ class ViewerSession {
           agent?.getName?.() ||
           (agent?.firstName ? `${agent.firstName} ${agent.lastName || ''}`.trim() : '');
         if (isValidResolvedName(candidate)) {
-          this._avatarNameCache.set(id, candidate);
-          names[id] = candidate;
+          recordResolved(id, candidate);
           unresolved.splice(i, 1);
         }
       }
     }
 
-    // Try GetDisplayNames capability if available
+    // Try GetDisplayNames capability if available (max 100 UUIDs per request, opaque URL preserved verbatim)
     const caps = region?.caps || bot.caps;
     if (unresolved.length > 0 && caps) {
       try {
@@ -3809,40 +4228,42 @@ class ViewerSession {
         }
 
         if (displayNamesUrl && typeof fetch === 'function') {
-          const sep = String(displayNamesUrl).includes('?') ? '&' : '?';
-          const query = unresolved.map((id) => `ids=${encodeURIComponent(id)}`).join('&');
-          const resp = await Promise.race([
-            fetch(`${displayNamesUrl}${sep}${query}`, {
-              method: 'GET',
-              headers: { Accept: 'application/llsd+xml, application/json' },
-            }),
-            new Promise((_, reject) =>
-              setTimeout(() => reject(new Error('GetDisplayNames timeout')), timeout),
-            ),
-          ]);
-          if (resp && resp.ok) {
-            const text = await resp.text();
-            let parsed = null;
-            try {
-              parsed = LLSD.LLSD.parseXML(text);
-            } catch {
+          const baseUrl = String(displayNamesUrl);
+          const sep = baseUrl.includes('?') ? '&' : '?';
+          for (let i = 0; i < unresolved.length; i += MAX_DISPLAY_NAME_BATCH) {
+            const batch = unresolved.slice(i, i + MAX_DISPLAY_NAME_BATCH);
+            const query = batch.map((id) => `ids=${encodeURIComponent(id)}`).join('&');
+            const resp = await Promise.race([
+              fetch(`${baseUrl}${sep}${query}`, {
+                method: 'GET',
+                headers: { Accept: 'application/llsd+xml, application/json' },
+              }),
+              new Promise((_, reject) =>
+                setTimeout(() => reject(new Error('GetDisplayNames timeout')), timeout),
+              ),
+            ]);
+            if (resp && resp.ok) {
+              const text = await resp.text();
+              let parsed = null;
               try {
-                parsed = JSON.parse(text);
+                parsed = LLSD.LLSD.parseXML(text);
               } catch {
-                parsed = null;
+                try {
+                  parsed = JSON.parse(text);
+                } catch {
+                  parsed = null;
+                }
               }
-            }
-            const agents = Array.isArray(parsed?.agents) ? parsed.agents : [];
-            for (const entry of agents) {
-              const id = String(entry?.id || '');
-              const fullLegacy =
-                entry?.legacy_first_name && entry?.legacy_last_name
-                  ? `${entry.legacy_first_name} ${entry.legacy_last_name}`.trim()
+              const agents = Array.isArray(parsed?.agents) ? parsed.agents : [];
+              for (const entry of agents) {
+                const id = String(entry?.id || '');
+                const fullLegacy = entry?.legacy_first_name
+                  ? entry?.legacy_last_name && entry.legacy_last_name !== 'Resident'
+                    ? `${entry.legacy_first_name} ${entry.legacy_last_name}`.trim()
+                    : String(entry.legacy_first_name).trim()
                   : '';
-              const label = entry?.display_name || fullLegacy || entry?.username || '';
-              if (id && isValidResolvedName(label)) {
-                this._avatarNameCache.set(id, label);
-                names[id] = label;
+                const label = entry?.display_name || fullLegacy || entry?.username || '';
+                recordResolved(id, label);
               }
             }
           }
@@ -3854,27 +4275,64 @@ class ViewerSession {
 
     const remaining = unresolved.filter((id) => !names[id]);
     if (remaining.length > 0 && typeof bot.clientCommands?.grid?.avatarKey2Name === 'function') {
-      try {
-        const uuidObjs = remaining.map((id) => toSafeUuid(id));
-        const result = await Promise.race([
-          bot.clientCommands.grid.avatarKey2Name(uuidObjs.length === 1 ? uuidObjs[0] : uuidObjs),
-          new Promise((_, reject) =>
-            setTimeout(() => reject(new Error('avatarKey2Name timeout')), timeout),
-          ),
-        ]);
-        const list = Array.isArray(result) ? result : result ? [result] : [];
-        for (const avatar of list) {
-          const id = avatar?.getKey?.()?.toString?.() || avatar?.key?.toString?.() || '';
-          const label =
-            avatar?.getName?.() ||
-            (avatar?.firstName ? `${avatar.firstName} ${avatar.lastName || ''}`.trim() : '');
-          if (id && isValidResolvedName(label)) {
-            this._avatarNameCache.set(id, label);
-            names[id] = label;
+      const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      const toLookupKey = (id) => {
+        if (UUID_RE.test(id)) {
+          try {
+            return new UUID(id);
+          } catch {
+            return { toString: () => id };
           }
         }
-      } catch {
-        // Unresolvable identities intentionally omitted so UI displays "―"
+        return { toString: () => id };
+      };
+      const extractLabel = (avatar) => {
+        if (!avatar) return '';
+        const direct = avatar.getName?.();
+        if (direct) return direct;
+        const first = avatar.getFirstName?.() ?? avatar.firstName ?? '';
+        const last = avatar.getLastName?.() ?? avatar.lastName ?? '';
+        return `${first} ${last}`.trim();
+      };
+      const BATCH = 50;
+      for (let i = 0; i < remaining.length; i += BATCH) {
+        const batchIds = remaining.slice(i, i + BATCH);
+        const batchKeys = batchIds.map(toLookupKey);
+        try {
+          const result = await Promise.race([
+            bot.clientCommands.grid.avatarKey2Name(
+              batchKeys.length === 1 ? batchKeys[0] : batchKeys,
+            ),
+            new Promise((_, reject) =>
+              setTimeout(() => reject(new Error('avatarKey2Name timeout')), timeout),
+            ),
+          ]);
+          const list = Array.isArray(result) ? result : result ? [result] : [];
+          for (const avatar of list) {
+            const id = avatar?.getKey?.()?.toString?.() || avatar?.key?.toString?.() || '';
+            recordResolved(id, extractLabel(avatar));
+          }
+        } catch {
+          // One unknown key can fail the whole batch; retry individually so valid keys still resolve.
+          const singles = await Promise.allSettled(
+            batchKeys.map((key) =>
+              Promise.race([
+                bot.clientCommands.grid.avatarKey2Name(key),
+                new Promise((_, reject) =>
+                  setTimeout(() => reject(new Error('avatarKey2Name timeout')), timeout),
+                ),
+              ]),
+            ),
+          );
+          singles.forEach((single, index) => {
+            if (single.status === 'fulfilled' && single.value) {
+              const avatar = single.value;
+              const id =
+                avatar?.getKey?.()?.toString?.() || avatar?.key?.toString?.() || batchIds[index];
+              recordResolved(id, extractLabel(avatar));
+            }
+          });
+        }
       }
     }
 
@@ -5220,18 +5678,28 @@ class ViewerSession {
           ? FilterResponse.Finish
           : FilterResponse.NoMatch;
       });
+      const validReplies = (reply.QueryReplies || []).filter(
+        (p) => p.AgentID && !p.AgentID.isZero(),
+      );
+      const peopleIds = validReplies.map((p) => p.AgentID.toString());
+      const { names: resolvedPeopleNames } = peopleIds.length
+        ? await this.resolveAvatarNames({ ids: peopleIds })
+        : { names: {} };
       const results = [];
-      for (const p of reply.QueryReplies || []) {
-        if (!p.AgentID || p.AgentID.isZero()) continue;
+      for (const p of validReplies) {
+        const id = p.AgentID.toString();
         const firstName = Utils.BufferToStringSimple(p.FirstName || '');
         const lastName = Utils.BufferToStringSimple(p.LastName || '');
         const group = Utils.BufferToStringSimple(p.Group || '');
         const username =
-          lastName && lastName !== 'Resident' ? `${firstName} ${lastName}` : firstName;
-        const displayName = `${firstName} ${lastName}`.trim();
+          lastName && lastName !== 'Resident'
+            ? `${firstName} ${lastName}`.trim()
+            : firstName.trim();
+        const displayName =
+          resolvedPeopleNames[id] || resolvedPeopleNames[id.toLowerCase()] || username || '—';
         results.push({
-          id: p.AgentID.toString(),
-          name: displayName || username,
+          id,
+          name: displayName,
           displayName,
           username,
           firstName,
