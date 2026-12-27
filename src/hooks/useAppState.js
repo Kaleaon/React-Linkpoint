@@ -222,6 +222,8 @@ export function useAppState() {
     Settings: false,
     AO: false,
     Notecard: false,
+    ScriptEditor: false,
+    ScriptDebug: false,
     ItemPropertiesFloater: false,
     CreateLandmark: Boolean(
       savedFloaterState.open?.CreateLandmark && savedFloaterState.min?.CreateLandmark,
@@ -230,6 +232,9 @@ export function useAppState() {
   const [notecardItem, setNotecardItem] = useState(null);
   const [notecardReadOnly, setNotecardReadOnly] = useState(false);
   const [notecardDrafts, setNotecardDrafts] = useState({});
+  const [scriptItem, setScriptItem] = useState(null);
+  const [scriptReadOnly, setScriptReadOnly] = useState(false);
+  const [scriptDrafts, setScriptDrafts] = useState({});
   const [itemPropertiesWindows, setItemPropertiesWindows] = useState(
     /** @type {Record<string, { windowId: string; itemIds: string[]; fallbackItems?: Record<string, any>; title?: string }>} */ ({}),
   );
@@ -1325,6 +1330,49 @@ export function useAppState() {
 
   const notecardReset = useCallback(() => flReset('Notecard'), [flReset]);
 
+  // ---- script editor & debug floater actions -----------------------------
+  const openScript = useCallback(
+    (item, options = {}) => {
+      const normalized = item
+        ? {
+            ...item,
+            taskId: options.taskId ?? item.taskId ?? null,
+          }
+        : null;
+      setScriptItem(normalized);
+      setScriptReadOnly(Boolean(options.readOnly));
+      if (options.source !== undefined && normalized?.id) {
+        setScriptDrafts((prev) => ({ ...prev, [normalized.id]: options.source }));
+      }
+      flFocus('ScriptEditor');
+    },
+    [flFocus],
+  );
+
+  const closeScript = useCallback(() => {
+    flClose('ScriptEditor');
+  }, [flClose]);
+
+  const setScriptDraft = useCallback((itemId, source) => {
+    if (!itemId) return;
+    setScriptDrafts((prev) => {
+      if (source === undefined) {
+        const next = { ...prev };
+        delete next[itemId];
+        return next;
+      }
+      return { ...prev, [itemId]: source };
+    });
+  }, []);
+
+  const openScriptDebug = useCallback(() => {
+    flFocus('ScriptDebug');
+  }, [flFocus]);
+
+  const closeScriptDebug = useCallback(() => {
+    flClose('ScriptDebug');
+  }, [flClose]);
+
   // ---- item properties floater actions (single & multi-instance) ----------
   const openItemProperties = useCallback(
     (itemsInput, options = {}) => {
@@ -1761,6 +1809,9 @@ export function useAppState() {
       notecardItem,
       notecardReadOnly,
       notecardDrafts,
+      scriptItem,
+      scriptReadOnly,
+      scriptDrafts,
       itemPropertiesWindows,
     },
     actions: {
@@ -1774,6 +1825,11 @@ export function useAppState() {
       notecardClose,
       notecardFocus,
       notecardReset,
+      openScript,
+      closeScript,
+      setScriptDraft,
+      openScriptDebug,
+      closeScriptDebug,
       openItemProperties,
       closeItemProperties,
       setItemPropertiesSelection,

@@ -614,6 +614,16 @@ export class ChatManager extends Utils.EventEmitter {
       msgText.includes('Script run-time error') ||
       msgText.includes('Stack-Heap Collision'),
     );
+    if (isScriptError && msgText) {
+      this.emit('script_debug', {
+        objectId: senderId ? String(senderId) : senderName,
+        objectName: senderName,
+        ownerName: String(data.ownerName || data.OwnerName || ''),
+        channel: Number.isFinite(Number(data.channel)) ? Number(data.channel) : 0x7fffffff,
+        message: msgText,
+        timestamp: Number.isFinite(Number(data.timestamp)) ? Number(data.timestamp) : Date.now(),
+      });
+    }
     const isObject = Boolean(
       data.sourceType === 2 ||
       data.sourceType === 'object' ||
