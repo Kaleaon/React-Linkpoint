@@ -10,8 +10,8 @@ data class Grid(val key: String, val label: String, val loginUrl: String) {
     companion object {
         val AGNI = Grid("agni", "Second Life (Main Grid - Agni)", "https://login.agni.lindenlab.com/cgi-bin/login.cgi")
         val ADITI = Grid("aditi", "Second Life Beta (Aditi)", "https://login.aditi.lindenlab.com/cgi-bin/login.cgi")
-        val OSGRID = Grid("osgrid", "OSgrid (OpenSim)", "http://login.osgrid.org/")
-        val KITELY = Grid("kitely", "Kitely (OpenSim)", "http://login.kitely.com/")
+        val OSGRID = Grid("osgrid", "OSgrid (OpenSim)", "https://login.osgrid.org/")
+        val KITELY = Grid("kitely", "Kitely (OpenSim)", "https://grid.kitely.com:8002/")
         /** A fake grid for development: run `./gradlew :mockgrid:run --args=10.0.2.2` and point an emulator at it. */
         val MOCK = Grid("mock", "Mock grid (development)", "http://10.0.2.2:9000/login")
         val ALL = listOf(AGNI, ADITI, OSGRID, KITELY)
@@ -158,9 +158,29 @@ object LoginClient {
         )
     }
 
+    private val LOOPBACK_HOSTS = setOf("localhost", "127.0.0.1", "::1", "[::1]", "10.0.2.2")
+
+    /**
+     * Enforce HTTPS for public login endpoints so credentials are never transmitted in cleartext.
+     * Loopback hosts are permitted solely for local debug/unit-test mock grids.
+     */
+    fun validateLoginUrl(rawUrl: String): String {
+        val parsed = try {
+            java.net.URL(rawUrl)
+        } catch (e: Exception) {
+            throw IllegalArgumentException("The login address is not valid", e)
+        }
+        require(parsed.userInfo.isNullOrEmpty()) { "The login address must not include embedded credentials" }
+        val scheme = parsed.protocol.lowercase()
+        val host = parsed.host.lowercase()
+        if (scheme == "https") return parsed.toString()
+        if (scheme == "http" && host in LOOPBACK_HOSTS) return parsed.toString()
+        throw IllegalArgumentException("Public login addresses must use https://")
+    }
+
     /** Log in. Throws [LoginFailure] when the grid refuses, or another exception for transport problems. */
     suspend fun login(http: Http, req: LoginRequest): LoginResult {
-        var url = req.grid.loginUrl
+        var url = validateLoginUrl(req.grid.loginUrl)
         var params = buildParams(req)
         repeat(4) {
             val body = XmlRpc.methodCall("login_to_simulator", params).toByteArray(Charsets.UTF_8)
@@ -178,7 +198,7 @@ object LoginClient {
                 "indeterminate" -> {
                     // The grid redirects the login to another service, with extra options to request.
                     val next = map["next_url"]?.toString() ?: throw describeFailure(map)
-                    url = next
+                    url = validateLoginUrl(next)
                     val extra = (map["next_options"] as? List<*>)?.mapNotNull { it?.toString() }.orEmpty()
                     params = params + ("options" to extra.ifEmpty { OPTIONS })
                 }

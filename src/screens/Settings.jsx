@@ -289,6 +289,22 @@ export default function Settings() {
   const browserRef = useRef(null);
   const backupFileRef = useRef(null);
   const [backupFeedback, setBackupFeedback] = useState(null);
+  const [grantedPermissions, setGrantedPermissions] = useState(
+    () => app.interactions?.grantedPermissions || [],
+  );
+  const [revokingGrants, setRevokingGrants] = useState(false);
+  useEffect(() => {
+    const manager = app.interactions;
+    if (!manager) return;
+    const sync = () => setGrantedPermissions([...(manager.grantedPermissions || [])]);
+    manager.on('script_permissions_changed', sync);
+    manager.on('interactions_changed', sync);
+    sync();
+    return () => {
+      manager.off('script_permissions_changed', sync);
+      manager.off('interactions_changed', sync);
+    };
+  }, []);
   const [compact, setCompact] = useState(false);
   useEffect(() => {
     const element = browserRef.current;
@@ -1001,16 +1017,91 @@ export default function Settings() {
           <div style={{ marginTop: '8px' }}>
             <strong>Scripted object permissions</strong>
             <p style={{ margin: '2px 0 10px', opacity: 0.8, fontSize: '12px' }}>
-              Manage object animation, attachment, and control grants.
+              Manage object animation, attachment, debit, and control grants.
             </p>
             <div className="inline-tool" style={{ gap: '8px' }}>
               <button type="button" onClick={() => actions.setScreen('Notices')}>
                 Review incoming requests
               </button>
-              <button type="button" disabled title="Simulator grant revocation is not implemented">
-                Revoke All Grants
+              <button
+                type="button"
+                disabled={revokingGrants || grantedPermissions.length === 0}
+                onClick={async () => {
+                  setRevokingGrants(true);
+                  try {
+                    const count = await app.interactions.revokeAllPermissions();
+                    actions.notify?.(
+                      count > 0
+                        ? `Revoked script permissions for ${count} object(s).`
+                        : 'No active script permissions to revoke.',
+                    );
+                  } catch (err) {
+                    actions.notify?.(err?.message || 'Failed to revoke script permissions.');
+                  } finally {
+                    setRevokingGrants(false);
+                  }
+                }}
+              >
+                {revokingGrants
+                  ? 'Revoking…'
+                  : `Revoke All Grants${grantedPermissions.length ? ` (${grantedPermissions.length})` : ''}`}
               </button>
             </div>
+            {grantedPermissions.length > 0 ? (
+              <ul
+                aria-label="Active scripted object permission grants"
+                style={{
+                  margin: '8px 0 0',
+                  padding: 0,
+                  listStyle: 'none',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '6px',
+                }}
+              >
+                {grantedPermissions.map((grant) => (
+                  <li
+                    key={grant.objectId}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '8px',
+                      padding: '6px 8px',
+                      border: `1px solid ${V.outv}`,
+                      borderRadius: V.rs,
+                      fontSize: '12px',
+                    }}
+                  >
+                    <span>
+                      <strong>{grant.objectName}</strong>
+                      {grant.ownerName ? ` (${grant.ownerName})` : ''}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={revokingGrants}
+                      onClick={async () => {
+                        setRevokingGrants(true);
+                        try {
+                          await app.interactions.revokePermissions(grant.objectId);
+                          actions.notify?.(`Revoked permissions for ${grant.objectName}.`);
+                        } catch (err) {
+                          actions.notify?.(err?.message || 'Failed to revoke permissions.');
+                        } finally {
+                          setRevokingGrants(false);
+                        }
+                      }}
+                    >
+                      Revoke
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p style={{ margin: '6px 0 0', opacity: 0.7, fontSize: '11.5px' }}>
+                No active scripted object permission grants in this session.
+              </p>
+            )}
           </div>
         </section>
 

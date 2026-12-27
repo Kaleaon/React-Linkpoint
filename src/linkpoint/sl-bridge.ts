@@ -1,6 +1,7 @@
 import { Utils } from './utils';
 import { failureFromResponseBody } from './login-failure';
 import { rateLimitedFetch } from './rate-limited-fetch';
+import { XMLRPCClient } from './xmlrpc-client';
 
 const READ_ONLY_CALLS = new Set([
   'fetchAnimation',
@@ -33,6 +34,8 @@ export interface SLBridgeConnectParams {
   start?: string;
   mfaToken?: string;
   mfaHash?: string;
+  mac?: string;
+  id0?: string;
 }
 
 export interface AddObjectParams {
@@ -251,14 +254,20 @@ export class SLBridge extends Utils.EventEmitter {
 
   async connect(params: SLBridgeConnectParams) {
     this.disconnect();
+    const deviceHashes = XMLRPCClient.getDeviceLoginHashes();
+    const connectParams: SLBridgeConnectParams = {
+      ...params,
+      mac: params.mac || deviceHashes.mac,
+      id0: params.id0 || deviceHashes.id0,
+    };
     const native = desktop();
     if (native) {
       // Grid endpoints must be vetted by the main process before it will talk to them.
-      await native.allowLoginEndpoint(params.loginUrl);
+      await native.allowLoginEndpoint(connectParams.loginUrl);
       // Subscribe first: the session streams scene data while the login is still completing.
       this.removeNativeListener = native.onViewerEvent(({ type, data }) => this.emit(type, data));
       try {
-        return this.begin(await native.connectViewer(params));
+        return this.begin(await native.connectViewer(connectParams));
       } catch (error) {
         this.removeNativeListener?.();
         this.removeNativeListener = null;
@@ -269,7 +278,7 @@ export class SLBridge extends Utils.EventEmitter {
     const response = await fetch('/api/sl/connect', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(params),
+      body: JSON.stringify(connectParams),
     });
     if (!response.ok) throw await this.failure(response, 'Second Life connection failed');
     return this.begin(await response.json());
@@ -289,10 +298,11 @@ export class SLBridge extends Utils.EventEmitter {
 
   async autoLogin(start?: string) {
     this.disconnect();
+    const { mac, id0 } = XMLRPCClient.getDeviceLoginHashes();
     const response = await fetch('/api/sl/auto-login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ start }),
+      body: JSON.stringify({ start, mac, id0 }),
     });
     if (!response.ok) throw await this.failure(response, 'Auto-login failed');
     return this.begin(await response.json());
@@ -446,8 +456,63 @@ export class SLBridge extends Utils.EventEmitter {
       changes: Array<{ roleId: string; memberId: string; change: number }>;
     }>('modifyGroupRole', params);
   }
+  updateGroupRole(params: {
+    groupId: string;
+    roleId?: string;
+    name?: string;
+    title?: string;
+    description?: string;
+    powers?: string | number | bigint;
+    updateType?: number | string;
+  }) {
+    return this.call<{
+      success: boolean;
+      groupId: string;
+      roleId: string;
+      name: string;
+      title: string;
+      description: string;
+      powers: string;
+      updateType: number;
+      messageId: string;
+    }>('updateGroupRole', {
+      ...params,
+      ...(typeof params.powers === 'bigint' ? { powers: params.powers.toString() } : {}),
+    });
+  }
+  getCapabilities() {
+    return this.call<Record<string, boolean>>('getCapabilities');
+  }
   respondScriptDialog(params: { id: string; buttonIndex?: number; text?: string }) {
     return this.call<{ answered: boolean }>('respondScriptDialog', params);
+  }
+  answerScriptQuestion(params: { id: string; grant?: boolean; questions?: number }) {
+    return this.call<{
+      answered: boolean;
+      granted: boolean;
+      questions: number;
+      taskId: string;
+      itemId: string;
+    }>('answerScriptQuestion', params);
+  }
+  revokePermissions(params: { objectId: string; permissions?: number }) {
+    return this.call<{ revoked: boolean; objectId: string; permissions: number }>(
+      'revokePermissions',
+      params,
+    );
+  }
+  forceReleaseScriptControls() {
+    return this.call<{ released: boolean }>('forceReleaseScriptControls', {});
+  }
+  confirmLoadURL(params: { id: string }) {
+    return this.call<{ allowed: boolean; url: string }>('confirmLoadURL', params);
+  }
+  acceptScriptTeleport(params: { id: string }) {
+    return this.call<{
+      accepted: boolean;
+      simName: string;
+      simPosition: [number, number, number] | null;
+    }>('acceptScriptTeleport', params);
   }
   acceptLure(params: { id: string }) {
     return this.call<{ accepted: boolean; message: string }>('acceptLure', params);
@@ -694,6 +759,9 @@ export class SLBridge extends Utils.EventEmitter {
   }
   async sendInstantMessage(recipientId: string, message: string) {
     await this.call('sendInstantMessage', { recipientId, message });
+  }
+  async sendIMTypingState(recipientId: string, isTyping: boolean) {
+    await this.call('sendIMTypingState', { recipientId, isTyping });
   }
   async sendGroupMessage(groupId: string, message: string) {
     await this.call('sendGroupMessage', { groupId, message });
@@ -983,6 +1051,60 @@ export class SLBridge extends Utils.EventEmitter {
     text?: string;
   }): Promise<{ success: boolean; itemId: string; newAssetId?: string }> {
     return this.call('saveNotecard', params);
+  }
+  fetchLslSyntax(): Promise<{ available: boolean; regionName?: string | null; syntax: any }> {
+    return this.call('fetchLslSyntax', {});
+  }
+  fetchScript(
+    id: string,
+    itemId?: string,
+    taskId?: string,
+  ): Promise<{
+    id: string;
+    itemId?: string;
+    taskId?: string;
+    source: string;
+    data: string;
+    size: number;
+  }> {
+    return this.call('fetchScript', { id, itemId, taskId });
+  }
+  saveScript(params: {
+    itemId: string;
+    taskId?: string;
+    source: string;
+    target?: 'mono' | 'lsl2' | 'luau';
+    isRunning?: boolean;
+  }): Promise<{
+    success: boolean;
+    compiled: boolean;
+    errors: string[];
+    itemId: string;
+    taskId?: string;
+    newAssetId?: string | null;
+    target: 'mono' | 'lsl2' | 'luau';
+    capability?: string;
+  }> {
+    return this.call('saveScript', params);
+  }
+  getScriptRunning(params: {
+    objectId: string;
+    itemId: string;
+  }): Promise<{ objectId: string; itemId: string; running: boolean | null }> {
+    return this.call('getScriptRunning', params);
+  }
+  setScriptRunning(params: {
+    objectId: string;
+    itemId: string;
+    running: boolean;
+  }): Promise<{ objectId: string; itemId: string; running: boolean }> {
+    return this.call('setScriptRunning', params);
+  }
+  resetScript(params: {
+    objectId: string;
+    itemId: string;
+  }): Promise<{ reset: boolean; objectId: string; itemId: string }> {
+    return this.call('resetScript', params);
   }
   createLandmark(params: CreateLandmarkParams): Promise<CreateLandmarkResult> {
     return this.call<CreateLandmarkResult>('createLandmark', params);

@@ -8,6 +8,7 @@
 
 import { Utils } from '../utils';
 import { LLSD } from '../llsd';
+import { slBridge } from '../sl-bridge';
 import type { CapabilitiesManager } from '../phase2/capabilities';
 import type { GroupsManager } from '../phase2/groups';
 
@@ -290,7 +291,16 @@ export class GroupAdminCapabilityService extends Utils.EventEmitter {
    */
   hasCapability(action: AdminActionType): boolean {
     const candidates = this.getCandidateCapabilityNames(action);
-    return Boolean(this.resolveCapabilityUrl(candidates));
+    return Boolean(this.resolveCapabilityUrl(candidates)) || slBridge.connected;
+  }
+
+  private shouldUseBridge(
+    action: AdminActionType,
+    options: { capabilityUrl?: string } = {},
+  ): boolean {
+    if (options.capabilityUrl) return false;
+    if (!slBridge.connected) return false;
+    return !this.resolveCapabilityUrl(this.getCandidateCapabilityNames(action));
   }
 
   private getCandidateCapabilityNames(action: AdminActionType): string[] {
@@ -515,7 +525,21 @@ export class GroupAdminCapabilityService extends Utils.EventEmitter {
       powers: powersToString(roleData.powers ?? 0n),
     };
 
-    const result = await this.executeCapabilityRequest('create_role', payload, options);
+    const result = this.shouldUseBridge('create_role', options)
+      ? (() => {
+          this.validatePayload('create_role', payload);
+          return slBridge.updateGroupRole({
+            groupId,
+            roleId,
+            name: roleData.name,
+            title: roleData.title || '',
+            description: roleData.description || '',
+            powers: powersToString(roleData.powers ?? 0n),
+            updateType: 4,
+          });
+        })()
+      : this.executeCapabilityRequest('create_role', payload, options);
+    const resolvedResult = await result;
 
     const emittedData = {
       groupId,
@@ -527,12 +551,12 @@ export class GroupAdminCapabilityService extends Utils.EventEmitter {
         description: roleData.description || '',
         powers: powersToString(roleData.powers ?? 0n),
       },
-      response: result,
+      response: resolvedResult,
     };
 
     this.emit('role_created', emittedData);
     this.emit('admin_action_success', { action: 'create_role', ...emittedData });
-    return result;
+    return resolvedResult;
   }
 
   /**
@@ -555,7 +579,24 @@ export class GroupAdminCapabilityService extends Utils.EventEmitter {
     if (roleData.description !== undefined) payload.description = roleData.description;
     if (roleData.powers !== undefined) payload.powers = powersToString(roleData.powers);
 
-    const result = await this.executeCapabilityRequest('update_role', payload, options);
+    const resolvedResult = this.shouldUseBridge('update_role', options)
+      ? await (async () => {
+          this.validatePayload('update_role', payload);
+          const existingRole = this.groupsManager?.getGroupRoles?.(groupId)?.get?.(roleId);
+          return slBridge.updateGroupRole({
+            groupId,
+            roleId,
+            name: roleData.name ?? existingRole?.name ?? '',
+            title: roleData.title ?? existingRole?.title ?? '',
+            description: roleData.description ?? existingRole?.description ?? '',
+            powers:
+              roleData.powers !== undefined
+                ? powersToString(roleData.powers)
+                : powersToString(existingRole?.powers ?? 0n),
+            updateType: 3,
+          });
+        })()
+      : await this.executeCapabilityRequest('update_role', payload, options);
 
     const emittedData = {
       groupId,
@@ -566,12 +607,12 @@ export class GroupAdminCapabilityService extends Utils.EventEmitter {
         ...(roleData.description !== undefined ? { description: roleData.description } : {}),
         ...(roleData.powers !== undefined ? { powers: powersToString(roleData.powers) } : {}),
       },
-      response: result,
+      response: resolvedResult,
     };
 
     this.emit('role_updated', emittedData);
     this.emit('admin_action_success', { action: 'update_role', ...emittedData });
-    return result;
+    return resolvedResult;
   }
 
   /**
@@ -588,17 +629,26 @@ export class GroupAdminCapabilityService extends Utils.EventEmitter {
       role_id: roleId,
     };
 
-    const result = await this.executeCapabilityRequest('delete_role', payload, options);
+    const resolvedResult = this.shouldUseBridge('delete_role', options)
+      ? await (async () => {
+          this.validatePayload('delete_role', payload);
+          return slBridge.updateGroupRole({
+            groupId,
+            roleId,
+            updateType: 5,
+          });
+        })()
+      : await this.executeCapabilityRequest('delete_role', payload, options);
 
     const emittedData = {
       groupId,
       roleId,
-      response: result,
+      response: resolvedResult,
     };
 
     this.emit('role_deleted', emittedData);
     this.emit('admin_action_success', { action: 'delete_role', ...emittedData });
-    return result;
+    return resolvedResult;
   }
 
   /**
@@ -617,18 +667,48 @@ export class GroupAdminCapabilityService extends Utils.EventEmitter {
       role_ids: roleIds,
     };
 
-    const result = await this.executeCapabilityRequest('assign_roles', payload, options);
+    const resolvedResult = this.shouldUseBridge('assign_roles', options)
+      ? await (async () => {
+          this.validatePayload('assign_roles', payload);
+          const existingMember = this.groupsManager?.getGroupMembers?.(groupId)?.get?.(memberId);
+          const previousIds = new Set<string>(
+            Array.isArray(existingMember?.roleIds)
+              ? existingMember.roleIds
+              : Array.isArray((existingMember as any)?.roles)
+                ? (existingMember as any).roles
+                    .map((r: any) => (typeof r === 'string' ? r : r?.id || r?.roleId))
+                    .filter(Boolean)
+                : [],
+          );
+          const nextIds = new Set<string>(roleIds.filter(Boolean));
+          const changes: Array<{ roleId: string; memberId: string; change: number }> = [];
+          for (const id of nextIds) {
+            if (!previousIds.has(id)) {
+              changes.push({ roleId: id, memberId, change: 0 });
+            }
+          }
+          for (const id of previousIds) {
+            if (!nextIds.has(id)) {
+              changes.push({ roleId: id, memberId, change: 1 });
+            }
+          }
+          if (changes.length === 0) {
+            return { success: true, groupId, changes: [] };
+          }
+          return slBridge.modifyGroupRole({ groupId, changes });
+        })()
+      : await this.executeCapabilityRequest('assign_roles', payload, options);
 
     const emittedData = {
       groupId,
       memberId,
       roleIds,
-      response: result,
+      response: resolvedResult,
     };
 
     this.emit('role_assigned', emittedData);
     this.emit('admin_action_success', { action: 'assign_roles', ...emittedData });
-    return result;
+    return resolvedResult;
   }
 
   /**
@@ -646,18 +726,23 @@ export class GroupAdminCapabilityService extends Utils.EventEmitter {
       reason: options.reason || '',
     };
 
-    const result = await this.executeCapabilityRequest('eject_member', payload, options);
+    const resolvedResult = this.shouldUseBridge('eject_member', options)
+      ? await (async () => {
+          this.validatePayload('eject_member', payload);
+          return slBridge.ejectGroupMember({ groupId, memberId });
+        })()
+      : await this.executeCapabilityRequest('eject_member', payload, options);
 
     const emittedData = {
       groupId,
       memberId,
       reason: options.reason || '',
-      response: result,
+      response: resolvedResult,
     };
 
     this.emit('member_ejected', emittedData);
     this.emit('admin_action_success', { action: 'eject_member', ...emittedData });
-    return result;
+    return resolvedResult;
   }
 
   /**
@@ -678,18 +763,32 @@ export class GroupAdminCapabilityService extends Utils.EventEmitter {
       message: message || 'You have been invited to join the group',
     };
 
-    const result = await this.executeCapabilityRequest('invite_member', payload, options);
+    const resolvedResult = this.shouldUseBridge('invite_member', options)
+      ? await (async () => {
+          this.validatePayload('invite_member', payload);
+          const targets = Array.isArray(roleIds) && roleIds.length > 0 ? roleIds : [undefined];
+          let lastRes: any = { success: true, groupId, avatarId: agentId };
+          for (const targetRoleId of targets) {
+            lastRes = await slBridge.inviteGroupMember({
+              groupId,
+              avatarId: agentId,
+              ...(targetRoleId ? { roleId: targetRoleId } : {}),
+            });
+          }
+          return lastRes;
+        })()
+      : await this.executeCapabilityRequest('invite_member', payload, options);
 
     const emittedData = {
       groupId,
       agentId,
       roleIds,
       message,
-      response: result,
+      response: resolvedResult,
     };
 
     this.emit('invitation_sent', emittedData);
     this.emit('admin_action_success', { action: 'invite_member', ...emittedData });
-    return result;
+    return resolvedResult;
   }
 }

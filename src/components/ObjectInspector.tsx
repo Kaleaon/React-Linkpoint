@@ -1,8 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useTheme } from '../context/ThemeContext.jsx';
+import { useApp } from '../context/AppContext.jsx';
 import { app } from '../linkpoint/app';
 import { slBridge } from '../linkpoint/sl-bridge';
 import { canModifyObject as evaluateCanModifyObject } from '../linkpoint/permissions';
+import FocusTrap from './FocusTrap.jsx';
 import Icon from './Icon.jsx';
 import TouchTarget from './TouchTarget';
 import PayDialog from './PayDialog.jsx';
@@ -52,7 +54,11 @@ function eulerDegreesToQuat([degX, degY, degZ]: number[]): number[] {
 
 export const ObjectInspector: React.FC<ObjectInspectorProps> = ({ style, className }) => {
   const { V, t } = useTheme();
+  const appCtx = useApp();
+  const actions = appCtx?.actions;
   const [selection, setSelection] = useState<any>(() => app.world.selectedObject);
+  const [scriptRunningMap, setScriptRunningMap] = useState<Record<string, boolean>>({});
+  const [scriptBusyId, setScriptBusyId] = useState<string | null>(null);
   const [objects, setObjects] = useState<any[]>(() => app.world.objects || []);
   const [nearbyUsers, setNearbyUsers] = useState<any[]>(() => app.world.nearbyUsers || []);
   const [gizmoMode, setGizmoMode] = useState<'translate' | 'rotate' | 'scale'>(
@@ -145,6 +151,12 @@ export const ObjectInspector: React.FC<ObjectInspectorProps> = ({ style, classNa
     app.objectEditPipeline.on('discarded', handlePipelineChange);
     app.objectEditPipeline.on('session_cancelled', handlePipelineChange);
 
+    const handleScriptReply = (reply: any) => {
+      if (!active || !reply?.itemId) return;
+      setScriptRunningMap((prev) => ({ ...prev, [reply.itemId]: Boolean(reply.running) }));
+    };
+    app.protocol?.on?.('script_running_reply', handleScriptReply);
+
     if (app.world.selectedObject?.id) {
       handleSelection(app.world.selectedObject);
     }
@@ -162,6 +174,7 @@ export const ObjectInspector: React.FC<ObjectInspectorProps> = ({ style, classNa
       app.objectEditPipeline.off('committed', handlePipelineChange);
       app.objectEditPipeline.off('discarded', handlePipelineChange);
       app.objectEditPipeline.off('session_cancelled', handlePipelineChange);
+      app.protocol?.off?.('script_running_reply', handleScriptReply);
     };
   }, [selection?.id]);
 
@@ -194,7 +207,7 @@ export const ObjectInspector: React.FC<ObjectInspectorProps> = ({ style, classNa
           app.objectEditPipeline.redo();
         }
       } else if (e.key === 'Escape') {
-        if (e.defaultPrevented) return;
+        if (confirmDialog.open || e.defaultPrevented) return;
         if (app.objectEditPipeline.isDirty) {
           e.preventDefault();
           setConfirmDialog({
@@ -209,7 +222,7 @@ export const ObjectInspector: React.FC<ObjectInspectorProps> = ({ style, classNa
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [confirmDialog.open]);
 
   const handleSelectObject = (obj: any) => {
     app.world.selectedObject = obj;
@@ -272,9 +285,9 @@ export const ObjectInspector: React.FC<ObjectInspectorProps> = ({ style, classNa
     if (next) next();
   };
 
-  const handleConfirmCancel = () => {
+  const handleConfirmCancel = useCallback(() => {
     setConfirmDialog({ open: false, nextAction: null });
-  };
+  }, []);
 
   const handleApply = async () => {
     try {
@@ -993,14 +1006,156 @@ export const ObjectInspector: React.FC<ObjectInspectorProps> = ({ style, classNa
             <span style={{ color: V.ink }}>{selection.physics || 'Convex Hull'}</span>
           </div>
         </div>
+
+        {/* Task Inventory Scripts */}
+        {(() => {
+          const rawContents = Array.isArray(selection.scripts)
+            ? selection.scripts
+            : Array.isArray(selection.inventory)
+              ? selection.inventory
+              : [];
+          const taskScripts = rawContents.filter(
+            (entry: any) =>
+              entry &&
+              (Number(entry.assetType) === 10 ||
+                String(entry.type || '').toLowerCase() === 'script'),
+          );
+          if (taskScripts.length === 0) return null;
+          const taskId = selection.id || selection.uuid || '';
+          return (
+            <div style={{ marginTop: '10px', borderTop: `1px solid ${V.outv}`, paddingTop: '8px' }}>
+              <div
+                style={{
+                  fontWeight: 700,
+                  fontSize: '10px',
+                  color: V.ink2,
+                  letterSpacing: '0.08em',
+                  marginBottom: '6px',
+                  textTransform: 'uppercase',
+                }}
+              >
+                Task Scripts ({taskScripts.length})
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                {taskScripts.map((script: any) => {
+                  const sid = script.id || script.itemId || script.assetId || '';
+                  const isRunning =
+                    scriptRunningMap[sid] !== undefined
+                      ? scriptRunningMap[sid]
+                      : script.running !== false;
+                  const busy = scriptBusyId === sid;
+                  return (
+                    <div
+                      key={sid || script.name}
+                      onDoubleClick={() => actions?.openScript?.(script, { taskId })}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        padding: '5px 6px',
+                        borderRadius: V.rs,
+                        border: `1px solid ${V.outv}`,
+                        background: V.bg,
+                        fontSize: '10.5px',
+                      }}
+                    >
+                      <Icon name="code" size={12} style={{ color: V.pri, flex: 'none' }} />
+                      <span
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                          color: V.ink,
+                        }}
+                      >
+                        {script.name || 'Unnamed script'}
+                      </span>
+                      <label
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '3px',
+                          fontSize: '10px',
+                          color: V.ink2,
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          aria-label={`Running ${script.name || 'script'}`}
+                          checked={isRunning}
+                          disabled={busy || !taskId || !sid}
+                          onChange={async (e) => {
+                            const nextVal = e.target.checked;
+                            setScriptBusyId(sid);
+                            try {
+                              await app.protocol?.setScriptRunning?.({
+                                objectId: taskId,
+                                itemId: sid,
+                                running: nextVal,
+                              });
+                              setScriptRunningMap((prev) => ({ ...prev, [sid]: nextVal }));
+                            } finally {
+                              setScriptBusyId(null);
+                            }
+                          }}
+                        />
+                        <span>Run</span>
+                      </label>
+                      <button
+                        type="button"
+                        disabled={busy || !taskId || !sid}
+                        onClick={async () => {
+                          setScriptBusyId(sid);
+                          try {
+                            await app.protocol?.resetScript?.({ objectId: taskId, itemId: sid });
+                          } finally {
+                            setScriptBusyId(null);
+                          }
+                        }}
+                        style={{
+                          background: 'transparent',
+                          color: V.ink2,
+                          border: `1px solid ${V.outv}`,
+                          borderRadius: V.rs,
+                          padding: '2px 6px',
+                          fontSize: '9.5px',
+                          cursor: busy ? 'default' : 'pointer',
+                        }}
+                      >
+                        Reset
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => actions?.openScript?.(script, { taskId })}
+                        style={{
+                          background: V.pri,
+                          color: V.onpri || V.bg,
+                          border: 0,
+                          borderRadius: V.rs,
+                          padding: '2px 6px',
+                          fontSize: '9.5px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        Open
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })()}
       </CollapsibleSystemDetails>
 
       {/* Confirmation Dialog when Closing or Deselecting with Unsaved Changes */}
       {confirmDialog.open && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="confirm-dialog-title"
+        <FocusTrap
+          active={confirmDialog.open}
+          onEscape={handleConfirmCancel}
           style={{
             position: 'absolute',
             inset: 0,
@@ -1014,6 +1169,9 @@ export const ObjectInspector: React.FC<ObjectInspectorProps> = ({ style, classNa
           }}
         >
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="confirm-dialog-title"
             style={{
               background: V.bg,
               border: `1px solid ${V.pri}`,
@@ -1096,7 +1254,7 @@ export const ObjectInspector: React.FC<ObjectInspectorProps> = ({ style, classNa
               </button>
             </div>
           </div>
-        </div>
+        </FocusTrap>
       )}
 
       <PayDialog
