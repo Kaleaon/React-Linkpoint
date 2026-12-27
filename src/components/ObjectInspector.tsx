@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useTheme } from '../context/ThemeContext.jsx';
 import { app } from '../linkpoint/app';
+import FocusTrap from './FocusTrap.jsx';
 import Icon from './Icon.jsx';
 import TouchTarget from './TouchTarget';
 import PayDialog from './PayDialog.jsx';
@@ -184,7 +185,7 @@ export const ObjectInspector: React.FC<ObjectInspectorProps> = ({ style, classNa
           app.objectEditPipeline.redo();
         }
       } else if (e.key === 'Escape') {
-        if (e.defaultPrevented) return;
+        if (confirmDialog.open || e.defaultPrevented) return;
         if (app.objectEditPipeline.isDirty) {
           e.preventDefault();
           setConfirmDialog({
@@ -199,7 +200,7 @@ export const ObjectInspector: React.FC<ObjectInspectorProps> = ({ style, classNa
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [confirmDialog.open]);
 
   const handleSelectObject = (obj: any) => {
     app.world.selectedObject = obj;
@@ -258,9 +259,9 @@ export const ObjectInspector: React.FC<ObjectInspectorProps> = ({ style, classNa
     if (next) next();
   };
 
-  const handleConfirmCancel = () => {
+  const handleConfirmCancel = useCallback(() => {
     setConfirmDialog({ open: false, nextAction: null });
-  };
+  }, []);
 
   const handleApply = async () => {
     try {
@@ -966,10 +967,9 @@ export const ObjectInspector: React.FC<ObjectInspectorProps> = ({ style, classNa
 
       {/* Confirmation Dialog when Closing or Deselecting with Unsaved Changes */}
       {confirmDialog.open && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="confirm-dialog-title"
+        <FocusTrap
+          active={confirmDialog.open}
+          onEscape={handleConfirmCancel}
           style={{
             position: 'absolute',
             inset: 0,
@@ -983,6 +983,9 @@ export const ObjectInspector: React.FC<ObjectInspectorProps> = ({ style, classNa
           }}
         >
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="confirm-dialog-title"
             style={{
               background: V.bg,
               border: `1px solid ${V.pri}`,
@@ -1065,7 +1068,7 @@ export const ObjectInspector: React.FC<ObjectInspectorProps> = ({ style, classNa
               </button>
             </div>
           </div>
-        </div>
+        </FocusTrap>
       )}
 
       <PayDialog
