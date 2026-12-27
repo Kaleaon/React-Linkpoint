@@ -46,11 +46,12 @@ export interface MoneyTransferParams {
   aggregatePermInventory?: number;
   transactionFlags?: number;
   description?: string;
+  sequenceNumber?: number;
 }
 
 /**
- * Serializes a MoneyTransferRequest packet for L$ transfer over UDP (Message ID: 0xFFFF0137, Low 311)
- * following the exact Second Life message_template.msg layout.
+ * Serializes a MoneyTransferRequest UDP packet (Low 311 = 0xFFFF0137) with a canonical 6-byte
+ * Second Life UDP packet header followed by AgentData and MoneyData blocks.
  */
 export function serializeMoneyTransferRequest(params: MoneyTransferParams): Uint8Array {
   if (!params.agentId || !params.destinationId) {
@@ -74,52 +75,57 @@ export function serializeMoneyTransferRequest(params: MoneyTransferParams): Uint
   const sourceIdBytes = parseUuid(params.sourceId || params.agentId);
   const destIdBytes = parseUuid(params.destinationId);
 
-  const descStr = params.description || '';
-  const descBytes = new TextEncoder().encode(descStr);
-  const descLen = Math.min(descBytes.length, 255);
+  const descStr = String(params.description || '').replace(/\0/g, '');
+  const rawDescBytes = new TextEncoder().encode(descStr);
+  const descPayloadLen = Math.min(rawDescBytes.length, 254);
+  const descLen = descPayloadLen + 1; // NUL-terminated Var1
 
-  // 4 (header) + 32 (AgentData) + 32 (SourceID+DestID) + 1 (Flags) + 4 (Amount) + 1 (AggregatePermNextOwner) + 1 (AggregatePermInventory) + 4 (TransactionType) + 1 (DescLen) + descLen = 80 + descLen
-  const totalSize = 4 + 75 + 1 + descLen;
+  // 6 (UDP header) + 4 (opcode 0xFFFF0137) + 32 (AgentData) +
+  // 16 (SourceID) + 16 (DestID) + 1 (Flags) + 4 (Amount) +
+  // 1 (AggregatePermNextOwner) + 1 (AggregatePermInventory) +
+  // 4 (TransactionType) + 1 (Desc len) + descLen (NUL-terminated)
+  const totalSize = 6 + 4 + 32 + 16 + 16 + 1 + 4 + 1 + 1 + 4 + 1 + descLen;
   const buffer = new Uint8Array(totalSize);
   const view = new DataView(buffer.buffer);
 
-  // Low frequency Message ID 311 (0xFFFF0137) - MoneyTransferRequest
-  view.setUint32(0, 0xffff0137, false);
+  // 6-byte UDP packet header: Flags (0x40 Reliable), Sequence (U32 BE), ExtraHeaderLen (0)
+  buffer[0] = 0x40;
+  view.setUint32(1, (params.sequenceNumber ?? 0) >>> 0, false);
+  buffer[5] = 0x00;
 
-  let offset = 4;
+  // Low frequency Message ID 311 (0xFFFF0137)
+  view.setUint32(6, 0xffff0137, false);
+
+  let offset = 10;
   // AgentData
   buffer.set(agentIdBytes, offset);
   offset += 16;
   buffer.set(sessionIdBytes, offset);
   offset += 16;
 
-  // MoneyData (message_template.msg order)
+  // MoneyData: SourceID, DestID, Flags (U8), Amount (S32), AggregatePermNextOwner (U8),
+  // AggregatePermInventory (U8), TransactionType (S32), Description (Var1 NUL-terminated)
   buffer.set(sourceIdBytes, offset);
   offset += 16;
   buffer.set(destIdBytes, offset);
   offset += 16;
 
-  view.setUint8(offset, (params.transactionFlags ?? 0) & 0xff);
-  offset += 1;
+  view.setUint8(offset++, (params.transactionFlags ?? 0) & 0xff);
 
   const amount = Math.floor(params.amount || 0);
   view.setInt32(offset, amount, true);
   offset += 4;
 
-  view.setUint8(offset, (params.aggregatePermNextOwner ?? 0) & 0xff);
-  offset += 1;
-
-  view.setUint8(offset, (params.aggregatePermInventory ?? 0) & 0xff);
-  offset += 1;
+  view.setUint8(offset++, (params.aggregatePermNextOwner ?? 0) & 0xff);
+  view.setUint8(offset++, (params.aggregatePermInventory ?? 0) & 0xff);
 
   const transType = params.transactionType ?? 5001; // 5001 = TRANS_OBJECT_PAY
   view.setInt32(offset, transType, true);
   offset += 4;
 
-  view.setUint8(offset, descLen);
-  offset += 1;
-
-  buffer.set(descBytes.subarray(0, descLen), offset);
+  view.setUint8(offset++, descLen);
+  buffer.set(rawDescBytes.subarray(0, descPayloadLen), offset);
+  buffer[offset + descPayloadLen] = 0;
 
   return buffer;
 }
