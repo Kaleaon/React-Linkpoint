@@ -177,6 +177,7 @@ export const MessageIDs = {
   IMPROVED_INSTANT_MESSAGE: lowFrequencyId(254),
   /** Legacy Linkpoint alias for ImprovedInstantMessage (Low 254 = 0xFFFF00FE). */
   IMPROVED_IM: lowFrequencyId(254),
+  RETRIEVE_INSTANT_MESSAGES: lowFrequencyId(255),
   DE_REZ_OBJECT: lowFrequencyId(291),
   ACCEPT_FRIENDSHIP: lowFrequencyId(297),
   DECLINE_FRIENDSHIP: lowFrequencyId(298),
@@ -827,6 +828,15 @@ const RAW_MESSAGE_TEMPLATE_ENTRIES: readonly RawMessageTemplateEntry[] = [
     messageNumber: 254,
     trust: 'NotTrusted',
     encoding: 'Zerocoded',
+    flags: [],
+  },
+  {
+    name: 'RetrieveInstantMessages',
+    wireId: MessageIDs.RETRIEVE_INSTANT_MESSAGES,
+    frequency: 'Low',
+    messageNumber: 255,
+    trust: 'NotTrusted',
+    encoding: 'Unencoded',
     flags: [],
   },
   {

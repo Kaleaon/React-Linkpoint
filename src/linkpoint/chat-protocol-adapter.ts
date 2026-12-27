@@ -171,17 +171,6 @@ export class ChatProtocolAdapter extends Utils.EventEmitter {
           type: 'im_typing',
         });
         return true;
-      } else if (typeof this.protocol?.sendInstantMessage === 'function') {
-        if (this.protocol.sendInstantMessage.length >= 3) {
-          await this.protocol.sendInstantMessage(recipientId, '', dialog);
-        } else {
-          try {
-            await this.protocol.sendInstantMessage(recipientId, '');
-          } catch {
-            await this.protocol.sendInstantMessage({ recipientId, message: '', dialog });
-          }
-        }
-        return true;
       }
     } catch (error) {
       console.warn(

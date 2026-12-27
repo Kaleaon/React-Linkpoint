@@ -664,6 +664,8 @@ export class ChatManager extends Utils.EventEmitter {
       }
     }
 
+    const offlineFlag = Number(data.offline) > 0 || data.offline === true ? 1 : 0;
+
     const messageData = {
       id: data.id || Utils.generateUUID(),
       sender: rlvName,
@@ -674,6 +676,7 @@ export class ChatManager extends Utils.EventEmitter {
       text: rlvText,
       timestamp: data.timestamp || Date.now(),
       type: isGroup ? 'group' : isIM ? 'im' : data.chatType || data.type || 'local',
+      offline: offlineFlag,
       isObject,
       isScriptError,
       sourceType: isObject ? 2 : data.sourceType || 1,
@@ -684,8 +687,8 @@ export class ChatManager extends Utils.EventEmitter {
     this.addMessage(messageData);
     this.emit('message_received', messageData);
 
-    // Auto-reply logic for incoming IMs
-    if (isIM && this.autoReplyEnabled && this.awayMessage && senderId) {
+    // Auto-reply logic for incoming live IMs (never auto-reply to stored offline IM deliveries)
+    if (isIM && !offlineFlag && this.autoReplyEnabled && this.awayMessage && senderId) {
       const myId = this.auth?.user?.id;
       // Do not reply to messages sent by our own avatar
       if (!myId || senderId !== myId) {
