@@ -1,91 +1,74 @@
 package app.linkpoint.core.inventory
 
 class InventoryRepository(
-    private val aisClient: AisOperations?,
-    private val udpDataSource: UdpInventoryDataSource
+    private val aisClientProvider: () -> AisOperations?,
+    private val udpDataSource: UdpInventoryDataSource,
 ) {
-    suspend fun copyCategory(folderId: String, targetFolderId: String): String {
-        if (aisClient == null) {
-            return udpDataSource.copyFolder(folderId, targetFolderId)
-        }
+    constructor(
+        aisClient: AisOperations?,
+        udpDataSource: UdpInventoryDataSource,
+    ) : this({ aisClient }, udpDataSource)
+
+    private inline fun <T> fallbackOnUnavailable(
+        aisBlock: (AisOperations) -> T,
+        udpBlock: () -> T,
+    ): T {
+        val ais = aisClientProvider() ?: return udpBlock()
         return try {
-            aisClient.copyCategory(folderId, targetFolderId)
+            aisBlock(ais)
         } catch (e: AisCapabilityUnavailableException) {
-            udpDataSource.copyFolder(folderId, targetFolderId)
+            udpBlock()
         } catch (e: AisHttpException) {
             if (e.statusCode == 405 || e.statusCode == 501) {
-                udpDataSource.copyFolder(folderId, targetFolderId)
+                udpBlock()
             } else {
                 throw e
             }
         }
     }
 
-    suspend fun moveCategory(folderId: String, targetFolderId: String): String {
-        if (aisClient == null) {
-            return udpDataSource.moveFolder(folderId, targetFolderId)
-        }
-        return try {
-            aisClient.moveCategory(folderId, targetFolderId)
-        } catch (e: AisCapabilityUnavailableException) {
-            udpDataSource.moveFolder(folderId, targetFolderId)
-        } catch (e: AisHttpException) {
-            if (e.statusCode == 405 || e.statusCode == 501) {
-                udpDataSource.moveFolder(folderId, targetFolderId)
-            } else {
-                throw e
-            }
-        }
+    suspend fun copyCategory(folderId: String, targetFolderId: String): String =
+        fallbackOnUnavailable(
+            aisBlock = { it.copyCategory(folderId, targetFolderId) },
+            udpBlock = { udpDataSource.copyFolder(folderId, targetFolderId) },
+        )
+
+    suspend fun moveCategory(folderId: String, targetFolderId: String): String =
+        fallbackOnUnavailable(
+            aisBlock = { it.moveCategory(folderId, targetFolderId) },
+            udpBlock = { udpDataSource.moveFolder(folderId, targetFolderId) },
+        )
+
+    suspend fun moveItem(itemId: String, targetFolderId: String, newName: String = ""): String =
+        udpDataSource.moveItem(itemId, targetFolderId, newName)
+
+    suspend fun createFolder(parentId: String, name: String, folderType: Int = -1): String =
+        fallbackOnUnavailable(
+            aisBlock = { it.createFolder(parentId, name, folderType) },
+            udpBlock = { udpDataSource.createFolder(parentId, name, folderType) },
+        )
+
+    suspend fun patchCategory(folderId: String, updates: Map<String, Any?>): Boolean {
+        val ais = aisClientProvider()
+            ?: throw AisCapabilityUnavailableException(501, "InventoryAPIv3 capability is unavailable for PATCH")
+        return ais.patchCategory(folderId, updates)
     }
 
-    suspend fun createFolder(parentId: String, name: String, folderType: Int = -1): String {
-        if (aisClient == null) {
-            return udpDataSource.createFolder(parentId, name, folderType)
-        }
-        return try {
-            aisClient.createFolder(parentId, name, folderType)
-        } catch (e: AisCapabilityUnavailableException) {
-            udpDataSource.createFolder(parentId, name, folderType)
-        } catch (e: AisHttpException) {
-            if (e.statusCode == 405 || e.statusCode == 501) {
-                udpDataSource.createFolder(parentId, name, folderType)
-            } else {
-                throw e
-            }
-        }
-    }
+    suspend fun deleteFolder(folderId: String): Boolean =
+        fallbackOnUnavailable(
+            aisBlock = { it.deleteFolder(folderId) },
+            udpBlock = { udpDataSource.deleteFolder(folderId) },
+        )
 
-    suspend fun deleteFolder(folderId: String): Boolean {
-        if (aisClient == null) {
-            return udpDataSource.deleteFolder(folderId)
-        }
-        return try {
-            aisClient.deleteFolder(folderId)
-        } catch (e: AisCapabilityUnavailableException) {
-            udpDataSource.deleteFolder(folderId)
-        } catch (e: AisHttpException) {
-            if (e.statusCode == 405 || e.statusCode == 501) {
-                udpDataSource.deleteFolder(folderId)
-            } else {
-                throw e
-            }
-        }
-    }
+    suspend fun deleteItem(itemId: String): Boolean =
+        fallbackOnUnavailable(
+            aisBlock = { it.deleteItem(itemId) },
+            udpBlock = { udpDataSource.deleteItem(itemId) },
+        )
 
-    suspend fun deleteItem(itemId: String): Boolean {
-        if (aisClient == null) {
-            return udpDataSource.deleteItem(itemId)
-        }
-        return try {
-            aisClient.deleteItem(itemId)
-        } catch (e: AisCapabilityUnavailableException) {
-            udpDataSource.deleteItem(itemId)
-        } catch (e: AisHttpException) {
-            if (e.statusCode == 405 || e.statusCode == 501) {
-                udpDataSource.deleteItem(itemId)
-            } else {
-                throw e
-            }
-        }
+    suspend fun incrementCofVersion(): Int? {
+        val ais = aisClientProvider()
+            ?: throw AisCapabilityUnavailableException(501, "IncrementCOFVersion capability is unavailable")
+        return ais.incrementCofVersion()
     }
 }

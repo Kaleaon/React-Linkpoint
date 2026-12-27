@@ -6,6 +6,7 @@ import { slBridge } from '../linkpoint/sl-bridge.ts';
 import Icon from '../components/Icon.jsx';
 import PayDialog from '../components/PayDialog.jsx';
 import SegmentedTabs from '../components/SegmentedTabs.jsx';
+import TabPanel from '../components/TabPanel';
 import TouchTarget from '../components/TouchTarget.tsx';
 import { subView } from '../theme/constants.js';
 
@@ -295,11 +296,11 @@ export function ResidentInspector({ target, onReturn }) {
 
       <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '16px' }}>
         {curSub === '2ND LIFE' && (
-          <article
+          <TabPanel
+            as="article"
+            screen="Profile"
+            label="2ND LIFE"
             className="runtime-card"
-            id="panel-profile-2nd-life"
-            role="tabpanel"
-            aria-labelledby="tab-profile-2nd-life"
             style={{ borderColor: V.outv, background: V.surf }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
@@ -483,16 +484,11 @@ export function ResidentInspector({ target, onReturn }) {
                 <span>{isMuted ? 'Unmute' : 'Mute'}</span>
               </TouchTarget>
             </div>
-          </article>
+          </TabPanel>
         )}
 
         {curSub === 'PICKS' && (
-          <div
-            id="panel-profile-picks"
-            role="tabpanel"
-            aria-labelledby="tab-profile-picks"
-            data-testid="resident-picks-panel"
-          >
+          <TabPanel screen="Profile" label="PICKS" data-testid="resident-picks-panel">
             {Array.isArray(target?.picks) && target.picks.length > 0 ? (
               <div className="live-list">
                 {target.picks.map((pick, i) => (
@@ -517,16 +513,11 @@ export function ResidentInspector({ target, onReturn }) {
                 <p>No picks published</p>
               </div>
             )}
-          </div>
+          </TabPanel>
         )}
 
         {curSub === 'GROUPS' && (
-          <div
-            id="panel-profile-groups"
-            role="tabpanel"
-            aria-labelledby="tab-profile-groups"
-            data-testid="resident-groups-panel"
-          >
+          <TabPanel screen="Profile" label="GROUPS" data-testid="resident-groups-panel">
             {Array.isArray(target?.groups) && target.groups.length > 0 ? (
               <div className="live-list">
                 {target.groups.map((group, i) => (
@@ -550,7 +541,7 @@ export function ResidentInspector({ target, onReturn }) {
                 <p>No public groups</p>
               </div>
             )}
-          </div>
+          </TabPanel>
         )}
       </div>
 
@@ -606,11 +597,11 @@ export default function Profile({ target: propTarget } = {}) {
       <SegmentedTabs screen="Profile" />
       <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '16px' }}>
         {curSub === '2ND LIFE' && (
-          <article
+          <TabPanel
+            as="article"
+            screen="Profile"
+            label="2ND LIFE"
             className="runtime-card"
-            id="panel-profile-2nd-life"
-            role="tabpanel"
-            aria-labelledby="tab-profile-2nd-life"
             style={{ borderColor: V.outv, background: V.surf }}
           >
             <Icon name="user" size={34} style={{ color: V.pri }} />
@@ -621,31 +612,21 @@ export default function Profile({ target: propTarget } = {}) {
               <dt>Account ID</dt>
               <dd>{user.id || 'Not supplied'}</dd>
             </dl>
-          </article>
+          </TabPanel>
         )}
         {curSub === 'PICKS' && (
-          <div
-            id="panel-profile-picks"
-            role="tabpanel"
-            aria-labelledby="tab-profile-picks"
-            className="honest-empty"
-          >
+          <TabPanel screen="Profile" label="PICKS" className="honest-empty">
             <Icon name="star" size={30} />
             <h2>Picks</h2>
             <p>No picks published</p>
-          </div>
+          </TabPanel>
         )}
         {curSub === 'GROUPS' && (
-          <div
-            id="panel-profile-groups"
-            role="tabpanel"
-            aria-labelledby="tab-profile-groups"
-            className="honest-empty"
-          >
+          <TabPanel screen="Profile" label="GROUPS" className="honest-empty">
             <Icon name="users" size={30} />
             <h2>Groups</h2>
             <p>No public groups</p>
-          </div>
+          </TabPanel>
         )}
       </div>
     </div>

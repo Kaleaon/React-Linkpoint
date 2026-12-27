@@ -32,7 +32,7 @@ export function scanRepository(roots = DEFAULT_ROOTS) {
   for (const root of roots) {
     for (const file of walk(root)) {
       if (EXCLUDED.some((pattern) => pattern.test(file))) continue;
-      if (!/\.(m?[jt]sx?|cjs|html|css)$/.test(file)) continue;
+      if (!/\.(m?[jt]sx?|cjs|html|css|kt)$/.test(file)) continue;
       findings.push(...scanText(fs.readFileSync(path.join(repoRoot, file), 'utf8'), file, RULES));
     }
   }

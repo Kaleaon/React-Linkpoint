@@ -177,6 +177,7 @@ describe('ViewerSession voice with a neighbour', () => {
     const s = new ViewerSession(() => undefined);
     const homeCaps = {
       getCapability: async (n: string) => `https://home/${n}`,
+      capsPerformXMLGet: async () => ({ VoiceServerType: 'webrtc' }),
       capsPerformXMLPost: vi.fn(async (..._args: any[]) => ({
         viewer_session: 'home-session',
         jsep: { type: 'answer', sdp: 's' },
@@ -184,6 +185,7 @@ describe('ViewerSession voice with a neighbour', () => {
     };
     const northCaps = {
       getCapability: async (n: string) => `https://north/${n}`,
+      capsPerformXMLGet: async () => ({ VoiceServerType: 'webrtc' }),
       capsPerformXMLPost: vi.fn(async (..._args: any[]) => ({
         viewer_session: 'north-session',
         jsep: { type: 'answer', sdp: 's' },

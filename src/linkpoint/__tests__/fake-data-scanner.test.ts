@@ -12,6 +12,8 @@ describe('fabricated-data scanner rules', () => {
     ['invented-place', 'const region = info.name || "Arapaima";'],
     ['invented-place', 'startLocation || "Welcome Island"'],
     ['placeholder-id', "senderId: 'nyx-uuid',"],
+    ['placeholder-id', 'val resultId = "udp-copy-$folderId"'],
+    ['placeholder-id', 'val newFolderId = "udp-folder-$name-$parentId"'],
     ['placeholder-id', 'agent = "f496d6bf-8235-4ebf-bd56-4f7f0464a27a";'],
     ['placeholder-id', 'ip = "216.82.52.24"'],
     ['seeded-record', "id: 'seed-local-1',"],

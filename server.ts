@@ -1,13 +1,10 @@
 import express from 'express';
-import fs from 'fs';
 import { createServer as createViteServer } from 'vite';
 import axios, { type AxiosResponse } from 'axios';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import cors from 'cors';
 import http from 'http';
-import { WebSocketServer, WebSocket } from 'ws';
-import dgram from 'dgram';
 import { createViewerViteConfig } from './vite.config.mts';
 import { createRequire } from 'module';
 const requireCjs = createRequire(import.meta.url);
@@ -106,13 +103,15 @@ export async function createApp(httpServer?: http.Server) {
           .status(400)
           .json({ error: 'USERNAME and PASSWORD secrets are not configured on server' });
       }
-      const { start } = req.body || {};
+      const { start, mac, id0 } = req.body || {};
       console.log(`[SL Session] Auto-logging in resident "${username}" to Second Life (agni)...`);
       const session = await createSLSession({
         loginUrl: 'https://login.agni.lindenlab.com/cgi-bin/login.cgi',
         username,
         password,
         start: start || 'last',
+        mac,
+        id0,
       });
       res.json(session);
     } catch (err: any) {
@@ -123,7 +122,7 @@ export async function createApp(httpServer?: http.Server) {
 
   app.post('/api/sl/connect', async (req, res) => {
     try {
-      const { loginUrl, username, password, start, mfaToken, mfaHash } = req.body || {};
+      const { loginUrl, username, password, start, mfaToken, mfaHash, mac, id0 } = req.body || {};
       if (!username || !password) {
         return res.status(400).json({ error: 'Username and password are required' });
       }
@@ -137,6 +136,8 @@ export async function createApp(httpServer?: http.Server) {
         start,
         mfaToken,
         mfaHash,
+        mac,
+        id0,
       });
       res.json(session);
     } catch (err: any) {
@@ -221,76 +222,6 @@ export async function createApp(httpServer?: http.Server) {
     const { sessionId } = req.body || {};
     if (sessionId) closeSLSession(sessionId);
     res.json({ ok: true });
-  });
-
-  // --- Local / Removable Flashdrive Cache System ---
-  const getCacheDir = (customPath?: string) => {
-    if (customPath && typeof customPath === 'string' && customPath.trim().length > 0) {
-      if (customPath.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(customPath)) {
-        return customPath;
-      }
-      return path.resolve(process.cwd(), customPath);
-    }
-    return path.resolve(process.cwd(), '.sl-cache');
-  };
-
-  app.post('/api/sl/cache/inventory', async (req, res) => {
-    try {
-      const { agentId, customPath, inventoryData } = req.body || {};
-      if (!agentId || !inventoryData) {
-        return res.status(400).json({ error: 'Missing agentId or inventoryData' });
-      }
-      const cacheDir = getCacheDir(customPath);
-      await fs.promises.mkdir(cacheDir, { recursive: true });
-      const filePath = path.join(cacheDir, `inventory_${agentId}.json`);
-      await fs.promises.writeFile(filePath, JSON.stringify(inventoryData), 'utf8');
-      res.json({ ok: true, path: filePath, foldersCount: inventoryData.foldersCount || 0 });
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
-    }
-  });
-
-  app.get('/api/sl/cache/inventory', async (req, res) => {
-    try {
-      const agentId = req.query.agentId as string;
-      const customPath = req.query.path as string;
-      if (!agentId) return res.status(400).json({ error: 'Missing agentId' });
-      const cacheDir = getCacheDir(customPath);
-      const filePath = path.join(cacheDir, `inventory_${agentId}.json`);
-      if (!fs.existsSync(filePath)) {
-        return res.status(404).json({ error: 'Cache not found' });
-      }
-      const data = await fs.promises.readFile(filePath, 'utf8');
-      res.json(JSON.parse(data));
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
-    }
-  });
-
-  app.post('/api/sl/cache/texture', async (req, res) => {
-    try {
-      const { uuid, dataUrl, customPath } = req.body || {};
-      if (!uuid || !dataUrl) return res.status(400).json({ error: 'Missing uuid or dataUrl' });
-      const texDir = path.join(getCacheDir(customPath), 'textures');
-      await fs.promises.mkdir(texDir, { recursive: true });
-      await fs.promises.writeFile(path.join(texDir, `${uuid}.txt`), dataUrl, 'utf8');
-      res.json({ ok: true });
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
-    }
-  });
-
-  app.post('/api/sl/cache/clear', async (req, res) => {
-    try {
-      const { customPath } = req.body || {};
-      const cacheDir = getCacheDir(customPath);
-      if (fs.existsSync(cacheDir)) {
-        await fs.promises.rm(cacheDir, { recursive: true, force: true });
-      }
-      res.json({ ok: true });
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
-    }
   });
 
   // LLSD assistant status. This only explains pasted LLSD; it cannot stand in for a grid.
@@ -484,6 +415,11 @@ export async function createApp(httpServer?: http.Server) {
     }
   });
 
+  // Return 404 JSON for unknown or retired API routes before SPA fallback
+  app.all('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'Not found' });
+  });
+
   // Handle payload too large or body-parser errors gracefully
   app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
     if (
@@ -531,84 +467,13 @@ async function startServer() {
   const app = await createApp(server);
   server.on('request', app);
 
-  // WebSocket to UDP bridging
-  const wss = new WebSocketServer({ noServer: true });
-  server.on('upgrade', (req, socket, head) => {
-    // Leave Vite's socket upgrades for Vite; ws's automatic path rejection
-    // would otherwise close them before its listener can complete the handshake.
+  // Reject retired /api/udp-proxy WebSocket upgrades immediately without disrupting Vite HMR.
+  server.on('upgrade', (req, socket) => {
     const pathname = new URL(req.url || '/', 'http://localhost').pathname;
-    if (pathname !== '/api/udp-proxy') return;
-    wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
-  });
-
-  wss.on('connection', (ws) => {
-    let udpSocket: dgram.Socket | null = null;
-    let targetIp: string | null = null;
-    let targetPort: number | null = null;
-
-    ws.on('message', (message) => {
-      // First message must be a JSON config containing ip and port
-      if (!udpSocket) {
-        try {
-          const config = JSON.parse(message.toString()) as { ip?: unknown; port?: unknown };
-          if (!config.ip || !config.port) {
-            throw new Error('Missing ip or port');
-          }
-          if (
-            typeof config.ip !== 'string' ||
-            typeof config.port !== 'number' ||
-            !Number.isInteger(config.port) ||
-            config.port < 1 ||
-            config.port > 65_535
-          ) {
-            throw new Error('Invalid ip or port');
-          }
-          targetIp = config.ip;
-          targetPort = config.port;
-
-          udpSocket = dgram.createSocket('udp4');
-
-          udpSocket.on('message', (msg, rinfo) => {
-            if (ws.readyState === WebSocket.OPEN) {
-              ws.send(msg);
-            }
-          });
-
-          udpSocket.on('error', (err) => {
-            console.error(`[UDP Error] ${err.message}`);
-            ws.close();
-          });
-
-          ws.send(JSON.stringify({ status: 'connected' }));
-          console.log(`[UDP Proxy] Bridged to ${targetIp}:${targetPort}`);
-        } catch (e) {
-          console.error('[UDP Proxy] Invalid initialization message:', e);
-          ws.close();
-        }
-      } else {
-        // Forward binary WebSocket messages to UDP
-        if (targetIp && targetPort) {
-          let datagram: string | Buffer;
-          if (typeof message === 'string' || Buffer.isBuffer(message)) {
-            datagram = message;
-          } else if (message instanceof ArrayBuffer) {
-            datagram = Buffer.from(new Uint8Array(message));
-          } else {
-            datagram = Buffer.concat(message);
-          }
-          udpSocket.send(datagram, targetPort, targetIp, (err) => {
-            if (err) console.error('[UDP Proxy] Send error:', err);
-          });
-        }
-      }
-    });
-
-    ws.on('close', () => {
-      if (udpSocket) {
-        udpSocket.close();
-      }
-      console.log(`[UDP Proxy] Disconnected from ${targetIp}:${targetPort}`);
-    });
+    if (pathname === '/api/udp-proxy' || process.env.NODE_ENV === 'production') {
+      socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+    }
   });
 
   server.listen(PORT, '0.0.0.0', () => {

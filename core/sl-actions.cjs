@@ -10,7 +10,10 @@
 // Protocol facts below come from Lumiya's recovered code, checked against its
 // smali: SLObjectInfo.attachmentIDFromState and SLAttachmentPoint.
 
+const crypto = require('node:crypto');
+
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MD5_HEX_PATTERN = /^[0-9a-f]{32}$/i;
 const ZERO_UUID = '00000000-0000-0000-0000-000000000000';
 
 // Attachment point names, indexed by id. 31-38 are the HUD points.
@@ -827,6 +830,14 @@ function normalizeStart(start) {
   return `uri:${[region, ...(coordinates.length === 3 ? coordinates : ['128', '128', '30'])].join('&')}`;
 }
 
+function normalizeLoginHash(value) {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  if (MD5_HEX_PATTERN.test(trimmed)) return trimmed.toLowerCase();
+  return crypto.createHash('md5').update(trimmed, 'utf8').digest('hex');
+}
+
 /** node-metaverse LoginParameters for a request from the browser or renderer. */
 function buildLoginParams(request, lib) {
   const { LoginParameters } = loadLibrary(lib);
@@ -839,14 +850,18 @@ function buildLoginParams(request, lib) {
   } catch {
     throw new Error('The login address is not valid');
   }
-  if (url.protocol !== 'https:' && url.protocol !== 'http:')
-    throw new Error('The login address must be http(s)');
+  if (url.protocol !== 'https:' || url.username || url.password)
+    throw new Error('The login address must use https:// without embedded credentials');
   const params = new LoginParameters();
   params.firstName = firstName;
   params.lastName = lastName;
   params.password = password;
   params.start = normalizeStart(request.start);
   params.url = url.toString();
+  const mac = normalizeLoginHash(request.mac);
+  const id0 = normalizeLoginHash(request.id0);
+  if (mac) params.mac = mac;
+  if (id0) params.id0 = id0;
   // Multi-factor authentication: the code the resident typed after a challenge,
   // and the hash a previous successful MFA login returned for this device.
   if (request.mfaToken) params.token = String(request.mfaToken).replace(/\s+/g, '').slice(0, 32);

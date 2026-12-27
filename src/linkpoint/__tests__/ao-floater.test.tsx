@@ -197,9 +197,7 @@ describe('AOFloater UI & Desktop Chrome Integration (Acceptance Criteria 1–5)'
 
     // Create a profile
     await click(buttonByText(mounted.host, /New/));
-    const nameInput = mounted.host.querySelector(
-      'input[aria-label="New animation set name"]',
-    ) as HTMLInputElement;
+    const nameInput = mounted.host.querySelector('#ao-new-set-name') as HTMLInputElement;
     await typeInto(nameInput, 'Casual Set');
     await click(buttonByText(mounted.host, 'Create Set'));
     expect(app.ao.getActiveProfile()?.name).toBe('Casual Set');
@@ -220,9 +218,7 @@ describe('AOFloater UI & Desktop Chrome Integration (Acceptance Criteria 1–5)'
     await click(buttonByText(mounted.host, '+ Add Inventory Anim'));
 
     // Enable Master AO Switch
-    const masterSwitch = mounted.host.querySelector(
-      'button[role="switch"][aria-label="Enable Animation Overrider"]',
-    ) as HTMLButtonElement;
+    const masterSwitch = mounted.host.querySelector('button[role="switch"]') as HTMLButtonElement;
     await click(masterSwitch);
     await flush();
 
@@ -252,12 +248,8 @@ describe('AOFloater UI & Desktop Chrome Integration (Acceptance Criteria 1–5)'
 
     mounted = await mountScreen(AOFloater);
 
-    const uuidInput = mounted.host.querySelector(
-      'input[aria-label="Animation asset UUID"]',
-    ) as HTMLInputElement;
-    const labelInput = mounted.host.querySelector(
-      'input[aria-label="Animation label"]',
-    ) as HTMLInputElement;
+    const uuidInput = mounted.host.querySelector('#ao-manual-uuid') as HTMLInputElement;
+    const labelInput = mounted.host.querySelector('#ao-manual-label') as HTMLInputElement;
     await typeInto(uuidInput, BROKEN_ANIM_UUID);
     await typeInto(labelInput, 'Missing Pose');
     await click(buttonByText(mounted.host, 'Assign UUID'));

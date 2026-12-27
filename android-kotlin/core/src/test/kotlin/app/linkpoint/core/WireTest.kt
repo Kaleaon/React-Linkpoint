@@ -21,6 +21,24 @@ class WireTest {
         // PacketAck is Fixed 0xFFFFFFFB.
         val a = PacketCodec.encode(1, 0, Msg.PacketAck, ByteArray(0))
         assertArrayEquals(byteArrayOf(-1, -1, -1, -5), a.copyOfRange(6, 10))
+        // CloseCircuit is Fixed 0xFFFFFFFD.
+        val c = PacketCodec.encode(1, 0, Msg.CloseCircuit, ByteArray(0))
+        assertArrayEquals(byteArrayOf(-1, -1, -1, -3), c.copyOfRange(6, 10))
+        assertEquals(Msg.CloseCircuit, PacketCodec.decode(c).messageId)
+    }
+
+    @Test fun wantedCapabilitiesIncludeRequiredModernEndpoints() {
+        for (cap in listOf(
+            "InventoryAPIv3",
+            "LibraryAPIv3",
+            "IncrementCOFVersion",
+            "VoiceSignalingRequest",
+            "SimulatorFeatures",
+            "GetDisplayNames",
+            "ChatSessionRequest",
+        )) {
+            assertTrue("Caps.WANTED missing $cap", cap in Caps.WANTED)
+        }
     }
 
     @Test fun zeroCodingRoundTrips() {

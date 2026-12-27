@@ -18,6 +18,9 @@ class FakeSim(val regionName: String = "Testville", val gridX: Int = 1000, val g
     val received = java.util.concurrent.CopyOnWriteArrayList<Int>()
     /** Number of UseCircuitCode / CompleteAgentMovement messages seen, to tell a fresh circuit from a promoted one. */
     val circuitCodeCount get() = received.count { it == Msg.UseCircuitCode }
+    val useCircuitCodes = java.util.concurrent.CopyOnWriteArrayList<Int>()
+    val completeMovementCodes = java.util.concurrent.CopyOnWriteArrayList<Int>()
+    val inventoryPackets = java.util.concurrent.CopyOnWriteArrayList<Pair<Int, ByteArray>>()
     val chatSeen = java.util.concurrent.CopyOnWriteArrayList<String>()
     /** Region handles from TeleportLocationRequest messages. */
     /** Lure ids from TeleportLureRequest, and landmark ids from TeleportLandmarkRequest (all-zero means "home"). */
@@ -59,6 +62,7 @@ class FakeSim(val regionName: String = "Testville", val gridX: Int = 1000, val g
             if (p.reliable) send(Messages.packetAck(listOf(p.sequence)))
             when (p.messageId) {
                 Msg.CompleteAgentMovement -> {
+                    val r = WireReader(p.body); r.uuid(); r.uuid(); completeMovementCodes += r.u32().toInt()
                     send(Outgoing(Msg.AgentMovementComplete, WireWriter().uuid(agent).uuid(UUID.randomUUID()).vec3(10f, 20f, 30f).vec3(1f, 0f, 0f).u64((gridX * 256L shl 32) or (gridY * 256L)).u32(0).u16(0).toByteArray(), true), zero = true)
                     // A real simulator starts streaming objects the moment it accepts the circuit.
                     send(Outgoing(Msg.ObjectUpdate, app.linkpoint.core.mock.ObjectPackets.full(app.linkpoint.core.mock.ObjectSpec(5, position = app.linkpoint.core.scene.Vec3(1f, 2f, 3f))), false))
@@ -73,7 +77,15 @@ class FakeSim(val regionName: String = "Testville", val gridX: Int = 1000, val g
                 Msg.AgentUpdate -> agentUpdates += p.body
                 Msg.ImprovedInstantMessage -> { val r = WireReader(p.body); r.uuid(); r.uuid(); r.u8(); val to = r.uuid(); r.u32(); r.uuid(); r.vec3(); r.u8(); val dialog = r.u8(); r.uuid(); r.u32(); r.str1(); imsSent += Triple(dialog, to, r.str2()) }
                 Msg.StartLure -> { val r = WireReader(p.body); r.uuid(); r.uuid(); r.u8(); val text = r.str1(); r.u8(); lureOffers += r.uuid() to text }
-                Msg.UseCircuitCode -> if (greetsOnUseCircuitCode) send(Outgoing(Msg.ChatFromSimulator, WireWriter().str1("Neighbour").uuid(UUID.randomUUID()).uuid(UUID.randomUUID()).u8(1).u8(1).u8(1).vec3(0f, 0f, 0f).str2("hi neighbour").toByteArray(), true), zero = false)
+                Msg.UseCircuitCode -> {
+                    val r = WireReader(p.body); useCircuitCodes += r.u32().toInt()
+                    if (greetsOnUseCircuitCode) send(Outgoing(Msg.ChatFromSimulator, WireWriter().str1("Neighbour").uuid(UUID.randomUUID()).uuid(UUID.randomUUID()).u8(1).u8(1).u8(1).vec3(0f, 0f, 0f).str2("hi neighbour").toByteArray(), true), zero = false)
+                }
+                Msg.CreateInventoryFolder,
+                Msg.MoveInventoryFolder,
+                Msg.MoveInventoryItem,
+                Msg.RemoveInventoryFolder,
+                Msg.RemoveInventoryItem -> inventoryPackets += p.messageId to p.body
                 Msg.TeleportLureRequest -> { val r = WireReader(p.body); r.uuid(); r.uuid(); lureRequests += r.uuid() }
                 Msg.TeleportLandmarkRequest -> { val r = WireReader(p.body); r.uuid(); r.uuid(); landmarkRequests += r.uuid() }
                 Msg.MapNameRequest -> {
@@ -151,6 +163,11 @@ class SessionTest {
             s.logout()
             assertEquals(ConnectionState.DISCONNECTED, s.state.value)
             assertTrue(sim.received.contains(Msg.LogoutRequest))
+            eventually { sim.received.firstOrNull { it == Msg.CloseCircuit } }
+            assertTrue(
+                "CloseCircuit should be sent after LogoutRequest",
+                sim.received.lastIndexOf(Msg.CloseCircuit) > sim.received.indexOf(Msg.LogoutRequest),
+            )
             scope.cancel()
         }
     }

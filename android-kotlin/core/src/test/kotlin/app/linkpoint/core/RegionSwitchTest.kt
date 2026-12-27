@@ -131,6 +131,38 @@ class RegionSwitchTest {
         } }
     }
 
+    @Test fun crossingIntoANeighbourAppliesNewCircuitCode() = runBlocking {
+        FakeSim("West", 1000, 1001).use { west -> FakeSim("East", 1001, 1001).use { east ->
+            val caps = Caps()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val s = ViewerSession(caps.http(), scope)
+            s.connect(login(west, caps.seed("west")))
+            eventually { s.region.value?.takeIf { it.name == "West" } }
+
+            val newCircuitCode = 424242
+            caps.queue("west").add(
+                mapOf(
+                    "message" to "CrossedRegion",
+                    "body" to mapOf(
+                        "RegionData" to listOf(
+                            mapOf(
+                                "SimIP" to loopback,
+                                "SimPort" to east.socket.localPort,
+                                "SeedCapability" to caps.seed("east"),
+                                "CircuitCode" to newCircuitCode,
+                            ),
+                        ),
+                    ),
+                ),
+            )
+
+            eventually { s.region.value?.takeIf { it.name == "East" } }
+            assertEquals(listOf(newCircuitCode), east.useCircuitCodes.toList())
+            assertEquals(listOf(newCircuitCode), east.completeMovementCodes.toList())
+            s.logout(); scope.cancel()
+        } }
+    }
+
     private fun lureIm(sim: FakeSim, lureId: UUID) = sim.inject(Outgoing(Msg.ImprovedInstantMessage, WireWriter().uuid(UUID(7, 7)).uuid(UUID(0, 0))
         .bool(false).uuid(sim.agent).u32(0).uuid(UUID(0, 0)).vec3(0f, 0f, 0f).u8(0).u8(22).uuid(lureId).u32(0).str1("Visiting Avatar").str2("Join me at the beach").bin2(ByteArray(0)).u32(0).toByteArray(), true))
 

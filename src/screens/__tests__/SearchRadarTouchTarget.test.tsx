@@ -644,5 +644,252 @@ describe('Search and Radar TouchTarget Controls (WCAG 2.1.1, 4.1.2, 2.5.8)', () 
       expect(beaconBlip.getAttribute('aria-pressed')).toBe('true');
       expect(host.textContent).toContain('CAM TO OBJECT');
     });
+
+    it('renders sibling moderator disclosure buttons and opens/closes moderator actions via click, Enter, Space, and Escape', async () => {
+      const host = await mount(<Radar />);
+
+      const aliceRow = host.querySelector(
+        '.radar-list-row[aria-label="Alice Resident (12m, NE)"]',
+      ) as HTMLElement;
+      const modBtn = host.querySelector(
+        'button.touch-target[aria-label="Moderator actions for Alice Resident"]',
+      ) as HTMLButtonElement;
+
+      expect(aliceRow).not.toBeNull();
+      expect(modBtn).not.toBeNull();
+      // Must be a sibling control, never nested inside role="button"
+      expect(aliceRow.contains(modBtn)).toBe(false);
+      expect(modBtn.tagName).toBe('BUTTON');
+      expect(modBtn.type).toBe('button');
+      expect(parseInt(modBtn.style.minWidth, 10)).toBeGreaterThanOrEqual(24);
+      expect(parseInt(modBtn.style.minHeight, 10)).toBeGreaterThanOrEqual(24);
+      expect(modBtn.getAttribute('aria-expanded')).toBe('false');
+
+      const panelId = modBtn.getAttribute('aria-controls');
+      expect(panelId).toBe('radar-mod-panel-av-1');
+      expect(host.querySelector(`#${panelId}`)).toBeNull();
+
+      const icon = modBtn.querySelector('[aria-hidden="true"]');
+      expect(icon).not.toBeNull();
+
+      // Select row first to verify moderator toggle clears selectedId
+      await act(async () => {
+        aliceRow.click();
+      });
+      expect(aliceRow.getAttribute('aria-pressed')).toBe('true');
+
+      // Open via click
+      await act(async () => {
+        modBtn.click();
+      });
+      expect(aliceRow.getAttribute('aria-pressed')).toBe('false');
+      expect(modBtn.getAttribute('aria-expanded')).toBe('true');
+
+      const panel = host.querySelector(`#${panelId}`) as HTMLElement;
+      expect(panel).not.toBeNull();
+      expect(panel.textContent).toContain('MODERATOR / ESTATE ACTIONS');
+      expect(panel.textContent).not.toContain('LONG PRESS');
+
+      const modActionButtons = Array.from(panel.querySelectorAll('button')) as HTMLButtonElement[];
+      expect(modActionButtons.length).toBe(4);
+      for (const btn of modActionButtons) {
+        expect(btn.classList.contains('touch-target')).toBe(true);
+        expect(parseInt(btn.style.minWidth, 10)).toBeGreaterThanOrEqual(24);
+        expect(parseInt(btn.style.minHeight, 10)).toBeGreaterThanOrEqual(24);
+      }
+
+      // Close via Escape from inside moderator panel and verify focus returns to disclosure button
+      await act(async () => {
+        modActionButtons[0].focus();
+        modActionButtons[0].dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+        );
+      });
+      expect(modBtn.getAttribute('aria-expanded')).toBe('false');
+      expect(host.querySelector(`#${panelId}`)).toBeNull();
+      expect(document.activeElement).toBe(modBtn);
+
+      // Open via Enter key
+      await act(async () => {
+        modBtn.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+        );
+      });
+      expect(modBtn.getAttribute('aria-expanded')).toBe('true');
+      expect(host.querySelector(`#${panelId}`)).not.toBeNull();
+
+      // Close via Space key
+      await act(async () => {
+        modBtn.dispatchEvent(
+          new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }),
+        );
+      });
+      expect(modBtn.getAttribute('aria-expanded')).toBe('false');
+      expect(host.querySelector(`#${panelId}`)).toBeNull();
+    });
+
+    it('exposes accessible scope toggle with aria-label, aria-expanded, aria-controls, and >=24px TouchTarget', async () => {
+      const host = await mount(<Radar />);
+
+      const scopeBtn = host.querySelector(
+        'button.touch-target[aria-controls="radar-scope-panel"]',
+      ) as HTMLButtonElement;
+      expect(scopeBtn).not.toBeNull();
+      expect(scopeBtn.type).toBe('button');
+      expect(scopeBtn.getAttribute('aria-label')).toBe('Collapse Radar Scope');
+      expect(scopeBtn.getAttribute('aria-expanded')).toBe('true');
+      expect(parseInt(scopeBtn.style.minWidth, 10)).toBeGreaterThanOrEqual(24);
+      expect(parseInt(scopeBtn.style.minHeight, 10)).toBeGreaterThanOrEqual(24);
+      expect(scopeBtn.querySelector('[aria-hidden="true"]')).not.toBeNull();
+      expect(host.querySelector('#radar-scope-panel')).not.toBeNull();
+
+      // Collapse via click
+      await act(async () => {
+        scopeBtn.click();
+      });
+      expect(scopeBtn.getAttribute('aria-label')).toBe('Expand Radar Scope');
+      expect(scopeBtn.getAttribute('aria-expanded')).toBe('false');
+      expect(host.querySelector('#radar-scope-panel')).toBeNull();
+
+      // Expand via Enter key
+      await act(async () => {
+        scopeBtn.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+        );
+      });
+      expect(scopeBtn.getAttribute('aria-label')).toBe('Collapse Radar Scope');
+      expect(scopeBtn.getAttribute('aria-expanded')).toBe('true');
+      expect(host.querySelector('#radar-scope-panel')).not.toBeNull();
+    });
+
+    it('exposes aria-pressed and >=24px TouchTarget sizing on item sub-filters, grouping toggle, expanded actions, and object moderator actions', async () => {
+      function ObjectRadarHarness() {
+        const { actions } = useApp();
+        useEffect(() => {
+          actions.setRMode('OBJ');
+        }, [actions]);
+        return <Radar />;
+      }
+
+      const host = await mount(<ObjectRadarHarness />);
+
+      const allButtons = Array.from(host.querySelectorAll('button')) as HTMLButtonElement[];
+      const allItemsBtn = allButtons.find((b) => b.textContent?.includes('All Items'))!;
+      const inSimBtn = allButtons.find((b) => b.textContent?.includes('IN SIM (Rezzed)'))!;
+      const onAvatarBtn = allButtons.find((b) =>
+        b.textContent?.includes('ON-AVATAR (Worn / HUDs)'),
+      )!;
+      const groupBtn = allButtons.find(
+        (b) => b.textContent === 'FLAT' || b.textContent === 'GROUPED',
+      )!;
+
+      for (const btn of [allItemsBtn, inSimBtn, onAvatarBtn, groupBtn]) {
+        expect(btn).toBeDefined();
+        expect(btn.classList.contains('touch-target')).toBe(true);
+        expect(parseInt(btn.style.minWidth, 10)).toBeGreaterThanOrEqual(24);
+        expect(parseInt(btn.style.minHeight, 10)).toBeGreaterThanOrEqual(24);
+      }
+
+      expect(allItemsBtn.getAttribute('aria-pressed')).toBe('true');
+      expect(inSimBtn.getAttribute('aria-pressed')).toBe('false');
+      expect(onAvatarBtn.getAttribute('aria-pressed')).toBe('false');
+      expect(groupBtn.getAttribute('aria-pressed')).toBe('false');
+
+      await act(async () => {
+        inSimBtn.click();
+      });
+      expect(allItemsBtn.getAttribute('aria-pressed')).toBe('false');
+      expect(inSimBtn.getAttribute('aria-pressed')).toBe('true');
+
+      await act(async () => {
+        groupBtn.click();
+      });
+      expect(groupBtn.getAttribute('aria-pressed')).toBe('true');
+      expect(groupBtn.textContent).toBe('GROUPED');
+
+      // Reset to All Items to inspect expanded actions for both in-sim and on-avatar objects
+      await act(async () => {
+        allItemsBtn.click();
+      });
+
+      const beaconRow = host.querySelector(
+        '.radar-list-row[aria-label="Signal Beacon (18m, E)"]',
+      ) as HTMLElement;
+      await act(async () => {
+        beaconRow.click();
+      });
+
+      const inSimActionLabels = ['TOUCH', 'CAM TO OBJECT', 'INSPECT PRIMS', 'MUTE OBJECT'];
+      for (const label of inSimActionLabels) {
+        const btn = Array.from(host.querySelectorAll('button')).find(
+          (b) => b.textContent === label,
+        ) as HTMLButtonElement;
+        expect(btn).toBeDefined();
+        expect(btn.classList.contains('touch-target')).toBe(true);
+        expect(parseInt(btn.style.minWidth, 10)).toBeGreaterThanOrEqual(24);
+        expect(parseInt(btn.style.minHeight, 10)).toBeGreaterThanOrEqual(24);
+      }
+
+      // Open object moderator panel via disclosure button
+      const beaconModBtn = host.querySelector(
+        'button.touch-target[aria-label="Moderator actions for Signal Beacon"]',
+      ) as HTMLButtonElement;
+      expect(beaconModBtn).not.toBeNull();
+      await act(async () => {
+        beaconModBtn.click();
+      });
+
+      const beaconModPanel = host.querySelector('#radar-mod-panel-obj-1') as HTMLElement;
+      expect(beaconModPanel).not.toBeNull();
+      expect(beaconModPanel.textContent).toContain('OBJECT MODERATOR ACTIONS');
+      expect(beaconModPanel.textContent).not.toContain('LONG PRESS');
+
+      for (const btn of Array.from(
+        beaconModPanel.querySelectorAll('button'),
+      ) as HTMLButtonElement[]) {
+        expect(btn.classList.contains('touch-target')).toBe(true);
+        expect(parseInt(btn.style.minWidth, 10)).toBeGreaterThanOrEqual(24);
+        expect(parseInt(btn.style.minHeight, 10)).toBeGreaterThanOrEqual(24);
+      }
+
+      // Inspect expanded actions for ON-AVATAR attachment
+      const hudRow = host.querySelector(
+        '.radar-list-row[aria-label="Cyber HUD (9m, W)"]',
+      ) as HTMLElement;
+      await act(async () => {
+        hudRow.click();
+      });
+
+      for (const label of ['WEARER PROFILE', 'FOCUS ATTACHMENT', 'MUTE SCRIPTS']) {
+        const btn = Array.from(host.querySelectorAll('button')).find(
+          (b) => b.textContent === label,
+        ) as HTMLButtonElement;
+        expect(btn).toBeDefined();
+        expect(btn.classList.contains('touch-target')).toBe(true);
+        expect(parseInt(btn.style.minWidth, 10)).toBeGreaterThanOrEqual(24);
+        expect(parseInt(btn.style.minHeight, 10)).toBeGreaterThanOrEqual(24);
+      }
+    });
+
+    it('renders all expanded avatar action buttons as >=24px TouchTargets', async () => {
+      const host = await mount(<Radar />);
+      const aliceRow = host.querySelector(
+        '.radar-list-row[aria-label="Alice Resident (12m, NE)"]',
+      ) as HTMLElement;
+
+      await act(async () => {
+        aliceRow.click();
+      });
+
+      for (const label of ['PROFILE', 'ADD FRIEND', 'ZOOM TO', 'MESSAGE', 'TELEPORT TO', 'MUTE']) {
+        const btn = Array.from(host.querySelectorAll('button')).find(
+          (b) => b.textContent === label,
+        ) as HTMLButtonElement;
+        expect(btn).toBeDefined();
+        expect(btn.classList.contains('touch-target')).toBe(true);
+        expect(parseInt(btn.style.minWidth, 10)).toBeGreaterThanOrEqual(24);
+        expect(parseInt(btn.style.minHeight, 10)).toBeGreaterThanOrEqual(24);
+      }
+    });
   });
 });

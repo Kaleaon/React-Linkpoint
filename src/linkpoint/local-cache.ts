@@ -331,23 +331,7 @@ class LocalCacheManager extends Utils.EventEmitter {
       }
     }
 
-    // 3. Save to backend / disk flashdrive path
-    try {
-      await fetch('/api/sl/cache/inventory', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          agentId,
-          locationType: this.locationType,
-          customPath: this.customFlashdrivePath,
-          inventoryData: payload,
-        }),
-      });
-    } catch {
-      // Backend may be offline or in desktop mode
-    }
-
-    // 4. Save to IndexedDB as browser backup (monolithic & normalized tables via Web Worker)
+    // 3. Save to IndexedDB as browser backup (monolithic & normalized tables via Web Worker)
     try {
       const db = await this.initIDB();
       if (db) {
@@ -397,25 +381,7 @@ class LocalCacheManager extends Utils.EventEmitter {
       }
     }
 
-    // 3. Try loading from server disk / configured flashdrive directory
-    try {
-      const res = await fetch(
-        `/api/sl/cache/inventory?agentId=${encodeURIComponent(agentId)}&path=${encodeURIComponent(this.customFlashdrivePath)}`,
-      );
-      if (res.ok) {
-        const serverCache = await res.json();
-        if (serverCache?.data?.folders?.length) {
-          const std = standardizeInventoryPayload(serverCache.data);
-          serverCache.data = std;
-          this.memoryCache.set(`inv_${agentId}`, serverCache);
-          return std;
-        }
-      }
-    } catch {
-      // Ignore network errors
-    }
-
-    // 4. Try loading from IndexedDB
+    // 3. Try loading from IndexedDB
     try {
       const db = await this.initIDB();
       if (db) {
@@ -458,21 +424,6 @@ class LocalCacheManager extends Utils.EventEmitter {
       } catch {
         // Ignore
       }
-    }
-
-    // Save to server flashdrive cache
-    try {
-      await fetch('/api/sl/cache/texture', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          uuid,
-          dataUrl,
-          customPath: this.customFlashdrivePath,
-        }),
-      });
-    } catch {
-      // Ignore
     }
 
     // Save to IndexedDB
@@ -747,20 +698,21 @@ class LocalCacheManager extends Utils.EventEmitter {
     for (const key of this.memoryCache.keys())
       if (!key.startsWith('txs_')) this.memoryCache.delete(key);
 
-    let serverCleared = false;
-    try {
-      const response = await fetch('/api/sl/cache/clear', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ customPath: this.customFlashdrivePath, agentId }),
-        signal: AbortSignal.timeout(10_000),
-      });
-      serverCleared = response.ok;
-    } catch {
-      /* A browser/device cache can be cleared while the server is unavailable. */
+    if (this.locationType === 'flashdrive_fs' && this.dirHandle) {
+      try {
+        if (agentId && typeof this.dirHandle.removeEntry === 'function') {
+          await this.dirHandle.removeEntry(`inventory_${agentId}.json`).catch(() => {});
+        }
+        if (typeof this.dirHandle.removeEntry === 'function') {
+          await this.dirHandle.removeEntry('textures', { recursive: true }).catch(() => {});
+        }
+      } catch {
+        // Ignore missing entries or read-only removable storage
+      }
     }
+
     this.emit('cache_cleared');
-    return { serverCleared };
+    return { serverCleared: true };
   }
 
   /**

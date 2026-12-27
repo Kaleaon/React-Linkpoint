@@ -9,6 +9,7 @@ import {
 } from '../linkpoint/ao-engine.ts';
 import { LLAssetType } from '../linkpoint/inventory.ts';
 import Icon from '../components/Icon.jsx';
+import TouchTarget from '../components/TouchTarget.tsx';
 
 const PRIMARY_EXTRA_KEYS = new Set(['typing']);
 
@@ -236,6 +237,12 @@ export default function AOFloater() {
     minWidth: 0,
   };
 
+  const labelStyle = {
+    font: `600 10px/1 ${t.dfont}`,
+    color: V.ink2,
+    whiteSpace: 'nowrap',
+  };
+
   return (
     <div
       data-testid="ao-floater"
@@ -268,7 +275,7 @@ export default function AOFloater() {
           type="button"
           role="switch"
           aria-checked={snap.enabled}
-          aria-label="Enable Animation Overrider"
+          aria-label={snap.enabled ? 'AO ON, Animation Overrider' : 'AO OFF, Animation Overrider'}
           onClick={() => app.ao.toggleEnabled()}
           style={{
             height: '26px',
@@ -285,7 +292,7 @@ export default function AOFloater() {
             cursor: 'pointer',
           }}
         >
-          <Icon name="person-standing" size={13} />
+          <Icon name="person-standing" size={13} aria-hidden="true" />
           {snap.enabled ? 'AO ON' : 'AO OFF'}
         </button>
 
@@ -403,6 +410,7 @@ export default function AOFloater() {
           style={{
             flex: 'none',
             display: 'flex',
+            flexWrap: 'wrap',
             alignItems: 'center',
             gap: '6px',
             padding: '7px 10px',
@@ -410,13 +418,16 @@ export default function AOFloater() {
             background: V.bg,
           }}
         >
+          <label htmlFor="ao-new-set-name" style={labelStyle}>
+            Set Name
+          </label>
           <input
+            id="ao-new-set-name"
             type="text"
-            aria-label="New animation set name"
             placeholder="Animation set name (e.g. Casual, Formal, Dance)..."
             value={profileInput}
             onChange={(e) => setProfileInput(e.target.value)}
-            style={{ ...inputStyle, flex: 1 }}
+            style={{ ...inputStyle, flex: 1, minWidth: '140px' }}
             autoFocus
           />
           <button type="submit" style={btnStyle(true)}>
@@ -434,6 +445,7 @@ export default function AOFloater() {
           style={{
             flex: 'none',
             display: 'flex',
+            flexWrap: 'wrap',
             alignItems: 'center',
             gap: '6px',
             padding: '7px 10px',
@@ -441,12 +453,15 @@ export default function AOFloater() {
             background: V.bg,
           }}
         >
+          <label htmlFor="ao-rename-set-name" style={labelStyle}>
+            New Name
+          </label>
           <input
+            id="ao-rename-set-name"
             type="text"
-            aria-label="Rename animation set"
             value={profileInput}
             onChange={(e) => setProfileInput(e.target.value)}
-            style={{ ...inputStyle, flex: 1 }}
+            style={{ ...inputStyle, flex: 1, minWidth: '140px' }}
             autoFocus
           />
           <button type="submit" style={btnStyle(true)}>
@@ -472,9 +487,12 @@ export default function AOFloater() {
           }}
         >
           <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
+            <label htmlFor="ao-import-set-name" style={labelStyle}>
+              Set Name
+            </label>
             <input
+              id="ao-import-set-name"
               type="text"
-              aria-label="Imported set name"
               placeholder="Imported profile name..."
               value={profileInput}
               onChange={(e) => setProfileInput(e.target.value)}
@@ -506,21 +524,26 @@ export default function AOFloater() {
               </>
             )}
           </div>
-          <textarea
-            aria-label="AO Notecard Configuration Text"
-            placeholder="[ Standing ]Stand1|Stand2&#10;[ Walking ]Walk1"
-            value={notecardText}
-            onChange={(e) => setNotecardText(e.target.value)}
-            rows={3}
-            style={{
-              ...inputStyle,
-              height: 'auto',
-              padding: '6px 8px',
-              resize: 'vertical',
-              fontFamily: 'monospace',
-              fontSize: '11px',
-            }}
-          />
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+            <label htmlFor="ao-notecard-text" style={labelStyle}>
+              Notecard Configuration
+            </label>
+            <textarea
+              id="ao-notecard-text"
+              placeholder="[ Standing ]Stand1|Stand2&#10;[ Walking ]Walk1"
+              value={notecardText}
+              onChange={(e) => setNotecardText(e.target.value)}
+              rows={3}
+              style={{
+                ...inputStyle,
+                height: 'auto',
+                padding: '6px 8px',
+                resize: 'vertical',
+                fontFamily: 'monospace',
+                fontSize: '11px',
+              }}
+            />
+          </div>
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '6px' }}>
             <button type="button" onClick={() => setProfileMode(null)} style={btnStyle()}>
               Cancel
@@ -550,8 +573,9 @@ export default function AOFloater() {
           }}
         >
           <span>{formError || importFeedback}</span>
-          <button
-            type="button"
+          <TouchTarget
+            minSize={24}
+            padding="2px"
             onClick={() => {
               setFormError('');
               setImportFeedback(null);
@@ -560,13 +584,12 @@ export default function AOFloater() {
               background: 'none',
               border: 'none',
               color: 'inherit',
-              cursor: 'pointer',
               fontWeight: 700,
             }}
             aria-label="Dismiss message"
           >
             &times;
-          </button>
+          </TouchTarget>
         </div>
       )}
 
@@ -657,32 +680,30 @@ export default function AOFloater() {
               background: V.surf2,
             }}
           >
-            <button
-              type="button"
+            <TouchTarget
+              minSize={24}
               onClick={() => setStateFilter('primary')}
               aria-pressed={stateFilter === 'primary'}
               style={{
                 ...btnStyle(stateFilter === 'primary'),
                 flex: 1,
-                height: '22px',
                 padding: '0 4px',
               }}
             >
               Core
-            </button>
-            <button
-              type="button"
+            </TouchTarget>
+            <TouchTarget
+              minSize={24}
               onClick={() => setStateFilter('all')}
               aria-pressed={stateFilter === 'all'}
               style={{
                 ...btnStyle(stateFilter === 'all'),
                 flex: 1,
-                height: '22px',
                 padding: '0 4px',
               }}
             >
               All ({AO_STATE_DEFINITIONS.length})
-            </button>
+            </TouchTarget>
           </div>
 
           <div
@@ -723,16 +744,29 @@ export default function AOFloater() {
                   }}
                 >
                   <span style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
-                    <span
-                      aria-hidden="true"
-                      style={{
-                        width: '6px',
-                        height: '6px',
-                        borderRadius: '50%',
-                        flex: 'none',
-                        background: isCurrentLocomotion ? V.pri : V.outv,
-                      }}
-                    />
+                    {isCurrentLocomotion ? (
+                      <Icon
+                        name="play"
+                        size={10}
+                        aria-hidden="true"
+                        data-locomotion-indicator="active"
+                        style={{ color: V.pri, fill: V.pri, flex: 'none' }}
+                      />
+                    ) : (
+                      <span
+                        aria-hidden="true"
+                        data-locomotion-indicator="inactive"
+                        style={{
+                          width: '8px',
+                          height: '8px',
+                          borderRadius: '50%',
+                          border: `1.5px solid ${V.outv}`,
+                          background: 'transparent',
+                          boxSizing: 'border-box',
+                          flex: 'none',
+                        }}
+                      />
+                    )}
                     <span
                       style={{
                         overflow: 'hidden',
@@ -741,6 +775,7 @@ export default function AOFloater() {
                       }}
                     >
                       {def.label}
+                      {isCurrentLocomotion && <span className="sr-only"> (Active locomotion)</span>}
                     </span>
                   </span>
                   <span style={{ display: 'flex', alignItems: 'center', gap: '4px', flex: 'none' }}>
@@ -807,26 +842,26 @@ export default function AOFloater() {
             </div>
             {selectedState === 'stand' && stateAnimations.length > 1 && (
               <div style={{ display: 'flex', gap: '4px' }}>
-                <button
-                  type="button"
+                <TouchTarget
+                  minSize={24}
                   aria-label="Previous Stand"
                   onClick={() => app.ao.previousStand()}
-                  style={{ ...btnStyle(), height: '22px', padding: '0 7px' }}
+                  style={{ ...btnStyle(), padding: '0 7px' }}
                   title="Switch to previous standing animation"
                 >
-                  <Icon name="chevron-left" size={12} />
+                  <Icon name="chevron-left" size={12} aria-hidden="true" />
                   Prev
-                </button>
-                <button
-                  type="button"
+                </TouchTarget>
+                <TouchTarget
+                  minSize={24}
                   aria-label="Next Stand"
                   onClick={() => app.ao.nextStand()}
-                  style={{ ...btnStyle(), height: '22px', padding: '0 7px' }}
+                  style={{ ...btnStyle(), padding: '0 7px' }}
                   title="Switch to next standing animation"
                 >
                   Next
-                  <Icon name="chevron-right" size={12} />
-                </button>
+                  <Icon name="chevron-right" size={12} aria-hidden="true" />
+                </TouchTarget>
               </div>
             )}
           </div>
@@ -943,8 +978,8 @@ export default function AOFloater() {
                             flex: 'none',
                           }}
                         >
-                          <button
-                            type="button"
+                          <TouchTarget
+                            minSize={24}
                             aria-label={`Move ${entry.name} up`}
                             disabled={idx === 0}
                             onClick={() =>
@@ -957,15 +992,15 @@ export default function AOFloater() {
                             }
                             style={{
                               ...btnStyle(),
-                              height: '22px',
                               padding: '0 5px',
                               opacity: idx === 0 ? 0.4 : 1,
+                              cursor: idx === 0 ? 'not-allowed' : 'pointer',
                             }}
                           >
-                            <Icon name="chevron-up" size={11} />
-                          </button>
-                          <button
-                            type="button"
+                            <Icon name="chevron-up" size={11} aria-hidden="true" />
+                          </TouchTarget>
+                          <TouchTarget
+                            minSize={24}
                             aria-label={`Move ${entry.name} down`}
                             disabled={idx === stateAnimations.length - 1}
                             onClick={() =>
@@ -978,15 +1013,16 @@ export default function AOFloater() {
                             }
                             style={{
                               ...btnStyle(),
-                              height: '22px',
                               padding: '0 5px',
                               opacity: idx === stateAnimations.length - 1 ? 0.4 : 1,
+                              cursor:
+                                idx === stateAnimations.length - 1 ? 'not-allowed' : 'pointer',
                             }}
                           >
-                            <Icon name="chevron-down" size={11} />
-                          </button>
-                          <button
-                            type="button"
+                            <Icon name="chevron-down" size={11} aria-hidden="true" />
+                          </TouchTarget>
+                          <TouchTarget
+                            minSize={24}
                             aria-label={`Remove ${entry.name}`}
                             onClick={() =>
                               app.ao.removeAnimationFromState(
@@ -995,10 +1031,10 @@ export default function AOFloater() {
                                 entry.id,
                               )
                             }
-                            style={{ ...btnStyle(false, true), height: '22px', padding: '0 6px' }}
+                            style={{ ...btnStyle(false, true), padding: '0 6px' }}
                           >
                             Remove
-                          </button>
+                          </TouchTarget>
                         </div>
                       </div>
 
@@ -1028,14 +1064,21 @@ export default function AOFloater() {
             }}
           >
             <div style={{ display: 'flex', gap: '5px', alignItems: 'center', flexWrap: 'wrap' }}>
-              <input
-                type="search"
-                aria-label="Filter inventory animations"
-                placeholder="Filter inventory animations..."
-                value={invSearch}
-                onChange={(e) => setInvSearch(e.target.value)}
-                style={{ ...inputStyle, width: '150px', flex: 'none' }}
-              />
+              <div
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', flex: 'none' }}
+              >
+                <label htmlFor="ao-inv-filter" style={labelStyle}>
+                  Filter
+                </label>
+                <input
+                  id="ao-inv-filter"
+                  type="search"
+                  placeholder="Filter inventory animations..."
+                  value={invSearch}
+                  onChange={(e) => setInvSearch(e.target.value)}
+                  style={{ ...inputStyle, width: '150px', flex: 'none' }}
+                />
+              </div>
               <select
                 aria-label="Choose inventory animation"
                 value={selectedInvItemId}
@@ -1070,22 +1113,47 @@ export default function AOFloater() {
               onSubmit={handleAddManualUuid}
               style={{ display: 'flex', gap: '5px', alignItems: 'center', flexWrap: 'wrap' }}
             >
-              <input
-                type="text"
-                aria-label="Animation asset UUID"
-                placeholder="Animation Asset UUID..."
-                value={manualUuid}
-                onChange={(e) => setManualUuid(e.target.value)}
-                style={{ ...inputStyle, flex: 1, minWidth: '160px', fontFamily: 'monospace' }}
-              />
-              <input
-                type="text"
-                aria-label="Animation label"
-                placeholder="Label (optional)"
-                value={manualLabel}
-                onChange={(e) => setManualLabel(e.target.value)}
-                style={{ ...inputStyle, width: '120px' }}
-              />
+              <div
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  flex: '1 1 200px',
+                  minWidth: 0,
+                }}
+              >
+                <label htmlFor="ao-manual-uuid" style={labelStyle}>
+                  Asset UUID
+                </label>
+                <input
+                  id="ao-manual-uuid"
+                  type="text"
+                  placeholder="Animation Asset UUID..."
+                  value={manualUuid}
+                  onChange={(e) => setManualUuid(e.target.value)}
+                  style={{ ...inputStyle, flex: 1, minWidth: '120px', fontFamily: 'monospace' }}
+                />
+              </div>
+              <div
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  flex: '0 1 auto',
+                }}
+              >
+                <label htmlFor="ao-manual-label" style={labelStyle}>
+                  Label
+                </label>
+                <input
+                  id="ao-manual-label"
+                  type="text"
+                  placeholder="Label (optional)"
+                  value={manualLabel}
+                  onChange={(e) => setManualLabel(e.target.value)}
+                  style={{ ...inputStyle, width: '120px' }}
+                />
+              </div>
               <button type="submit" style={btnStyle()}>
                 Assign UUID
               </button>
@@ -1179,31 +1247,30 @@ export default function AOFloater() {
             type="number"
             min={MIN_STAND_INTERVAL_SEC}
             max={MAX_STAND_INTERVAL_SEC}
-            aria-label="Stand Cycle Interval Seconds"
             value={snap.standIntervalSec}
             onChange={(e) =>
               app.ao.setPreferences({ standIntervalSec: Number(e.target.value) || 30 })
             }
-            style={{ ...inputStyle, width: '58px', height: '23px', textAlign: 'right' }}
+            style={{ ...inputStyle, width: '58px', height: '24px', textAlign: 'right' }}
           />
-          <button
-            type="button"
+          <TouchTarget
+            minSize={24}
             aria-label="Cycle Previous Stand"
             onClick={() => app.ao.previousStand()}
-            style={{ ...btnStyle(), height: '23px', padding: '0 6px' }}
+            style={{ ...btnStyle(), padding: '0 6px' }}
             title="Previous Stand"
           >
-            <Icon name="chevron-left" size={12} />
-          </button>
-          <button
-            type="button"
+            <Icon name="chevron-left" size={12} aria-hidden="true" />
+          </TouchTarget>
+          <TouchTarget
+            minSize={24}
             aria-label="Cycle Next Stand"
             onClick={() => app.ao.nextStand()}
-            style={{ ...btnStyle(), height: '23px', padding: '0 6px' }}
+            style={{ ...btnStyle(), padding: '0 6px' }}
             title="Next Stand"
           >
-            <Icon name="chevron-right" size={12} />
-          </button>
+            <Icon name="chevron-right" size={12} aria-hidden="true" />
+          </TouchTarget>
         </div>
       </div>
     </div>

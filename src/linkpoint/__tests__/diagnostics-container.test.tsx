@@ -54,10 +54,11 @@ describe('Tabbed Diagnostics Suite: Container, Telemetry & Capability Explorer',
     mounted = await mountScreen(DiagnosticsContainer);
     const host = mounted.host;
 
-    // Checks panel container role and id
+    // Checks panel container role, id, and aria-labelledby
     const panel = host.querySelector('[role="tabpanel"]');
     expect(panel).not.toBeNull();
     expect(panel?.getAttribute('id')).toBe('panel-diagnostics-telemetry');
+    expect(panel?.getAttribute('aria-labelledby')).toBe('tab-diagnostics-telemetry');
     expect(panel?.getAttribute('aria-label')).toBe('Telemetry Overview');
 
     // Telemetry dashboard KPI cards and ping probe button
@@ -256,6 +257,12 @@ describe('Tabbed Diagnostics Suite: Container, Telemetry & Capability Explorer',
     });
 
     const host = mounted.host;
-    expect(host.querySelector('#panel-diagnostics-telemetry')).not.toBeNull();
+    const panels = host.querySelectorAll('[role="tabpanel"]');
+    expect(panels.length).toBe(1);
+    const panel = host.querySelector('#panel-diagnostics-telemetry');
+    expect(panel).not.toBeNull();
+    expect(panel?.getAttribute('aria-labelledby')).toBe('tab-diagnostics-telemetry');
+    const activeTab = host.querySelector('#tab-diagnostics-telemetry');
+    expect(activeTab?.getAttribute('aria-controls')).toBe('panel-diagnostics-telemetry');
   });
 });

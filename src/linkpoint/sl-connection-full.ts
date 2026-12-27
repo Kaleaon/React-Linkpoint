@@ -21,7 +21,7 @@ export class SLConnectionFull extends Utils.EventEmitter {
   public simAddress: string | null = null;
   public simPort: number | null = null;
   public seedCapability: string | null = null;
-  public capabilities: Record<string, string> = {};
+  public capabilities: Record<string, string | boolean> = {};
 
   public inventoryRoot: string | null = null;
   public eventQueueRunning: boolean = false;
@@ -142,6 +142,36 @@ export class SLConnectionFull extends Utils.EventEmitter {
         this.emit('script-dialog', data);
       });
     }
+    for (const name of ['script_question', 'script-question']) {
+      slBridge.on(name, (data: any) => {
+        this.emit('script_question', data);
+        this.emit('script-question', data);
+      });
+    }
+    for (const name of ['load_url', 'load-url']) {
+      slBridge.on(name, (data: any) => {
+        this.emit('load_url', data);
+        this.emit('load-url', data);
+      });
+    }
+    for (const name of ['script_teleport', 'script-teleport']) {
+      slBridge.on(name, (data: any) => {
+        this.emit('script_teleport', data);
+        this.emit('script-teleport', data);
+      });
+    }
+    for (const name of ['script_control_change', 'script-control-change']) {
+      slBridge.on(name, (data: any) => {
+        this.emit('script_control_change', data);
+        this.emit('script-control-change', data);
+      });
+    }
+    for (const name of ['script_running_reply', 'script-running-reply']) {
+      slBridge.on(name, (data: any) => {
+        this.emit('script_running_reply', data);
+        this.emit('script-running-reply', data);
+      });
+    }
     forward('lure', 'lure');
     for (const name of ['inventory_offer', 'inventory-offer']) {
       slBridge.on(name, (data: any) => {
@@ -170,6 +200,9 @@ export class SLConnectionFull extends Utils.EventEmitter {
     }
     forward('gestures-activated', 'gestures_activated');
     forward('gestures-deactivated', 'gestures_deactivated');
+    slBridge.on('capabilities', (caps: any) => {
+      this.applyCapabilitiesMap(caps, true);
+    });
     // Everything else the session announces is scene data: objects, assets, textures, terrain, environment...
     for (const type of [
       'object-add',
@@ -218,7 +251,7 @@ export class SLConnectionFull extends Utils.EventEmitter {
   public clearRegionCapabilities(regionInfo?: {
     seed_capability?: string | null;
     seedCapability?: string | null;
-    capabilities?: Record<string, string> | null;
+    capabilities?: Record<string, string | boolean> | null;
     regionName?: string | null;
   }) {
     this.capabilities =
@@ -247,10 +280,7 @@ export class SLConnectionFull extends Utils.EventEmitter {
     this.sessionId = String(loginResult.sessionId ?? loginResult.session_id);
     this.circuitCode = Number(loginResult.circuit_code) || null;
     this.seedCapability = loginResult.seed_capability || loginResult.seedCapability || null;
-    this.capabilities =
-      loginResult.capabilities && typeof loginResult.capabilities === 'object'
-        ? { ...loginResult.capabilities }
-        : {};
+    this.capabilities = {};
     this.circuitContext.updateCircuit({
       agentId: this.agentId,
       sessionId: this.sessionId,
@@ -263,8 +293,21 @@ export class SLConnectionFull extends Utils.EventEmitter {
     this.setState('CONNECTED');
     this.connected = true;
 
-    if (Object.keys(this.capabilities).length > 0) {
-      this.emit('capabilities_ready', this.capabilities);
+    if (
+      loginResult?.capabilities &&
+      typeof loginResult.capabilities === 'object' &&
+      Object.keys(loginResult.capabilities).length > 0
+    ) {
+      this.applyCapabilitiesMap(loginResult.capabilities, true);
+    } else if (slBridge.connected) {
+      void slBridge
+        .getCapabilities()
+        .then((caps) => {
+          if (caps && typeof caps === 'object' && Object.keys(caps).length > 0) {
+            this.applyCapabilitiesMap(caps, true);
+          }
+        })
+        .catch(() => {});
     }
 
     try {
@@ -295,7 +338,7 @@ export class SLConnectionFull extends Utils.EventEmitter {
           'Synthetic grid sessions have been removed; select a live Second Life or OpenSim endpoint',
         );
       }
-      const loginUrl = SLProtocol.getLoginUrl(gridId) || gridId;
+      const loginUrl = SLProtocol.getLoginUrl(gridId);
       if (!loginUrl) throw new Error('Invalid or insecure grid selected');
       this.attachBridge();
       const loginResult = await slBridge.connect({
@@ -333,14 +376,17 @@ export class SLConnectionFull extends Utils.EventEmitter {
   async fetchCapabilities() {
     try {
       if (slBridge.connected && !this.seedCapability) {
-        const bridged = await slBridge.fetchCapabilities();
-        if (bridged) {
-          this.seedCapability = bridged.seedCapability || this.seedCapability;
-          if (bridged.capabilities && typeof bridged.capabilities === 'object') {
-            this.capabilities = { ...bridged.capabilities };
-            this.emit('capabilities_ready', this.capabilities);
-            return;
+        const bridged: any = await slBridge.fetchCapabilities();
+        if (bridged && typeof bridged === 'object') {
+          if (bridged.seedCapability) {
+            this.seedCapability = bridged.seedCapability;
           }
+          const capMap =
+            bridged.capabilities && typeof bridged.capabilities === 'object'
+              ? bridged.capabilities
+              : bridged;
+          this.applyCapabilitiesMap(capMap, false);
+          return;
         }
       }
       if (!this.seedCapability) return;
@@ -370,7 +416,27 @@ export class SLConnectionFull extends Utils.EventEmitter {
     }
   }
 
+  private applyCapabilitiesMap(caps: any, sanitizeToBoolean = false) {
+    if (!caps || typeof caps !== 'object') return;
+    const next: Record<string, string | boolean> = {};
+    for (const [name, value] of Object.entries(caps)) {
+      if (sanitizeToBoolean) {
+        if (value === true || (typeof value === 'string' && value.trim().length > 0)) {
+          next[name] = true;
+        }
+      } else if (typeof value === 'string' || typeof value === 'boolean') {
+        next[name] = value;
+      }
+    }
+    this.capabilities = next;
+    this.emit('capabilities_ready', this.capabilities);
+  }
+
   startEventQueue() {
+    if (slBridge.connected) return;
+    if (typeof this.capabilities.EventQueueGet !== 'string' || !this.capabilities.EventQueueGet) {
+      return;
+    }
     if (this.eventQueueRunning) return;
     this.eventQueueRunning = true;
     this.pollEventQueue();
@@ -378,9 +444,17 @@ export class SLConnectionFull extends Utils.EventEmitter {
 
   async pollEventQueue() {
     if (!this.eventQueueRunning) return;
+    if (slBridge.connected) {
+      this.eventQueueRunning = false;
+      return;
+    }
 
     try {
       const url = this.capabilities.EventQueueGet;
+      if (typeof url !== 'string' || !url) {
+        this.eventQueueRunning = false;
+        return;
+      }
       const body = this.lastEventId
         ? LLSD.buildXML({ ack: this.lastEventId, done: false })
         : LLSD.buildXML({ done: false });
@@ -646,6 +720,36 @@ export class SLConnectionFull extends Utils.EventEmitter {
     return slBridge.respondScriptDialog(request);
   }
 
+  /** Answer a ScriptQuestion (Low 188) by sending ScriptAnswerYes (Low 132). */
+  async answerScriptQuestion(request: { id: string; grant?: boolean; questions?: number }) {
+    this.requireConnected();
+    return slBridge.answerScriptQuestion(request);
+  }
+
+  /** Revoke script permissions on an object via RevokePermissions (Low 193). */
+  async revokePermissions(request: { objectId: string; permissions?: number }) {
+    this.requireConnected();
+    return slBridge.revokePermissions(request);
+  }
+
+  /** Release all script-captured avatar controls via ForceScriptControlRelease (Low 192). */
+  async forceReleaseScriptControls() {
+    this.requireConnected();
+    return slBridge.forceReleaseScriptControls();
+  }
+
+  /** Confirm an HTTPS-only LoadURL (Low 194) prompt. */
+  async confirmLoadURL(request: { id: string }) {
+    this.requireConnected();
+    return slBridge.confirmLoadURL(request);
+  }
+
+  /** Accept a ScriptTeleportRequest (Low 195) prompt. */
+  async acceptScriptTeleport(request: { id: string }) {
+    this.requireConnected();
+    return slBridge.acceptScriptTeleport(request);
+  }
+
   /** Accept a teleport lure. Resolves when the grid reports the teleport result. */
   async acceptLure(id: string, senderId?: string, senderName?: string) {
     const destination = senderName?.trim() || 'Destination';
@@ -839,6 +943,11 @@ export class SLConnectionFull extends Utils.EventEmitter {
     await slBridge.sendInstantMessage(recipientId, message);
   }
 
+  async sendIMTypingState(recipientId: string, isTyping: boolean) {
+    if (!this.connected) throw new Error('Not connected to a grid');
+    await slBridge.sendIMTypingState(recipientId, isTyping);
+  }
+
   /** Download an animation asset (custom/uploaded animations) as raw bytes. */
   /** Request a sound asset; it arrives later as a `sound-asset` event. */
   async fetchSound(id: string): Promise<void> {
@@ -869,6 +978,42 @@ export class SLConnectionFull extends Utils.EventEmitter {
   async saveNotecard(params: { itemId: string; data?: string; text?: string }) {
     if (!this.connected) throw new Error('Not connected to a grid');
     return await slBridge.saveNotecard(params);
+  }
+
+  async fetchLslSyntax() {
+    if (!this.connected) throw new Error('Not connected to a grid');
+    return await slBridge.fetchLslSyntax();
+  }
+
+  async fetchScript(id: string, itemId?: string, taskId?: string) {
+    if (!this.connected) throw new Error('Not connected to a grid');
+    return await slBridge.fetchScript(id, itemId, taskId);
+  }
+
+  async saveScript(params: {
+    itemId: string;
+    taskId?: string;
+    source: string;
+    target?: 'mono' | 'lsl2' | 'luau';
+    isRunning?: boolean;
+  }) {
+    if (!this.connected) throw new Error('Not connected to a grid');
+    return await slBridge.saveScript(params);
+  }
+
+  async getScriptRunning(params: { objectId: string; itemId: string }) {
+    if (!this.connected) throw new Error('Not connected to a grid');
+    return await slBridge.getScriptRunning(params);
+  }
+
+  async setScriptRunning(params: { objectId: string; itemId: string; running: boolean }) {
+    if (!this.connected) throw new Error('Not connected to a grid');
+    return await slBridge.setScriptRunning(params);
+  }
+
+  async resetScript(params: { objectId: string; itemId: string }) {
+    if (!this.connected) throw new Error('Not connected to a grid');
+    return await slBridge.resetScript(params);
   }
 
   async createLandmark(params: {
@@ -944,8 +1089,13 @@ export class SLConnectionFull extends Utils.EventEmitter {
     return slBridge.fetchFriends();
   }
 
-  getCapability(name: string) {
-    return this.capabilities[name];
+  getCapability(name: string): string | undefined {
+    const entry = this.capabilities[name];
+    return typeof entry === 'string' && entry.trim().length > 0 ? entry : undefined;
+  }
+  hasCapability(name: string): boolean {
+    const entry = this.capabilities[name];
+    return entry === true || (typeof entry === 'string' && entry.trim().length > 0);
   }
   private setState(newState: string) {
     this.state = newState;

@@ -161,13 +161,44 @@ class MeshAndSceneTest {
         fun terse(id: Long, x: Float): ByteArray {
             val d = WireWriter().u32(id).u8(0).u8(0).vec3(x, 9f, 9f)
                 .u16(32768).u16(32768).u16(32768).u16(32768).u16(32768).u16(32768) // velocity, acceleration
-                .u16(0).u16(0).u16(0).u16(65535)                                    // rotation
+                .u16(32768).u16(32768).u16(32768).u16(65535)                        // identity rotation (0, 0, 0, 1)
                 .u16(32768).u16(32768).u16(32768).toByteArray()
             return WireWriter().u64(0).u16(0).u8(1).bin1(d).bin2(ByteArray(0)).toByteArray()
         }
         assertTrue(store.process(Received(Msg.ImprovedTerseObjectUpdate, terse(5, 77f))).isEmpty())
-        assertEquals(77f, store.get(5)!!.position.x, 1e-4f)
+        val moved = store.get(5)!!
+        assertEquals(77f, moved.position.x, 1e-4f)
+        assertEquals(0f, moved.rotation.x, 1e-3f)
+        assertEquals(0f, moved.rotation.y, 1e-3f)
+        assertEquals(0f, moved.rotation.z, 1e-3f)
+        assertEquals(1f, moved.rotation.w, 1e-3f)
+        val norm = kotlin.math.sqrt(
+            moved.rotation.x * moved.rotation.x +
+                moved.rotation.y * moved.rotation.y +
+                moved.rotation.z * moved.rotation.z +
+                moved.rotation.w * moved.rotation.w,
+        )
+        assertEquals(1f, norm, 1e-3f)
         assertEquals(listOf(99L), store.process(Received(Msg.ImprovedTerseObjectUpdate, terse(99, 1f))))
+    }
+
+    @Test fun terseUpdatePreservesNonTrivialUnitQuaternion() {
+        val expectedRot = Quat.aroundZ(0.8f)
+        val body = app.linkpoint.core.mock.ObjectPackets.terse(5L, Vec3(12f, 34f, 56f), expectedRot)
+        val motion = ObjectDecoder.decode(Msg.ImprovedTerseObjectUpdate, body).single() as ObjectChange.Motion
+        assertEquals(5L, motion.localId)
+        assertEquals(12f, motion.position.x, 1e-4f)
+        assertEquals(expectedRot.x, motion.rotation.x, 1e-3f)
+        assertEquals(expectedRot.y, motion.rotation.y, 1e-3f)
+        assertEquals(expectedRot.z, motion.rotation.z, 1e-3f)
+        assertEquals(expectedRot.w, motion.rotation.w, 1e-3f)
+        val norm = kotlin.math.sqrt(
+            motion.rotation.x * motion.rotation.x +
+                motion.rotation.y * motion.rotation.y +
+                motion.rotation.z * motion.rotation.z +
+                motion.rotation.w * motion.rotation.w,
+        )
+        assertEquals(1f, norm, 1e-3f)
     }
 
     @Test fun killAndCachedMessages() {

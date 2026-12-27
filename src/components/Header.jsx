@@ -289,7 +289,7 @@ export function PivotHead({ title, subtitle, scr }) {
             minHeight: '24px',
             font: '300 42px/1 ' + t.dfont,
             color: V.ink2,
-            opacity: 0.35,
+            opacity: 1,
             cursor: 'pointer',
             textTransform: 'lowercase',
             letterSpacing: '-.02em',

@@ -26,10 +26,14 @@ describe('server payload limit handling', () => {
   it('accepts JSON bodies larger than 1MB without PayloadTooLargeError', async () => {
     // Create a 2.5MB payload
     const largeString = 'a'.repeat(2.5 * 1024 * 1024);
-    const res = await fetch(`${baseUrl}/api/sl/cache/inventory`, {
+    const res = await fetch(`${baseUrl}/api/sl/call`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ agentId: 'test-agent', inventoryData: { blob: largeString } }),
+      body: JSON.stringify({
+        sessionId: 'test-session',
+        method: 'noop',
+        params: { blob: largeString },
+      }),
     });
 
     expect(res.status).not.toBe(413);

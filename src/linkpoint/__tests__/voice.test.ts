@@ -3,7 +3,13 @@ import { VoiceManager } from '../voice';
 import { slBridge } from '../sl-bridge';
 
 vi.mock('../sl-bridge', () => ({
-  slBridge: { voiceProvision: vi.fn(), voiceSignal: vi.fn(), voiceLogout: vi.fn() },
+  slBridge: {
+    voiceProvision: vi.fn(),
+    voiceSignal: vi.fn(),
+    voiceLogout: vi.fn(),
+    on: vi.fn(),
+    off: vi.fn(),
+  },
 }));
 
 const SELF = '11111111-2222-3333-4444-555555555555';
@@ -185,6 +191,33 @@ describe('VoiceManager (official SL WebRTC voice)', () => {
     expect(spatial[0].lp).toEqual(spatial[0].sp);
     vi.advanceTimersByTime(1000);
     expect(parsed(lastPeer.channel).filter((m) => m.sp)).toHaveLength(1); // unchanged, not resent
+    await voice.disconnect();
+  });
+
+  it('defaults ear location to Camera when camera pose is present and falls back to Avatar before then', async () => {
+    const voice = await connected();
+    lastPeer.channel.onopen!();
+    voice.setRegionOrigin([0, 0]);
+    voice.updateSpatial({
+      avatarPosition: [10, 20, 30],
+      avatarRotation: [0, 0, 0, 1],
+    });
+    vi.advanceTimersByTime(150);
+    const first = parsed(lastPeer.channel).filter((m) => m.sp);
+    expect(first).toHaveLength(1);
+    expect(first[0].lp).toEqual({ x: 1000, y: 2000, z: 3100 });
+    expect(first[0].lh).toEqual({ x: 0, y: 0, z: 0, w: 100 });
+
+    voice.updateSpatial({
+      cameraPosition: [5, 15, 34],
+      cameraRotation: [0, 0, 0.7071, 0.7071],
+    });
+    vi.advanceTimersByTime(150);
+    const second = parsed(lastPeer.channel).filter((m) => m.sp);
+    expect(second).toHaveLength(2);
+    expect(second[1].sp).toEqual({ x: 1000, y: 2000, z: 3100 });
+    expect(second[1].lp).toEqual({ x: 500, y: 1500, z: 3400 });
+    expect(second[1].lh).toEqual({ x: 0, y: 0, z: 70, w: 70 });
     await voice.disconnect();
   });
 
@@ -605,24 +638,57 @@ describe('VoiceManager reconnecting', () => {
     });
     await voice.disconnect();
   });
+
+  it('does not retry unsupported voice server errors or invalid answers', async () => {
+    const voice = new VoiceManager();
+    voice.setRandom(() => 0);
+    const retrying = vi.fn();
+    voice.on('retrying', retrying);
+
+    (slBridge.voiceProvision as any).mockRejectedValueOnce(
+      new Error('WebRTC voice is not supported in this region (VoiceServerType: vivox)'),
+    );
+    await expect(voice.connect({ grid: 'agni' })).rejects.toThrow(/WebRTC voice is not supported/);
+    expect(voice.state).toBe('error');
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(slBridge.voiceProvision).toHaveBeenCalledTimes(1);
+    expect(retrying).not.toHaveBeenCalled();
+
+    (slBridge.voiceProvision as any).mockResolvedValueOnce({ viewer_session: 'x' });
+    await expect(voice.connect({ grid: 'agni' })).rejects.toThrow(/invalid answer/);
+    expect(voice.state).toBe('error');
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(slBridge.voiceProvision).toHaveBeenCalledTimes(2);
+    expect(retrying).not.toHaveBeenCalled();
+  });
 });
 
 describe('ViewerSession voice capabilities', () => {
   const { ViewerSession } = require('../../../core/viewer-session.cjs');
-  const session = (post: ReturnType<typeof vi.fn>) => {
+  const session = (
+    post: ReturnType<typeof vi.fn>,
+    features: Record<string, unknown> | null = { VoiceServerType: 'webrtc' },
+  ) => {
     const s = new ViewerSession(() => undefined);
+    const get = vi.fn(async () => features);
     s.currentRegion = () => ({
       caps: {
-        getCapability: async (name: string) => `https://sim/${name}`,
+        getCapability: async (name: string) => {
+          if (name === 'SimulatorFeatures' && features === null) {
+            throw new Error('Capability SimulatorFeatures not available');
+          }
+          return `https://sim/${name}`;
+        },
+        capsPerformXMLGet: get,
         capsPerformXMLPost: post,
       },
     });
-    return s;
+    return { s, get };
   };
 
   it('posts only whitelisted fields to the right capability', async () => {
     const post = vi.fn(async () => ({ ok: true }));
-    const s = session(post);
+    const { s, get } = session(post);
     await s.voiceProvision({
       body: {
         jsep: { type: 'offer', sdp: 'S' },
@@ -631,6 +697,7 @@ describe('ViewerSession voice capabilities', () => {
         evil: 1,
       },
     });
+    expect(get).toHaveBeenCalledWith('https://sim/SimulatorFeatures');
     expect(post).toHaveBeenCalledWith('https://sim/ProvisionVoiceAccountRequest', {
       jsep: { type: 'offer', sdp: 'S' },
       channel_type: 'local',
@@ -651,8 +718,57 @@ describe('ViewerSession voice capabilities', () => {
     });
   });
 
+  it('gates voiceProvision on SimulatorFeatures VoiceServerType === webrtc and re-checks on region change', async () => {
+    const post = vi.fn(async () => ({ ok: true }));
+    const { s: vivoxSession } = session(post, { VoiceServerType: 'vivox' });
+    await expect(
+      vivoxSession.voiceProvision({
+        body: { jsep: { type: 'offer', sdp: 'S' }, voice_server_type: 'webrtc' },
+      }),
+    ).rejects.toThrow(/WebRTC voice is not supported.*vivox/i);
+    expect(post).not.toHaveBeenCalled();
+
+    const { s: missingCapSession } = session(post, null);
+    await expect(
+      missingCapSession.voiceProvision({
+        body: { jsep: { type: 'offer', sdp: 'S' }, voice_server_type: 'webrtc' },
+      }),
+    ).rejects.toThrow(/WebRTC voice is not supported/i);
+    expect(post).not.toHaveBeenCalled();
+
+    // Region teleport yields a new caps instance and re-checks SimulatorFeatures.
+    const capsA = {
+      getCapability: async (name: string) => `https://region-a/${name}`,
+      capsPerformXMLGet: vi.fn(async () => ({ VoiceServerType: 'webrtc' })),
+      capsPerformXMLPost: vi.fn(async () => ({ viewer_session: 'vs-a' })),
+    };
+    const capsB = {
+      getCapability: async (name: string) => `https://region-b/${name}`,
+      capsPerformXMLGet: vi.fn(async () => ({ VoiceServerType: 'vivox' })),
+      capsPerformXMLPost: vi.fn(async () => ({ viewer_session: 'vs-b' })),
+    };
+    let activeCaps: any = capsA;
+    const teleportSession = new ViewerSession(() => undefined);
+    teleportSession.currentRegion = () => ({ caps: activeCaps });
+
+    await teleportSession.voiceProvision({
+      body: { jsep: { type: 'offer', sdp: 'S' }, voice_server_type: 'webrtc' },
+    });
+    expect(capsA.capsPerformXMLGet).toHaveBeenCalledTimes(1);
+    expect(capsA.capsPerformXMLPost).toHaveBeenCalledTimes(1);
+
+    activeCaps = capsB;
+    await expect(
+      teleportSession.voiceProvision({
+        body: { jsep: { type: 'offer', sdp: 'S' }, voice_server_type: 'webrtc' },
+      }),
+    ).rejects.toThrow(/WebRTC voice is not supported/i);
+    expect(capsB.capsPerformXMLGet).toHaveBeenCalledTimes(1);
+    expect(capsB.capsPerformXMLPost).not.toHaveBeenCalled();
+  });
+
   it('rejects other voice servers, missing offers and empty signaling', async () => {
-    const s = session(vi.fn());
+    const { s } = session(vi.fn());
     await expect(
       s.voiceProvision({ body: { jsep: { type: 'offer', sdp: 'S' }, voice_server_type: 'vivox' } }),
     ).rejects.toThrow(/WebRTC/);
@@ -663,5 +779,44 @@ describe('ViewerSession voice capabilities', () => {
     await expect(
       s.voiceSignal({ body: { viewer_session: 'v', voice_server_type: 'webrtc' } }),
     ).rejects.toThrow(/candidates/);
+  });
+});
+
+describe('WorldViewer solo self-pose updates', () => {
+  it('emits self_pose_changed on ObjectUpdate, CoarseLocationUpdate, and solo handleAvatarPresence', async () => {
+    const { WorldViewer } = await import('../world');
+    const { Utils } = await import('../utils');
+    const protocol: any = new Utils.EventEmitter();
+    protocol.agentId = SELF;
+    protocol.authReply = { first_name: 'Self' };
+    protocol.isConnected = () => true;
+
+    const world = new WorldViewer(protocol);
+    const poses: Array<{ position: any; rotation: any }> = [];
+    world.on('self_pose_changed', (pose: any) => poses.push(pose));
+
+    // Solo presence update in an empty region (no nearby users, no scene object yet).
+    world.handleAvatarPresence({ id: SELF, position: [12, 34, 25] });
+    expect(poses).toHaveLength(1);
+    expect(poses[0]).toEqual({ position: [12, 34, 25], rotation: null });
+
+    // CoarseLocationUpdate with only self ("You") in the region.
+    protocol.emit('CoarseLocationUpdate', {
+      Location_Fields: [{ X: 50, Y: 60, Z: 10 }],
+      AgentData_Fields: [{ AgentID: SELF }],
+      Index_Field: { You: 0 },
+    });
+    expect(poses).toHaveLength(2);
+    expect(poses[1]).toEqual({ position: [50, 60, 40], rotation: null });
+
+    // ObjectUpdate delivers avatar position and rotation through upsertSceneObject -> followAvatar.
+    protocol.emit('ObjectUpdate', {
+      id: SELF,
+      avatar: true,
+      position: [52, 61, 40],
+      rotation: [0, 0, 0.7071, 0.7071],
+    });
+    expect(poses).toHaveLength(3);
+    expect(poses[2]).toEqual({ position: [52, 61, 40], rotation: [0, 0, 0.7071, 0.7071] });
   });
 });
