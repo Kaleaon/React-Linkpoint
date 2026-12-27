@@ -29,6 +29,7 @@ export default function PayDialog({ isOpen, onClose, target, onSuccess = null })
   const [quote, setQuote] = useState(null);
   const [quoteLoading, setQuoteLoading] = useState(false);
   const submittingRef = useRef(false);
+  const doneButtonRef = useRef(/** @type {HTMLButtonElement | null} */ (null));
 
   const currencySymbol = app.economy?.currencySymbol || 'L$';
   const isZeroCurrency = Boolean(app.economy?.isZeroCurrency);
@@ -153,6 +154,12 @@ export default function PayDialog({ isOpen, onClose, target, onSuccess = null })
       submittingRef.current = false;
     }
   }, [isOpen, targetId, targetName, targetType, itemPrice, quote, isCustomBlocked]);
+
+  useEffect(() => {
+    if (successTx) {
+      doneButtonRef.current?.focus();
+    }
+  }, [successTx]);
 
   if (!isOpen) return null;
 
@@ -329,7 +336,11 @@ export default function PayDialog({ isOpen, onClose, target, onSuccess = null })
         <div style={{ padding: '20px', overflowY: 'auto' }}>
           {successTx ? (
             /* Success State */
-            <div style={{ textAlign: 'center', padding: '12px 0' }}>
+            <div
+              role="status"
+              aria-live="polite"
+              style={{ textAlign: 'center', padding: '12px 0' }}
+            >
               <div
                 style={{
                   width: '48px',
@@ -343,7 +354,7 @@ export default function PayDialog({ isOpen, onClose, target, onSuccess = null })
                   marginBottom: '12px',
                 }}
               >
-                <Icon name="check" size={28} />
+                <Icon name="check" size={28} aria-hidden="true" />
               </div>
               <h4
                 style={{
@@ -385,6 +396,7 @@ export default function PayDialog({ isOpen, onClose, target, onSuccess = null })
                 </div>
               </div>
               <button
+                ref={doneButtonRef}
                 type="button"
                 onClick={onClose}
                 style={{
@@ -437,19 +449,26 @@ export default function PayDialog({ isOpen, onClose, target, onSuccess = null })
 
               {isExceedingBalance && (
                 <div
+                  role="alert"
                   style={{
                     padding: '10px 12px',
                     backgroundColor: 'rgba(225, 29, 72, 0.15)',
-                    border: '1px solid #f43f5e',
-                    borderRadius: '6px',
-                    color: '#fecdd3',
+                    border: `1px solid ${V.err || '#f43f5e'}`,
+                    borderRadius: V.rs,
+                    color: V.err || '#fecdd3',
                     fontSize: '13px',
+                    fontFamily: t.font,
                     display: 'flex',
                     alignItems: 'center',
                     gap: '8px',
                   }}
                 >
-                  <Icon name="alert-circle" size={16} style={{ flexShrink: 0, color: '#f43f5e' }} />
+                  <Icon
+                    name="alert-circle"
+                    size={16}
+                    aria-hidden="true"
+                    style={{ flexShrink: 0, color: V.err || '#f43f5e' }}
+                  />
                   <span>
                     Insufficient L$ balance. Available: {currencySymbol} {availableBalance}
                   </span>
@@ -488,6 +507,7 @@ export default function PayDialog({ isOpen, onClose, target, onSuccess = null })
 
               {error && (
                 <div
+                  role="alert"
                   style={{
                     padding: '10px 12px',
                     backgroundColor: 'rgba(225, 29, 72, 0.15)',
@@ -504,6 +524,7 @@ export default function PayDialog({ isOpen, onClose, target, onSuccess = null })
                   <Icon
                     name="alert-circle"
                     size={16}
+                    aria-hidden="true"
                     style={{ flexShrink: 0, color: V.err || '#f43f5e' }}
                   />
                   <span>{error}</span>
@@ -513,7 +534,8 @@ export default function PayDialog({ isOpen, onClose, target, onSuccess = null })
               {/* Quick-tip / Fast-pay Preset Amounts */}
               {dynamicButtons.length > 0 && (
                 <div>
-                  <label
+                  <div
+                    id="pay-presets-label"
                     style={{
                       display: 'block',
                       fontSize: '12px',
@@ -525,8 +547,10 @@ export default function PayDialog({ isOpen, onClose, target, onSuccess = null })
                   >
                     {targetType === 'object' ? 'Fast-pay Presets' : 'Quick-tip Presets'} (
                     {currencySymbol})
-                  </label>
+                  </div>
                   <div
+                    role="group"
+                    aria-labelledby="pay-presets-label"
                     style={{
                       display: 'grid',
                       gridTemplateColumns: `repeat(${Math.max(1, Math.min(dynamicButtons.length, 4))}, 1fr)`,
@@ -539,6 +563,7 @@ export default function PayDialog({ isOpen, onClose, target, onSuccess = null })
                         <button
                           key={preset}
                           type="button"
+                          aria-pressed={active}
                           disabled={loading || isZeroCurrency}
                           onClick={() => handlePresetSelect(preset)}
                           style={{
