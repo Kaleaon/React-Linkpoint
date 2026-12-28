@@ -122,9 +122,16 @@ object PrimVolume {
         val full = b <= 1e-4f && e >= 0.9999f
 
         if (kind == 5) {
+            val hollowAmt = if (p.profileHollow > 0.001f) p.profileHollow.coerceIn(0f, 0.95f) else 0f
             val n = max(3, ceil(detail / 2.0 * (e - b)).toInt() + 1)
             val pts = (0 until n).map { pointAt(5, b + (e - b) * it / (n - 1)) }
-            return Profile(listOf(Loop(pts, IntArray(n) { 1 }, BooleanArray(n) { it in 1 until n - 1 }, false)), 1, false, true, true)
+            val outerLoop = Loop(pts, IntArray(n) { 1 }, BooleanArray(n) { it in 1 until n - 1 }, false)
+            if (hollowAmt <= 0f) {
+                return Profile(listOf(outerLoop), 1, false, true, true)
+            }
+            val innerPts = pts.reversed().map { V2(it.x * hollowAmt, it.y * hollowAmt) }
+            val innerLoop = Loop(innerPts, IntArray(innerPts.size) { 2 }, BooleanArray(innerPts.size) { it in 1 until innerPts.size - 1 }, false)
+            return Profile(listOf(outerLoop, innerLoop), 1, true, true, true)
         }
 
         val hollowAmt = if (p.profileHollow > 0.001f) p.profileHollow.coerceIn(0f, 0.95f) else 0f
@@ -151,9 +158,14 @@ object PrimVolume {
             if (!full && (j == 0 || j == sList.size - 1)) return false
             return poly == null || outerCorners.none { abs(it - s) < 1e-5f }
         }
-        val innerFaceId = m + 2; val cutA = m + 3; val cutB = m + 4
+        // Canonical SL face numbering (matching sl-volume.ts):
+        // top=0, outer sides=1..m, inner=m+1 (when hollow), bottom=m+2 (or m+1 when solid), cuts after bottom.
+        val isHollow = hollowAmt > 0f
+        val innerFaceId = m + 1
+        val cutA = if (isHollow) m + 3 else m + 2
+        val cutB = cutA + 1
 
-        if (hollowAmt <= 0f) {
+        if (!isHollow) {
             if (full) {
                 return Profile(listOf(Loop(outer, outerFace, BooleanArray(outer.size) { smoothOuter(it) }, true)), m, false, false, false)
             }
@@ -195,18 +207,23 @@ object PrimVolume {
 
     private fun taperScale(taper: Float, t: Float) = if (taper >= 0f) 1f + (1f - taper - 1f) * t else (1f + taper) + (1f - (1f + taper)) * t
 
+    private fun pathBeginScale(pathScale: Float): Float = if (pathScale > 1f) 2f - pathScale else 1f
+    private fun pathEndScale(pathScale: Float): Float = if (pathScale < 1f) pathScale else 1f
+
     private fun path(p: PrimParams, kind: Int, halfCircle: Boolean, detail: Int): Pair<List<Step>, Boolean> {
         val b = p.pathBegin.coerceIn(0f, 0.99f)
         val e = p.pathEnd.coerceIn(b + 0.01f, 1f)
         val twistSpan = abs(p.twist - p.twistBegin) * PI.toFloat()
         val circle = (p.pathCurve and 0xF0) == 0x20 || (p.pathCurve and 0xF0) == 0x30
         if (!circle) {
+            val bx = pathBeginScale(p.pathScaleX); val ex = pathEndScale(p.pathScaleX)
+            val by = pathBeginScale(p.pathScaleY); val ey = pathEndScale(p.pathScaleY)
             val n = 2 + ceil(twistSpan / (PI / 12)).toInt().coerceAtMost(48)
             val steps = (0 until n).map { k ->
                 val t = b + (e - b) * k / (n - 1)
                 Step(
                     p.shearX * t, p.shearY * t, t - 0.5f, 1f, 0f, 0f, 0f, 1f, 0f,
-                    (1f + (p.pathScaleX - 1f) * t) * taperScale(p.taperX, t), (1f + (p.pathScaleY - 1f) * t) * taperScale(p.taperY, t),
+                    (bx + (ex - bx) * t) * taperScale(p.taperX, t), (by + (ey - by) * t) * taperScale(p.taperY, t),
                     (p.twistBegin + (p.twist - p.twistBegin) * t) * PI.toFloat(), t,
                 )
             }
@@ -214,23 +231,33 @@ object PrimVolume {
         }
         val rev = p.revolutions.coerceIn(1f, 4f)
         val n = max(3, ceil(detail * rev * (e - b)).toInt() + 1)
-        val tubeX: Float; val tubeY: Float; val r0: Float
-        if (halfCircle) { tubeX = p.pathScaleX; tubeY = p.pathScaleY; r0 = 0f }
-        else {
-            // Torus proportion: default hole size (1.0, 0.25) gives a ring of outer radius 0.5 and tube radius 0.16.
-            tubeX = (0.32f * p.pathScaleX).coerceIn(0.02f, 1f); tubeY = (1.28f * p.pathScaleY).coerceIn(0.02f, 1f); r0 = 0.5f - tubeX / 2f
+        val skewMag = abs(p.skew)
+        val holeX = p.pathScaleX * (1f - skewMag)
+        val holeY = p.pathScaleY
+        val tubeX: Float; val tubeY: Float; var radiusStart: Float; var radiusEnd: Float
+        if (halfCircle) {
+            tubeX = p.pathScaleX; tubeY = p.pathScaleY; radiusStart = 0f; radiusEnd = 0f
+        } else {
+            // Canonical SL torus proportions (matching sl-volume.ts pathNGon):
+            // major radius is 0.5 * (1 - holeY), minor radial diameter is holeY.
+            tubeX = holeY.coerceIn(0.02f, 1f)
+            tubeY = (holeY * holeX).coerceIn(0.02f, 1f)
+            radiusStart = 0.5f * (1f - holeY)
+            radiusEnd = radiusStart
+            if (p.radiusOffset < 0f) radiusStart *= 1f + p.radiusOffset else radiusEnd *= 1f - p.radiusOffset
         }
         val steps = (0 until n).map { k ->
             val t = b + (e - b) * k / (n - 1)
             val a = (2.0 * PI * rev * t).toFloat()
             val c = cos(a); val s = sin(a)
+            val r = radiusStart + (radiusEnd - radiusStart) * t
             Step(
-                r0 * c, r0 * s, 0f, c, s, 0f, 0f, 0f, -1f,
+                r * c, r * s, (-p.skew + 2f * p.skew * t) * 0.5f, c, s, 0f, 0f, 0f, -1f,
                 tubeX * taperScale(p.taperX, t), tubeY * taperScale(p.taperY, t),
                 (p.twistBegin + (p.twist - p.twistBegin) * t) * PI.toFloat(), t,
             )
         }
-        val closedRing = b <= 1e-4f && e >= 0.9999f && abs(rev - 1f) < 1e-3f
+        val closedRing = b <= 1e-4f && e >= 0.9999f && abs(rev - 1f) < 1e-3f && skewMag <= 1e-3f && abs(radiusEnd - radiusStart) <= 1e-3f
         return steps to closedRing
     }
 
@@ -317,7 +344,8 @@ object PrimVolume {
         // Caps: only for line paths and cut circular paths, and not for the open half-circle profile.
         if (!closedRing && !prof.halfCircle) {
             val m = prof.outerFaces
-            for ((faceIdx, k, up) in listOf(Triple(0, rows - 1, true), Triple(m + 1, 0, false))) {
+            val bottomFaceIdx = if (prof.hollow) m + 2 else m + 1
+            for ((faceIdx, k, up) in listOf(Triple(0, rows - 1, true), Triple(bottomFaceIdx, 0, false))) {
                 val fb = face(faceIdx)
                 val step = steps[k]
                 val ring = prof.loops[0]

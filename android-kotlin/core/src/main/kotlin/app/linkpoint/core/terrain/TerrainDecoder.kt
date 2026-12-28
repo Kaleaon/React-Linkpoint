@@ -13,8 +13,10 @@ class TerrainPatch(val x: Int, val y: Int, val heights: FloatArray)
  */
 object TerrainDecoder {
     const val LAYER_LAND = 0x4C
+    const val LAYER_LAND_EXTENDED = 0x4D
     const val PATCH_SIZE = 16
     const val PATCHES_PER_EDGE = 16
+    const val MAX_PATCHES_PER_EDGE = 256 // up to 4096m VarRegion
     private const val END_OF_PATCHES = 97
     private const val OO_SQRT2 = 0.7071067811865475f
 
@@ -48,17 +50,26 @@ object TerrainDecoder {
         val type = r.int(8)
         require(patchSize == PATCH_SIZE) { "Unsupported terrain patch size $patchSize" }
         val patches = ArrayList<TerrainPatch>()
-        if (type != LAYER_LAND) return Group(type, patchSize, patches)
+        val extended = type == LAYER_LAND_EXTENDED
+        if (type != LAYER_LAND && !extended) return Group(type, patchSize, patches)
         val coeffs = IntArray(256)
         while (true) {
             val quantWBits = r.int(8)
             if (quantWBits == END_OF_PATCHES) break
             val dcOffset = r.float()
             val range = r.int(16)
-            val patchIds = r.int(10)
+            val px: Int
+            val py: Int
+            if (extended) {
+                px = r.int(16)
+                py = r.int(16)
+                require(px < MAX_PATCHES_PER_EDGE && py < MAX_PATCHES_PER_EDGE) { "Extended terrain patch $px,$py is outside supported VarRegion bounds" }
+            } else {
+                val patchIds = r.int(10)
+                px = patchIds shr 5; py = patchIds and 0x1F
+                require(px < PATCHES_PER_EDGE && py < PATCHES_PER_EDGE) { "Terrain patch $px,$py is outside the region" }
+            }
             val wordBits = (quantWBits and 0x0F) + 2
-            val px = patchIds shr 5; val py = patchIds and 0x1F
-            require(px < PATCHES_PER_EDGE && py < PATCHES_PER_EDGE) { "Terrain patch $px,$py is outside the region" }
             decodeCoefficients(r, coeffs, wordBits)
             patches += TerrainPatch(px, py, reconstruct(coeffs, quantWBits, range, dcOffset))
         }
@@ -104,27 +115,64 @@ object TerrainDecoder {
     }
 }
 
-/** The 256 x 256 height samples of a region, filled in patch by patch as LayerData arrives. */
+/** The height samples of a region (256 x 256 by default, growing dynamically for VarRegions), filled in patch by patch as LayerData arrives. */
 class Heightmap {
-    val heights = FloatArray(SIZE * SIZE)
-    private val have = BooleanArray(16 * 16)
+    @Volatile var size: Int = SIZE; private set
+    @Volatile var patchesPerEdge: Int = TerrainDecoder.PATCHES_PER_EDGE; private set
+    var heights = FloatArray(SIZE * SIZE); private set
+    private var have = BooleanArray(TerrainDecoder.PATCHES_PER_EDGE * TerrainDecoder.PATCHES_PER_EDGE)
     @Volatile var version = 0; private set
-    val patchCount: Int get() = have.count { it }
-    val isComplete: Boolean get() = have.all { it }
+    val patchCount: Int @Synchronized get() = have.count { it }
+    val isComplete: Boolean @Synchronized get() = have.all { it }
+
+    private fun ensureCapacity(px: Int, py: Int) {
+        val neededPatches = maxOf(px, py) + 1
+        if (neededPatches <= patchesPerEdge) return
+        var nextPatches = patchesPerEdge
+        while (nextPatches < neededPatches) nextPatches += TerrainDecoder.PATCHES_PER_EDGE
+        val nextSize = nextPatches * TerrainDecoder.PATCH_SIZE
+        val nextHeights = FloatArray(nextSize * nextSize)
+        val nextHave = BooleanArray(nextPatches * nextPatches)
+        for (j in 0 until size) {
+            System.arraycopy(heights, j * size, nextHeights, j * nextSize, size)
+        }
+        for (pyOld in 0 until patchesPerEdge) {
+            System.arraycopy(have, pyOld * patchesPerEdge, nextHave, pyOld * nextPatches, patchesPerEdge)
+        }
+        heights = nextHeights
+        have = nextHave
+        patchesPerEdge = nextPatches
+        size = nextSize
+    }
 
     @Synchronized fun put(p: TerrainPatch) {
-        for (j in 0 until 16) for (i in 0 until 16) heights[(p.y * 16 + j) * SIZE + (p.x * 16 + i)] = p.heights[j * 16 + i]
-        have[p.y * 16 + p.x] = true
+        if (p.x < 0 || p.y < 0 || p.x >= TerrainDecoder.MAX_PATCHES_PER_EDGE || p.y >= TerrainDecoder.MAX_PATCHES_PER_EDGE) return
+        ensureCapacity(p.x, p.y)
+        val n = size
+        for (j in 0 until 16) for (i in 0 until 16) heights[(p.y * 16 + j) * n + (p.x * 16 + i)] = p.heights[j * 16 + i]
+        have[p.y * patchesPerEdge + p.x] = true
         version++
     }
 
-    @Synchronized fun clear() { heights.fill(0f); have.fill(false); version++ }
-    fun has(px: Int, py: Int) = have[py * 16 + px]
+    @Synchronized fun snapshot(): Pair<Int, FloatArray> = size to heights.copyOf()
+
+    @Synchronized fun clear() {
+        size = SIZE
+        patchesPerEdge = TerrainDecoder.PATCHES_PER_EDGE
+        heights = FloatArray(SIZE * SIZE)
+        have = BooleanArray(TerrainDecoder.PATCHES_PER_EDGE * TerrainDecoder.PATCHES_PER_EDGE)
+        version++
+    }
+
+    @Synchronized fun has(px: Int, py: Int): Boolean =
+        px in 0 until patchesPerEdge && py in 0 until patchesPerEdge && have[py * patchesPerEdge + px]
 
     /** Height at a region position, or null if that patch has not arrived. */
-    fun at(x: Float, y: Float): Float? {
-        val ix = x.toInt().coerceIn(0, SIZE - 1); val iy = y.toInt().coerceIn(0, SIZE - 1)
-        return if (have[(iy / 16) * 16 + ix / 16]) heights[iy * SIZE + ix] else null
+    @Synchronized fun at(x: Float, y: Float): Float? {
+        val n = size
+        val ix = x.toInt().coerceIn(0, n - 1); val iy = y.toInt().coerceIn(0, n - 1)
+        val px = ix / 16; val py = iy / 16
+        return if (have[py * patchesPerEdge + px]) heights[iy * n + ix] else null
     }
 
     companion object { const val SIZE = 256 }

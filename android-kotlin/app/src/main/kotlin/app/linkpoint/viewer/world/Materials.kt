@@ -2,6 +2,7 @@ package app.linkpoint.viewer.world
 
 import android.content.Context
 import app.linkpoint.core.scene.FaceAppearance
+import app.linkpoint.core.scene.RenderMaterial
 import com.google.android.filament.Engine
 import com.google.android.filament.Material
 import com.google.android.filament.MaterialInstance
@@ -29,12 +30,14 @@ class Materials(private val engine: Engine, private val context: Context) {
 
     val prim = load("prim")
     val primBlend = load("prim_blend")
+    val primMask = load("prim_mask")
+    val primPbr = load("prim_pbr")
     val particle = load("particle")
     val particleAdd = load("particle_add")
     val flat = load("flat")
-    /** Compiled from materials/terrain.mat (shared with the web renderer, same matc version and flags). */
+    /** Compiled from android-kotlin/materials/terrain.mat. */
     val terrain = load("terrain")
-    /** Atmospheric sky dome and animated water, compiled from materials/sky.mat and water.mat (shared with the web renderer). */
+    /** Atmospheric sky dome and animated water, compiled from android-kotlin/materials/sky.mat and water.mat. */
     val sky = load("sky")
     val water = load("water")
 
@@ -47,20 +50,63 @@ class Materials(private val engine: Engine, private val context: Context) {
     val sampler = TextureSampler(TextureSampler.MinFilter.LINEAR_MIPMAP_LINEAR, TextureSampler.MagFilter.LINEAR, TextureSampler.WrapMode.REPEAT)
 
     private val instances = HashMap<String, MaterialInstance>()
+    private val pbrInstances = HashMap<String, MaterialInstance>()
 
-    /** A shared material instance for one face appearance (colour, glow, texture and its transform). */
+    /** A shared material instance for one face appearance (colour, glow, alpha mode, texture and its transform). */
     fun face(app: FaceAppearance, texture: Texture?, blend: Boolean, light: Lighting): MaterialInstance {
-        val key = "$blend|${app.color.joinToString(",")}|${app.glow}|${app.fullbright}|${texture?.nativeObject}|${app.repeatU}|${app.repeatV}|${app.offsetU}|${app.offsetV}|${app.rotation}"
+        val isMask = app.alphaMode == FaceAppearance.ALPHA_MODE_MASK
+        val mode = when {
+            isMask -> "mask"
+            app.alphaMode == FaceAppearance.ALPHA_MODE_NONE -> "opaque"
+            blend -> "blend"
+            else -> "opaque"
+        }
+        val key = "$mode|${app.color.joinToString(",")}|${app.glow}|${app.fullbright}|${app.alphaCutoff}|${texture?.nativeObject}|${app.repeatU}|${app.repeatV}|${app.offsetU}|${app.offsetV}|${app.rotation}"
         return instances.getOrPut(key) {
-            (if (blend) primBlend else prim).createInstance().also { mi ->
+            val mat = when (mode) {
+                "mask" -> primMask
+                "blend" -> primBlend
+                else -> prim
+            }
+            mat.createInstance().also { mi ->
                 mi.setParameter("uColor", app.color[0], app.color[1], app.color[2], app.color[3])
                 mi.setParameter("uGlow", app.glow)
                 mi.setParameter("uFullbright", if (app.fullbright) 1f else 0f)
+                if (isMask) mi.setParameter("uAlphaCutoff", app.alphaCutoff)
                 mi.setParameter("uUseTexture", if (texture != null) 1f else 0f)
                 mi.setParameter("uUvXform", app.repeatU, app.repeatV, app.offsetU, app.offsetV)
                 mi.setParameter("uRotation", app.rotation)
                 mi.setParameter("uTexture", texture ?: white, sampler)
                 applyLight(mi, light)
+            }
+        }
+    }
+
+    /** A shared lit PBR material instance for a glTF RenderMaterial (ExtraParams 0x80). */
+    fun pbrFace(
+        app: FaceAppearance,
+        pbr: RenderMaterial,
+        baseColorTex: Texture?,
+        ormTex: Texture?,
+        emissiveTex: Texture?,
+    ): MaterialInstance {
+        val key = "pbr|${pbr.baseColor.joinToString(",")}|${pbr.metallic}|${pbr.roughness}|${pbr.emissive.joinToString(",")}|${pbr.alphaMode}|${pbr.alphaCutoff}|${baseColorTex?.nativeObject}|${ormTex?.nativeObject}|${emissiveTex?.nativeObject}|${app.repeatU}|${app.repeatV}|${app.offsetU}|${app.offsetV}|${app.rotation}"
+        return pbrInstances.getOrPut(key) {
+            primPbr.createInstance().also { mi ->
+                mi.setParameter("uColor", pbr.baseColor[0], pbr.baseColor[1], pbr.baseColor[2], pbr.baseColor[3])
+                mi.setParameter("uMetallic", pbr.metallic)
+                mi.setParameter("uRoughness", pbr.roughness)
+                mi.setParameter("uEmissive", pbr.emissive[0], pbr.emissive[1], pbr.emissive[2])
+                mi.setParameter("uUseBaseColor", if (baseColorTex != null) 1f else 0f)
+                mi.setParameter("uUseOrm", if (ormTex != null) 1f else 0f)
+                mi.setParameter("uUseEmissive", if (emissiveTex != null) 1f else 0f)
+                mi.setParameter("uAlphaMask", if (pbr.isMask) 1f else 0f)
+                mi.setParameter("uAlphaCutoff", pbr.alphaCutoff)
+                mi.setParameter("uUvXform", app.repeatU, app.repeatV, app.offsetU, app.offsetV)
+                mi.setParameter("uRotation", app.rotation)
+                mi.setParameter("uBaseColorTex", baseColorTex ?: white, sampler)
+                mi.setParameter("uOrmTex", ormTex ?: white, sampler)
+                mi.setParameter("uEmissiveTex", emissiveTex ?: white, sampler)
             }
         }
     }
@@ -77,7 +123,9 @@ class Materials(private val engine: Engine, private val context: Context) {
     fun destroy() {
         for (mi in instances.values) engine.destroyMaterialInstance(mi)
         instances.clear()
+        for (mi in pbrInstances.values) engine.destroyMaterialInstance(mi)
+        pbrInstances.clear()
         engine.destroyTexture(white)
-        for (m in listOf(prim, primBlend, particle, particleAdd, flat, terrain, sky, water)) engine.destroyMaterial(m)
+        for (m in listOf(prim, primBlend, primMask, primPbr, particle, particleAdd, flat, terrain, sky, water)) engine.destroyMaterial(m)
     }
 }

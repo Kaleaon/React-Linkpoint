@@ -64,6 +64,37 @@ function serializeTerrain(region) {
   return { size, heights };
 }
 
+function parseTextureAnim(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'object' && !Buffer.isBuffer(raw) && !(raw instanceof Uint8Array)) {
+    if (raw.mode === undefined) return null;
+    const mode = finite(raw.mode) & 0xff;
+    if ((mode & 0x01) === 0) return null;
+    return {
+      mode,
+      face: finite(raw.face, -1),
+      sizeX: finite(raw.sizeX) & 0xff,
+      sizeY: finite(raw.sizeY) & 0xff,
+      start: finite(raw.start),
+      length: finite(raw.length),
+      rate: finite(raw.rate),
+    };
+  }
+  const bytes = Buffer.isBuffer(raw) ? raw : raw instanceof Uint8Array ? Buffer.from(raw) : null;
+  if (!bytes || bytes.length < 16) return null;
+  const mode = bytes.readUInt8(0);
+  if ((mode & 0x01) === 0) return null;
+  return {
+    mode,
+    face: bytes.readInt8(1),
+    sizeX: bytes.readUInt8(2),
+    sizeY: bytes.readUInt8(3),
+    start: bytes.readFloatLE(4),
+    length: bytes.readFloatLE(8),
+    rate: bytes.readFloatLE(12),
+  };
+}
+
 function primAppearance(object) {
   const profile = finite(object.ProfileCurve) & 0x0f;
   const path = finite(object.PathCurve) & 0xf0;
@@ -189,6 +220,16 @@ function primAppearance(object) {
         : overridesMap
           ? (overridesMap[faceIndex] ?? overridesMap[String(faceIndex)])
           : null;
+    const faceMaterialId = face?.materialID?.toString?.();
+    const resolvedMaterialId =
+      materialParam?.textureUUID?.toString?.() ||
+      (faceMaterialId && !zero(faceMaterialId) ? faceMaterialId : null);
+    const rawAlphaMode = face?.alphaMode;
+    const alphaMode =
+      rawAlphaMode !== undefined && rawAlphaMode !== null ? finite(rawAlphaMode) : undefined;
+    const rawCutoff = face?.alphaMaskCutoff ?? face?.alphaCutoff;
+    const alphaCutoff =
+      rawCutoff !== undefined && rawCutoff !== null ? finite(rawCutoff, 0.5) : undefined;
     return {
       textureId: id && id !== '00000000-0000-0000-0000-000000000000' ? id : null,
       color: [
@@ -201,7 +242,12 @@ function primAppearance(object) {
       offset: [finite(face?.offsetU), finite(face?.offsetV)],
       rotation: finite(face?.rotation),
       fullBright: Boolean(face?.fullBright),
-      materialId: materialParam?.textureUUID?.toString?.() || null,
+      bump: finite(face?.bump),
+      shiny: finite(face?.shiny),
+      glow: finite(face?.glow),
+      ...(alphaMode !== undefined ? { alphaMode } : null),
+      ...(alphaCutoff !== undefined ? { alphaCutoff } : null),
+      materialId: resolvedMaterialId,
       materialOverride: override ? JSON.parse(JSON.stringify(override)) : null,
     };
   });
@@ -224,6 +270,7 @@ function primAppearance(object) {
     assetId: asset?.toString?.() || null,
     textureId,
     faceTextures,
+    textureAnim: parseTextureAnim(object.TextureAnim),
     reflectionProbe: reflection
       ? {
           ambiance: finite(reflection.ambiance),

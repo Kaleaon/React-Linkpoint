@@ -113,7 +113,7 @@ const FLEXIBLE_VERTEX_SHADER = `
   }
 `;
 
-const BASIC_FRAGMENT_SHADER = `
+export const BASIC_FRAGMENT_SHADER = `
         #ifdef GL_FRAGMENT_PRECISION_HIGH
         precision highp float;
         #else
@@ -127,12 +127,16 @@ const BASIC_FRAGMENT_SHADER = `
         uniform vec3 uLightPos;
         uniform vec3 uLightColor;
         uniform vec3 uAmbientColor;
+        uniform vec3 uSkyColor;
+        uniform vec3 uHorizonColor;
         uniform vec4 uColor;
         uniform sampler2D uTexture;
         uniform bool uUseTexture;
         uniform vec4 uTexTransform;
         uniform float uTexRotation;
         uniform bool uUsePbr;
+        uniform float uShininess;
+        uniform float uGlow;
         uniform vec4 uBaseColorTransform;
         uniform vec4 uNormalTransform;
         uniform vec4 uMetallicRoughnessTransform;
@@ -200,31 +204,55 @@ const BASIC_FRAGMENT_SHADER = `
           #endif
           if (!gl_FrontFacing) normal = -normal;
           vec3 lightDir = normalize(uLightPos - vPosition);
-          
-          // Ambient
-          vec3 ambient = uAmbientColor;
-          
-          // Diffuse
-          float diff = max(dot(normal, lightDir), 0.0);
-          vec3 diffuse = diff * uLightColor;
-          
+
           // Final color
           vec4 baseColor = uUseTexture ? texture2D(uTexture, baseUV) * uColor : uColor;
           if (uAlphaMode == 1 && baseColor.a < uAlphaCutoff) discard;
           vec3 orm = uUseMetallicRoughnessTexture ? texture2D(uMetallicRoughnessTexture, ormUV).rgb : vec3(1.0);
-          float metallic = clamp(uMetallic * orm.b, 0.0, 1.0);
-          float roughness = clamp(uRoughness * orm.g, 0.04, 1.0);
+          float ao = uUseMetallicRoughnessTexture ? orm.r : 1.0;
+
+          // Ambient (occluded by glTF ORM red channel when present)
+          vec3 ambient = uAmbientColor * ao;
+
+          // Diffuse
+          float diff = max(dot(normal, lightDir), 0.0);
+          vec3 diffuse = diff * uLightColor;
+
           vec3 viewDir = normalize(uCameraPos - vPosition);
           vec3 halfDir = normalize(lightDir + viewDir);
-          float specPower = mix(128.0, 2.0, roughness);
-          float specular = pow(max(dot(normal, halfDir), 0.0), specPower);
-          vec3 f0 = mix(vec3(0.04), baseColor.rgb, metallic);
-          // The combined light is clamped to 1 (as the viewer does), then gamma-encoded: the viewer
-          // lights in linear space and converts to sRGB at the end, which for sRGB surface colours
-          // is the same as scaling them by light^(1/2.2).
-          vec3 diffusePbr = baseColor.rgb * (1.0 - metallic) * pow(min(ambient + diffuse, vec3(1.0)), vec3(1.0 / 2.2));
           vec3 emission = uEmissive * (uUseEmissiveTexture ? texture2D(uEmissiveTexture, emissiveUV).rgb : vec3(1.0));
-          vec3 result = uFullBright ? baseColor.rgb : diffusePbr + f0 * specular + emission;
+          if (!uUsePbr && uGlow > 0.0) {
+            emission += baseColor.rgb * uGlow;
+          }
+
+          vec3 litColor;
+          if (uUsePbr) {
+            float metallic = clamp(uMetallic * orm.b, 0.0, 1.0);
+            float roughness = clamp(uRoughness * orm.g, 0.04, 1.0);
+            float specPower = mix(128.0, 2.0, roughness);
+            float specular = pow(max(dot(normal, halfDir), 0.0), specPower);
+            vec3 f0 = mix(vec3(0.04), baseColor.rgb, metallic);
+            // Hemisphere sky reflection from EEP sky/horizon so metallic = 1.0 reflects the sky
+            // rather than collapsing to black when diffuse is zeroed by (1.0 - metallic).
+            vec3 reflDir = reflect(-viewDir, normal);
+            float skyT = clamp(reflDir.z * 0.5 + 0.5, 0.0, 1.0);
+            vec3 skyEnv = mix(uHorizonColor, uSkyColor, skyT) * ao;
+            float fresnel = pow(1.0 - max(dot(normal, viewDir), 0.0), 5.0);
+            vec3 f = f0 + (max(vec3(1.0 - roughness), f0) - f0) * fresnel;
+            vec3 envReflection = f * skyEnv * mix(0.85, 0.2, roughness);
+            vec3 diffusePbr = baseColor.rgb * (1.0 - metallic) * pow(min(ambient + diffuse, vec3(1.0)), vec3(1.0 / 2.2));
+            litColor = diffusePbr + f0 * specular * uLightColor + envReflection + emission;
+          } else {
+            vec3 diffuseLegacy = baseColor.rgb * pow(min(ambient + diffuse, vec3(1.0)), vec3(1.0 / 2.2));
+            vec3 legacySpec = vec3(0.0);
+            if (uShininess > 0.0) {
+              float shininessPower = mix(12.0, 96.0, clamp(uShininess, 0.0, 1.0));
+              float spec = pow(max(dot(normal, halfDir), 0.0), shininessPower);
+              legacySpec = uLightColor * spec * (0.25 + 0.55 * clamp(uShininess, 0.0, 1.0));
+            }
+            litColor = diffuseLegacy + legacySpec + emission;
+          }
+          vec3 result = uFullBright ? baseColor.rgb : litColor;
           
           gl_FragColor = vec4(result, baseColor.a);
         }

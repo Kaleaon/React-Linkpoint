@@ -50,6 +50,107 @@ data class ObjectSound(val soundId: UUID, val gain: Float, val flags: Int, val r
     val stopped get() = flags and SoundFlags.STOP != 0
 }
 
+/** Per-object texture animation (SL LLTextureAnim 16-byte block). */
+data class TextureAnim(
+    val mode: Int,
+    /** Face index, or -1 for all faces. */
+    val face: Int,
+    val sizeX: Int,
+    val sizeY: Int,
+    val start: Float,
+    val length: Float,
+    val rate: Float,
+) {
+    val enabled: Boolean get() = (mode and ANIM_ON) != 0
+
+    fun appliesTo(faceIndex: Int): Boolean = enabled && (face < 0 || face == faceIndex)
+
+    /**
+     * Evaluate animated UV transform `[repeatU, repeatV, offsetU, offsetV, rotation]` at [timeSeconds],
+     * starting from the face's base transform.
+     */
+    fun applyTo(
+        timeSeconds: Float,
+        repeatU: Float,
+        repeatV: Float,
+        offsetU: Float,
+        offsetV: Float,
+        rotation: Float,
+    ): FloatArray {
+        if (!enabled) return floatArrayOf(repeatU, repeatV, offsetU, offsetV, rotation)
+        val isSmooth = (mode and SMOOTH) != 0
+        val isRotate = (mode and ROTATE) != 0
+        val isScale = (mode and SCALE) != 0
+        val isLoop = (mode and LOOP) != 0
+        val isReverse = (mode and REVERSE) != 0
+        val isPingPong = (mode and PING_PONG) != 0
+
+        val sx = if (sizeX > 0) sizeX else 1
+        val sy = if (sizeY > 0) sizeY else 1
+        val numFrames = if (length > 0f) length else (sx * sy).toFloat().coerceAtLeast(1f)
+        var frame = timeSeconds * rate
+        if (isPingPong && numFrames > 0f) {
+            val cycle = 2f * numFrames
+            var pos = if (isLoop) ((frame % cycle) + cycle) % cycle else frame.coerceIn(0f, cycle)
+            if (pos > numFrames) pos = cycle - pos
+            frame = pos
+        } else if (isLoop && numFrames > 0f) {
+            frame = ((frame % numFrames) + numFrames) % numFrames
+        } else if (numFrames > 0f) {
+            frame = frame.coerceIn(0f, numFrames)
+        }
+        if (isReverse) frame = numFrames - frame
+        val t = start + frame
+
+        if (isRotate) {
+            return floatArrayOf(repeatU, repeatV, offsetU, offsetV, rotation + t)
+        }
+        if (isScale) {
+            val scale = if (kotlin.math.abs(t) > 1e-4f) t else 1f
+            return floatArrayOf(repeatU * scale, repeatV * scale, offsetU, offsetV, rotation)
+        }
+        if (isSmooth) {
+            return floatArrayOf(repeatU, repeatV, offsetU + t, offsetV, rotation)
+        }
+        val frameIdx = kotlin.math.floor(t.toDouble()).toInt().let {
+            val total = (sx * sy).coerceAtLeast(1)
+            ((it % total) + total) % total
+        }
+        val col = frameIdx % sx
+        val row = frameIdx / sx
+        val cellU = 1f / sx
+        val cellV = 1f / sy
+        return floatArrayOf(cellU, cellV, col * cellU, row * cellV, rotation)
+    }
+
+    companion object {
+        const val ANIM_ON = 0x01
+        const val LOOP = 0x02
+        const val REVERSE = 0x04
+        const val PING_PONG = 0x08
+        const val SMOOTH = 0x10
+        const val ROTATE = 0x20
+        const val SCALE = 0x40
+        const val BLOCK_SIZE = 16
+
+        fun parse(data: ByteArray, offset: Int = 0, length: Int = data.size - offset): TextureAnim? {
+            if (length < BLOCK_SIZE || offset < 0 || offset + BLOCK_SIZE > data.size) return null
+            val mode = data[offset].toInt() and 0xFF
+            if ((mode and ANIM_ON) == 0) return null
+            val face = data[offset + 1].toInt() // signed: -1 = all faces
+            val sizeX = data[offset + 2].toInt() and 0xFF
+            val sizeY = data[offset + 3].toInt() and 0xFF
+            fun f32(p: Int): Float = java.lang.Float.intBitsToFloat(
+                (data[p].toInt() and 0xFF) or
+                    ((data[p + 1].toInt() and 0xFF) shl 8) or
+                    ((data[p + 2].toInt() and 0xFF) shl 16) or
+                    ((data[p + 3].toInt() and 0xFF) shl 24),
+            )
+            return TextureAnim(mode, face, sizeX, sizeY, f32(offset + 4), f32(offset + 8), f32(offset + 12))
+        }
+    }
+}
+
 /** An object in the region as last described by the simulator. Fields the grid has not sent stay null. */
 data class SimObject(
     val localId: Long,
@@ -68,6 +169,10 @@ data class SimObject(
     val particles: ParticleParams? = null,
     val updateFlags: Long = 0,
     val sound: ObjectSound? = null,
+    /** Per-face glTF RenderMaterial asset UUIDs decoded from ExtraParams type 0x80. */
+    val renderMaterials: Map<Int, UUID> = emptyMap(),
+    /** Optional per-object texture animation (SL LLTextureAnim). */
+    val textureAnim: TextureAnim? = null,
 ) {
     val isAvatar get() = pcode == PCode.AVATAR
 }
