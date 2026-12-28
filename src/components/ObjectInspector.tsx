@@ -3,6 +3,8 @@ import { useTheme } from '../context/ThemeContext.jsx';
 import { useRlvState, maskRlvName, RLV_STRINGS } from '../hooks/useRlvState';
 import { useApp } from '../context/AppContext.jsx';
 import { app } from '../linkpoint/app';
+import { slBridge } from '../linkpoint/sl-bridge';
+import { canModifyObject as evaluateCanModifyObject } from '../linkpoint/permissions';
 import FocusTrap from './FocusTrap.jsx';
 import Icon from './Icon.jsx';
 import TouchTarget from './TouchTarget';
@@ -178,6 +180,14 @@ export const ObjectInspector: React.FC<ObjectInspectorProps> = ({ style, classNa
     };
   }, [selection?.id]);
 
+  // Hydrate ObjectProperties for the currently inspected object via ObjectSelect
+  useEffect(() => {
+    const localId = Number(selection?.localId);
+    if (slBridge.connected && Number.isInteger(localId) && localId > 0) {
+      void slBridge.selectObject(localId).catch(() => {});
+    }
+  }, [selection?.localId]);
+
   // Keyboard shortcut listeners (Ctrl+Z, Ctrl+Y, Esc)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -220,6 +230,10 @@ export const ObjectInspector: React.FC<ObjectInspectorProps> = ({ style, classNa
     app.world.selectedObject = obj;
     app.world.emit('selection_changed', obj);
     setSelection(obj);
+    const localId = Number(obj?.localId);
+    if (slBridge.connected && Number.isInteger(localId) && localId > 0) {
+      void slBridge.selectObject(localId).catch(() => {});
+    }
   };
 
   const handleDeselect = () => {
@@ -363,6 +377,11 @@ export const ObjectInspector: React.FC<ObjectInspectorProps> = ({ style, classNa
     value: number,
   ) => {
     if (!selection?.id || Number.isNaN(value) || !canEditSelection) return;
+    const isModifiable =
+      typeof app.world?.canModifyObject === 'function'
+        ? app.world.canModifyObject(selection)
+        : evaluateCanModifyObject(selection);
+    if (!isModifiable) return;
     const snap = app.objectEditPipeline.getSnapshot(selection.id) || currentSnapshot || selection;
 
     if (field === 'position') {
@@ -591,10 +610,7 @@ export const ObjectInspector: React.FC<ObjectInspectorProps> = ({ style, classNa
     selection &&
     (typeof app.world?.canModifyObject === 'function'
       ? app.world.canModifyObject(selection)
-      : selection.canModify !== false &&
-        (selection.ownerMask == null || (selection.ownerMask & 0x4000) !== 0) &&
-        !selection.avatar &&
-        !selection.isAvatar),
+      : evaluateCanModifyObject(selection)),
   );
 
   return (
@@ -763,13 +779,18 @@ export const ObjectInspector: React.FC<ObjectInspectorProps> = ({ style, classNa
                     type="number"
                     step="0.1"
                     aria-label={`Position ${axis}`}
+                    disabled={!canModify}
                     value={
                       Number.isFinite(positionValues[i])
                         ? Math.round(positionValues[i] * 100) / 100
                         : 0
                     }
                     onChange={(e) => handleNumericChange('position', i, parseFloat(e.target.value))}
-                    style={inputStyle}
+                    style={{
+                      ...inputStyle,
+                      opacity: canModify ? 1 : 0.5,
+                      cursor: canModify ? 'text' : 'not-allowed',
+                    }}
                   />
                 </div>
               ))}
@@ -799,11 +820,16 @@ export const ObjectInspector: React.FC<ObjectInspectorProps> = ({ style, classNa
                     type="number"
                     step="1"
                     aria-label={`Rotation ${axis}`}
+                    disabled={!canModify}
                     value={
                       Number.isFinite(rotationEuler[i]) ? Math.round(rotationEuler[i] * 10) / 10 : 0
                     }
                     onChange={(e) => handleNumericChange('rotation', i, parseFloat(e.target.value))}
-                    style={inputStyle}
+                    style={{
+                      ...inputStyle,
+                      opacity: canModify ? 1 : 0.5,
+                      cursor: canModify ? 'text' : 'not-allowed',
+                    }}
                   />
                 </div>
               ))}
@@ -834,11 +860,16 @@ export const ObjectInspector: React.FC<ObjectInspectorProps> = ({ style, classNa
                     step="0.05"
                     min="0.01"
                     aria-label={`Scale ${axis}`}
+                    disabled={!canModify}
                     value={
                       Number.isFinite(scaleValues[i]) ? Math.round(scaleValues[i] * 100) / 100 : 1
                     }
                     onChange={(e) => handleNumericChange('scale', i, parseFloat(e.target.value))}
-                    style={inputStyle}
+                    style={{
+                      ...inputStyle,
+                      opacity: canModify ? 1 : 0.5,
+                      cursor: canModify ? 'text' : 'not-allowed',
+                    }}
                   />
                 </div>
               ))}

@@ -6,6 +6,8 @@
  * 100-item batch guardrails, and FAKE_DATA_POLICY-compliant identity formatting.
  */
 
+import { normalizePermissions } from '../permissions';
+
 export const PERMISSION_BITS = {
   NONE: 0x00000000,
   TRANSFER: 0x00002000, // 8192
@@ -114,61 +116,25 @@ export interface BatchUpdateProgress {
   statusText: string;
 }
 
-function buildMaskFromBooleans(
-  perms: Partial<ItemPermissionMasks> | undefined,
-  fallbackMask: number,
-): number {
-  if (!perms) return fallbackMask >>> 0;
-  const hasExplicitBooleans =
-    typeof perms.copy === 'boolean' ||
-    typeof perms.modify === 'boolean' ||
-    typeof perms.transfer === 'boolean';
-  if (!hasExplicitBooleans) {
-    return fallbackMask >>> 0;
-  }
-  let mask = PERMISSION_BITS.MOVE;
-  if (perms.copy !== false) mask |= PERMISSION_BITS.COPY;
-  if (perms.modify) mask |= PERMISSION_BITS.MODIFY;
-  if (perms.transfer !== false) mask |= PERMISSION_BITS.TRANSFER;
-  return mask >>> 0;
-}
-
 /**
  * Normalizes raw permission fields into full 32-bit unsigned Second Life masks.
+ * Fail-closed: absent permission masks default to 0x00000000 (false).
  */
 export function normalizeItemPermissions(
   item?: Partial<InspectableInventoryItem> | null,
 ): ItemPermissionMasks {
-  const raw = item?.permissions;
-  const fallbackOwner = buildMaskFromBooleans(raw, PERMISSION_BITS.ALL);
-  const baseMask = typeof raw?.baseMask === 'number' ? raw.baseMask >>> 0 : fallbackOwner;
-  const ownerMask = typeof raw?.ownerMask === 'number' ? raw.ownerMask >>> 0 : baseMask;
-  const groupMask = typeof raw?.groupMask === 'number' ? raw.groupMask >>> 0 : 0;
-  const everyoneMask = typeof raw?.everyoneMask === 'number' ? raw.everyoneMask >>> 0 : 0;
-
-  let nextOwnerMask: number;
-  if (typeof raw?.nextOwnerMask === 'number') {
-    nextOwnerMask = raw.nextOwnerMask >>> 0;
-  } else {
-    nextOwnerMask =
-      buildMaskFromBooleans(
-        raw,
-        PERMISSION_BITS.COPY | PERMISSION_BITS.TRANSFER | PERMISSION_BITS.MOVE,
-      ) & ownerMask;
-  }
-
-  const groupOwned = Boolean(raw?.groupOwned ?? item?.groupOwned ?? false);
+  const normalized = normalizePermissions(item?.permissions, Boolean(item?.groupOwned ?? false));
 
   return {
-    baseMask,
-    ownerMask,
-    groupMask,
-    everyoneMask,
-    nextOwnerMask,
-    groupOwned,
-    copy: (ownerMask & PERMISSION_BITS.COPY) !== 0,
-    modify: (ownerMask & PERMISSION_BITS.MODIFY) !== 0,
-    transfer: (ownerMask & PERMISSION_BITS.TRANSFER) !== 0,
+    baseMask: normalized.baseMask,
+    ownerMask: normalized.ownerMask,
+    groupMask: normalized.groupMask,
+    everyoneMask: normalized.everyoneMask,
+    nextOwnerMask: normalized.nextOwnerMask,
+    groupOwned: normalized.groupOwned,
+    copy: normalized.copy,
+    modify: normalized.modify,
+    transfer: normalized.transfer,
   };
 }
 

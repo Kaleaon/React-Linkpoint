@@ -65,9 +65,11 @@ class InventoryRepositoryTest {
             val mockAis = object : AisOperations {
                 override suspend fun copyCategory(folderId: String, targetFolderId: String): String = "ais-copied-$folderId"
                 override suspend fun moveCategory(folderId: String, targetFolderId: String): String = "ais-moved-$folderId"
+                override suspend fun moveItem(itemId: String, targetFolderId: String): String = "ais-moved-item-$itemId"
                 override suspend fun createFolder(parentId: String, name: String, folderType: Int): String = "ais-created-$name"
                 override suspend fun deleteFolder(folderId: String): Boolean = true
                 override suspend fun deleteItem(itemId: String): Boolean = true
+                override suspend fun purgeCategory(folderId: String): Boolean = true
                 override suspend fun postInventory(folderId: String, llsdXmlPayload: String): String = "ais-posted"
             }
 
@@ -75,8 +77,10 @@ class InventoryRepositoryTest {
 
             assertEquals("ais-copied-$folder1", repository.copyCategory(folder1, folder2))
             assertEquals("ais-moved-$folder1", repository.moveCategory(folder1, folder2))
+            assertEquals("ais-moved-item-$item1", repository.moveItem(item1, folder2))
             assertEquals("ais-created-Subfolder", repository.createFolder(folder1, "Subfolder", 0))
             assertTrue(repository.deleteFolder(folder1))
+            assertTrue(repository.purgeCategory(folder1))
             assertTrue(repository.deleteItem(item1))
             delay(150)
             assertTrue("No UDP inventory packets should be sent when AIS succeeds", sim.inventoryPackets.isEmpty())
@@ -113,9 +117,10 @@ class InventoryRepositoryTest {
             val createdUuid = UUID.fromString(createdIdStr) // must be a valid UUID, never "udp-folder-..."
             assertEquals(item1.toString(), repository.moveItem(item1.toString(), folder2.toString(), "Renamed"))
             assertTrue(repository.deleteFolder(folder1.toString()))
+            assertTrue(repository.purgeCategory(folder2.toString()))
             assertTrue(repository.deleteItem(item1.toString()))
 
-            eventually { sim.inventoryPackets.takeIf { it.size >= 5 } }
+            eventually { sim.inventoryPackets.takeIf { it.size >= 6 } }
             val packets = sim.inventoryPackets.toList()
             assertEquals(
                 listOf(
@@ -123,6 +128,7 @@ class InventoryRepositoryTest {
                     Msg.CreateInventoryFolder,
                     Msg.MoveInventoryItem,
                     Msg.RemoveInventoryFolder,
+                    Msg.PurgeInventoryDescendents,
                     Msg.RemoveInventoryItem,
                 ),
                 packets.map { it.first },
@@ -138,7 +144,7 @@ class InventoryRepositoryTest {
             assertEquals("NewDir", createReader.str1())
 
             // Verify RemoveInventoryItem wire payload
-            val removeItemReader = WireReader(packets[4].second)
+            val removeItemReader = WireReader(packets[5].second)
             assertEquals(sim.agent, removeItemReader.uuid())
             assertEquals(sessionId, removeItemReader.uuid())
             assertEquals(1, removeItemReader.u8())
@@ -166,12 +172,16 @@ class InventoryRepositoryTest {
                     throw AisCapabilityUnavailableException(405, "Method Not Allowed")
                 override suspend fun moveCategory(folderId: String, targetFolderId: String): String =
                     throw AisCapabilityUnavailableException(501, "Not Implemented")
+                override suspend fun moveItem(itemId: String, targetFolderId: String): String =
+                    throw AisCapabilityUnavailableException(405, "Method Not Allowed")
                 override suspend fun createFolder(parentId: String, name: String, folderType: Int): String =
                     throw AisCapabilityUnavailableException(405, "Method Not Allowed")
                 override suspend fun deleteFolder(folderId: String): Boolean =
                     throw AisCapabilityUnavailableException(405, "Method Not Allowed")
                 override suspend fun deleteItem(itemId: String): Boolean =
                     throw AisCapabilityUnavailableException(405, "Method Not Allowed")
+                override suspend fun purgeCategory(folderId: String): Boolean =
+                    throw AisCapabilityUnavailableException(501, "Not Implemented")
                 override suspend fun postInventory(folderId: String, llsdXmlPayload: String): String = "ais-posted"
             }
 
@@ -181,17 +191,21 @@ class InventoryRepositoryTest {
             val item1 = UUID.randomUUID()
 
             assertEquals(folder1.toString(), repository.moveCategory(folder1.toString(), folder2.toString()))
+            assertEquals(item1.toString(), repository.moveItem(item1.toString(), folder2.toString()))
             val createdId = UUID.fromString(repository.createFolder(folder1.toString(), "FallbackDir", -1))
             assertNotNull(createdId)
             assertTrue(repository.deleteFolder(folder1.toString()))
+            assertTrue(repository.purgeCategory(folder2.toString()))
             assertTrue(repository.deleteItem(item1.toString()))
 
-            eventually { sim.inventoryPackets.takeIf { it.size >= 4 } }
+            eventually { sim.inventoryPackets.takeIf { it.size >= 6 } }
             assertEquals(
                 listOf(
                     Msg.MoveInventoryFolder,
+                    Msg.MoveInventoryItem,
                     Msg.CreateInventoryFolder,
                     Msg.RemoveInventoryFolder,
+                    Msg.PurgeInventoryDescendents,
                     Msg.RemoveInventoryItem,
                 ),
                 sim.inventoryPackets.map { it.first },

@@ -75,4 +75,11 @@ class UdpInventoryDataSource(
         circuit.send(Messages.removeInventoryItem(agentId, sessionId, itemUuid))
         return true
     }
+
+    fun purgeFolder(folderId: String): Boolean {
+        val (circuit, agentId, sessionId) = requireActiveSession()
+        val folderUuid = parseUuid(folderId, "folderId")
+        circuit.send(Messages.purgeInventoryDescendents(agentId, sessionId, folderUuid))
+        return true
+    }
 }

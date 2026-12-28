@@ -3,6 +3,7 @@ import { FocusRing } from '@linkpoint/design-system';
 import { useTheme } from '../context/ThemeContext.jsx';
 import { useRovingTabindex } from '../hooks/useRovingTabindex';
 import { app } from '../linkpoint/app';
+import { canModifyObject as evaluateCanModifyObject } from '../linkpoint/permissions';
 import FocusTrap from './FocusTrap.jsx';
 import Icon from './Icon.jsx';
 import TouchTarget from './TouchTarget';
@@ -159,6 +160,16 @@ export const BuildingToolbar: React.FC<BuildingToolbarProps> = ({
 
   const activeObject = propSelectedObject !== undefined ? propSelectedObject : currentObject;
 
+  const canModifyTarget = (obj: any): boolean => {
+    if (!obj) return false;
+    if (typeof app.world?.canModifyObject === 'function') {
+      return app.world.canModifyObject(obj);
+    }
+    return evaluateCanModifyObject(obj);
+  };
+
+  const canModifyActive = activeObject ? canModifyTarget(activeObject) : false;
+
   useEffect(() => {
     if (propSelectedObject !== undefined) {
       setCurrentObject(propSelectedObject);
@@ -285,6 +296,15 @@ export const BuildingToolbar: React.FC<BuildingToolbarProps> = ({
         return;
       }
 
+      const lockedTarget = targets.find((t) => !canModifyTarget(t));
+      if (lockedTarget) {
+        showStatus(
+          'Permission denied: all selected primitives must grant PERM_MODIFY to link.',
+          true,
+        );
+        return;
+      }
+
       const localIds = targets
         .map((o) => o.localId || Number(o.id))
         .filter((id) => Number.isInteger(id) && id > 0);
@@ -326,6 +346,12 @@ export const BuildingToolbar: React.FC<BuildingToolbarProps> = ({
         return;
       }
 
+      const lockedTarget = targets.find((t) => !canModifyTarget(t));
+      if (lockedTarget) {
+        showStatus('Permission denied: object does not grant PERM_MODIFY to delink.', true);
+        return;
+      }
+
       if (onDelink) {
         await onDelink(localIds);
       } else {
@@ -343,6 +369,10 @@ export const BuildingToolbar: React.FC<BuildingToolbarProps> = ({
       const localId = activeObject?.localId || Number(activeObject?.id);
       if (!localId || !Number.isInteger(localId)) {
         showStatus('Select an object to derez / delete.', true);
+        return;
+      }
+      if (!canModifyTarget(activeObject)) {
+        showStatus('Permission denied: object does not grant PERM_MODIFY to derez.', true);
         return;
       }
 
@@ -363,6 +393,10 @@ export const BuildingToolbar: React.FC<BuildingToolbarProps> = ({
     const targetKey = getObjectIdentityKey(activeObject);
     if (!localId || !Number.isInteger(localId) || !targetKey) {
       showStatus('Select an object to derez / delete.', true);
+      return;
+    }
+    if (!canModifyTarget(activeObject)) {
+      showStatus('Permission denied: object does not grant PERM_MODIFY to derez.', true);
       return;
     }
     setConfirmTargetKey(targetKey);
@@ -387,9 +421,14 @@ export const BuildingToolbar: React.FC<BuildingToolbarProps> = ({
   const handleApplyShape = async () => {
     try {
       setStatusMessage(null);
-      const localId = currentObject?.localId || Number(currentObject?.id);
+      const targetObj = activeObject || currentObject;
+      const localId = targetObj?.localId || Number(targetObj?.id);
       if (!localId || !Number.isInteger(localId)) {
         showStatus('Select an object to update shape parameters.', true);
+        return;
+      }
+      if (!canModifyTarget(targetObj)) {
+        showStatus('Permission denied: object does not grant PERM_MODIFY to edit shape.', true);
         return;
       }
 
@@ -738,11 +777,13 @@ export const BuildingToolbar: React.FC<BuildingToolbarProps> = ({
 
           <TouchTarget
             onClick={handleApplyShape}
+            disabled={Boolean(activeObject) && !canModifyActive}
             aria-label="Apply primitive shape parameters"
             style={{
               ...actionBtnStyle(V.onpri, V.pri),
               width: '100%',
               minHeight: '32px',
+              opacity: Boolean(activeObject) && !canModifyActive ? 0.5 : 1,
             }}
           >
             <Icon name="check" size={12} />
@@ -762,9 +803,14 @@ export const BuildingToolbar: React.FC<BuildingToolbarProps> = ({
           <div style={{ display: 'flex', gap: '6px' }}>
             <TouchTarget
               onClick={handleLink}
+              disabled={selectedList.length >= 2 && selectedList.some((o) => !canModifyTarget(o))}
               aria-label="Link selected primitives into linkset"
               style={{
                 ...actionBtnStyle(V.onpri, V.pri),
+                opacity:
+                  selectedList.length >= 2 && selectedList.some((o) => !canModifyTarget(o))
+                    ? 0.5
+                    : 1,
               }}
             >
               <Icon name="link" size={12} />
@@ -773,9 +819,11 @@ export const BuildingToolbar: React.FC<BuildingToolbarProps> = ({
 
             <TouchTarget
               onClick={handleDelink}
+              disabled={Boolean(activeObject) && !canModifyActive}
               aria-label="Delink selected primitives"
               style={{
                 ...actionBtnStyle(V.ink, V.surf2 || V.surf),
+                opacity: Boolean(activeObject) && !canModifyActive ? 0.5 : 1,
               }}
             >
               <Icon name="unlink" size={12} />
@@ -786,11 +834,13 @@ export const BuildingToolbar: React.FC<BuildingToolbarProps> = ({
           <div style={{ borderTop: `1px solid ${V.outv}`, paddingTop: '6px', marginTop: '2px' }}>
             <TouchTarget
               onClick={handleRequestDerez}
+              disabled={Boolean(activeObject) && !canModifyActive}
               aria-label="Derez selected object"
               style={{
                 ...actionBtnStyle(V.onpri, V.err),
                 width: '100%',
                 minHeight: '32px',
+                opacity: Boolean(activeObject) && !canModifyActive ? 0.5 : 1,
               }}
             >
               <Icon name="trash-2" size={12} />

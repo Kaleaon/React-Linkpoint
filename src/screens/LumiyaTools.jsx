@@ -261,7 +261,7 @@ export function NotecardsScreen() {
   const handleFetchNotecard = useCallback(async (card, onProgress) => {
     if (!card) return { text: '' };
     const itemId = card.id || card.itemId || '';
-    const assetId = card.assetId || card.id || '';
+    const assetId = card.assetId || '';
 
     const drafts = draftsRef.current;
     if (drafts && itemId && drafts[itemId] !== undefined) {

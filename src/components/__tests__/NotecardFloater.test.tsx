@@ -167,6 +167,7 @@ describe('NotecardFloater Component', () => {
       name: 'Draft Story',
       text: 'Initial draft.',
       assetType: 7,
+      permissions: { ownerMask: 0x0000c000 },
     };
 
     const mockSave = vi.fn().mockResolvedValue({ success: true, itemId: 'item-nc-save' });
@@ -213,6 +214,7 @@ describe('NotecardFloater Component', () => {
       name: 'Huge Book',
       text: 'Short initial text',
       assetType: 7,
+      permissions: { ownerMask: 0x0000c000 },
     };
 
     const host = await mount(createElement(NotecardFloater, { item: notecardItem }));
@@ -243,6 +245,7 @@ describe('NotecardFloater Component', () => {
       name: 'Notice Offer',
       text: 'Read-only conference details.',
       assetType: 7,
+      permissions: { ownerMask: 0x00008000 },
     };
 
     const mockClose = vi.fn();
@@ -315,6 +318,7 @@ describe('NotecardFloater Component', () => {
       name: 'Draft Document',
       text: 'Original content',
       assetType: 7,
+      permissions: { ownerMask: 0x0000c000 },
     };
 
     const mockSave = vi.fn().mockResolvedValue({ success: true });
@@ -344,5 +348,32 @@ describe('NotecardFloater Component', () => {
     // After save, dirty state is reset
     expect(saveButton?.hasAttribute('disabled')).toBe(true);
     expect(host.textContent).not.toContain('Draft Document*');
+  });
+
+  it('enforces read-only mode when PERM_MODIFY is absent and hides Save to Inventory when PERM_COPY is absent', async () => {
+    const restrictedItem = {
+      id: 'item-nc-restricted',
+      assetId: '00000000-0000-0000-0000-000000000000',
+      name: 'Restricted Note',
+      text: 'Cannot modify or copy.',
+      assetType: 7,
+      permissions: { ownerMask: 0x00000000 },
+    };
+
+    const mockSave = vi.fn();
+    const host = await mount(
+      createElement(NotecardFloater, {
+        item: restrictedItem,
+        onSave: mockSave,
+      }),
+    );
+
+    const textarea = host.querySelector('textarea') as HTMLTextAreaElement;
+    expect(textarea.readOnly).toBe(true);
+
+    const buttons = Array.from(host.querySelectorAll('button')).map((b) => b.textContent || '');
+    expect(buttons.some((t) => t.includes('Save to Inventory'))).toBe(false);
+    expect(buttons.some((t) => t.trim() === 'Save')).toBe(false);
+    expect(mockSave).not.toHaveBeenCalled();
   });
 });

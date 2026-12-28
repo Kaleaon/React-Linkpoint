@@ -27,10 +27,37 @@ class SceneStore {
         val need = ArrayList<Long>()
         for (c in ObjectDecoder.decode(rx.id, rx.body)) {
             when (c) {
-                is ObjectChange.Full -> objects[c.obj.localId] = c.obj
+                is ObjectChange.Full -> {
+                    val prev = objects[c.obj.localId]
+                    objects[c.obj.localId] = if (prev != null && prev.fullId == c.obj.fullId && c.obj.permissions == null) {
+                        c.obj.copy(
+                            creatorId = c.obj.creatorId ?: prev.creatorId,
+                            ownerId = c.obj.ownerId ?: prev.ownerId,
+                            groupId = c.obj.groupId ?: prev.groupId,
+                            name = c.obj.name ?: prev.name,
+                            description = c.obj.description ?: prev.description,
+                            permissions = prev.permissions,
+                        )
+                    } else {
+                        c.obj
+                    }
+                }
                 is ObjectChange.Motion -> objects.computeIfPresent(c.localId) { _, o ->
                     o.copy(position = c.position, rotation = c.rotation, textures = c.textures ?: o.textures)
                 } ?: need.add(c.localId) // motion for an object we never heard of: ask for it
+                is ObjectChange.Properties -> {
+                    val existing = findByFullId(c.fullId)
+                    if (existing != null) {
+                        objects[existing.localId] = existing.copy(
+                            creatorId = c.creatorId ?: existing.creatorId,
+                            ownerId = c.ownerId ?: existing.ownerId,
+                            groupId = c.groupId ?: existing.groupId,
+                            name = c.name ?: existing.name,
+                            description = c.description ?: existing.description,
+                            permissions = c.permissions,
+                        )
+                    }
+                }
                 is ObjectChange.Killed -> objects.remove(c.localId)
                 is ObjectChange.NeedsFull -> need.addAll(c.localIds.filter { !objects.containsKey(it) })
             }

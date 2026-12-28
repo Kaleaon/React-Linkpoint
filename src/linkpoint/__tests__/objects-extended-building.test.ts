@@ -34,6 +34,9 @@ describe('ObjectManagerExtended building controls', () => {
     };
 
     manager = new ObjectManagerExtended(mockBridge);
+    manager.setPermissions('100', { ownerMask: 0x00004000 });
+    manager.setPermissions('200', { ownerMask: 0x00004000 });
+    manager.setPermissions('300', { ownerMask: 0x00004000 });
   });
 
   describe('addObject', () => {
