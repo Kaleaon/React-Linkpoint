@@ -430,6 +430,16 @@ export class GestureRuntimeEngine extends Utils.EventEmitter {
     }
   }
 
+  private canPlayGesturesGuard: (() => boolean) | null = null;
+
+  public setCanPlayGestures(guard: (() => boolean) | null): void {
+    this.canPlayGesturesGuard = guard;
+  }
+
+  private canExecuteGestures(): boolean {
+    return this.canPlayGesturesGuard ? Boolean(this.canPlayGesturesGuard()) : true;
+  }
+
   public setBridge(bridge: GestureTransportBridge | null): void {
     this.bridge = bridge;
   }
@@ -931,6 +941,10 @@ export class GestureRuntimeEngine extends Utils.EventEmitter {
    */
   public async executeGesture(gestureId: string): Promise<GestureExecutionResult> {
     const cleanId = String(gestureId || '').trim();
+    if (!this.canExecuteGestures()) {
+      this.emit('gesture_blocked', { id: cleanId, reason: 'rlv' });
+      return { gestureId: cleanId, completed: false, aborted: true, stepsExecuted: 0 };
+    }
     const record = this.records.get(cleanId);
     if (!record) {
       throw new Error(`Unknown gesture: ${cleanId}`);
@@ -1147,6 +1161,7 @@ export class GestureRuntimeEngine extends Utils.EventEmitter {
         },
   ): Promise<GestureExecutionResult>[] {
     if (!event || event.repeat) return [];
+    if (!this.canExecuteGestures()) return [];
 
     if (isFocusedTextElement(event.target)) return [];
     if (typeof document !== 'undefined' && isFocusedTextElement(document.activeElement)) {
@@ -1181,6 +1196,15 @@ export class GestureRuntimeEngine extends Utils.EventEmitter {
     _context: { channel?: number; type?: number; range?: string } = {},
   ): ChatTriggerProcessResult {
     const text = String(rawMessage ?? '');
+    if (!this.canExecuteGestures()) {
+      return {
+        triggered: false,
+        consumed: false,
+        text,
+        matchedGestureIds: [],
+        executions: [],
+      };
+    }
     const trimmed = text.trim();
     if (!trimmed) {
       return {

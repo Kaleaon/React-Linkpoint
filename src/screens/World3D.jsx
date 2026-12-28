@@ -18,10 +18,12 @@ import MediaControlsOverlay from '../components/MediaControlsOverlay.jsx';
 import Icon from '../components/Icon.jsx';
 import { useCameraState } from '../components/cameraReadout';
 import { useSpatialAnnouncer } from '../hooks/useSpatialAnnouncer';
+import { useRlvState, maskRlvName, RLV_STRINGS } from '../hooks/useRlvState.ts';
 import { liveRegionAnnouncer } from '../services/LiveRegionAnnouncer';
 
 export default function World3D({ desktopBackdrop = false }) {
   const { V, t } = useTheme();
+  const rlv = useRlvState();
   const { matchesBinding } = useKeybindings();
   const canvasRef = useRef(null);
   const sectionRef = useRef(null);
@@ -327,8 +329,8 @@ export default function World3D({ desktopBackdrop = false }) {
       <ViewportCanvas
         ref={canvasRef}
         id={desktopBackdrop ? 'world-canvas-backdrop' : 'world-canvas'}
-        regionName={region}
-        position={position}
+        regionName={rlv.canShowLocation ? region : RLV_STRINGS.hiddenRegion}
+        position={rlv.canShowLocation ? position : [0, 0, 0]}
         onCameraMove={(forward, right, up) => move(forward, right, up)}
         onZoom={(delta) => {
           app.world.camera3d?.zoom(delta);
@@ -414,7 +416,7 @@ export default function World3D({ desktopBackdrop = false }) {
       {!desktopBackdrop && showOverlays && (
         <>
           {/* Overhead Typing Status Banner */}
-          {nearbyTypingUsers.length > 0 && (
+          {rlv.canShowNearbyAgents && nearbyTypingUsers.length > 0 && (
             <div
               role="status"
               aria-live="polite"
@@ -449,7 +451,7 @@ export default function World3D({ desktopBackdrop = false }) {
               />
               <span>
                 {nearbyTypingUsers.length === 1
-                  ? `${nearbyTypingUsers[0].name || 'Resident'} is typing…`
+                  ? `${maskRlvName(nearbyTypingUsers[0].id, nearbyTypingUsers[0].name || 'Resident')} is typing…`
                   : `${nearbyTypingUsers.length} residents are typing…`}
               </span>
             </div>
