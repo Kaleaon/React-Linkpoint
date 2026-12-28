@@ -52,7 +52,7 @@ object TerrainComposition {
         return t
     }
 
-    /** Start heights and height ranges at the corners in RegionHandshake order 00, 01, 10, 11 (SW, SE, NW, NE). */
+    /** Start heights and height ranges at the corners in (SW, SE, NW, NE) order (RegionHandshake 00, 10, 01, 11). */
     class Params(val startHeights: FloatArray, val heightRanges: FloatArray, val originX: Double = 0.0, val originY: Double = 0.0)
 
     private fun bilinear(sw: Double, se: Double, nw: Double, ne: Double, fx: Double, fy: Double) = lerp(fy, lerp(fx, sw, se), lerp(fx, nw, ne))

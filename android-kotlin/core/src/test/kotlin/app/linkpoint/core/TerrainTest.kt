@@ -1,7 +1,12 @@
 package app.linkpoint.core
 
 import app.linkpoint.core.mock.TerrainEncoder
+import app.linkpoint.core.net.Incoming
+import app.linkpoint.core.net.Messages
+import app.linkpoint.core.net.Msg
+import app.linkpoint.core.net.WireWriter
 import app.linkpoint.core.terrain.*
+import java.util.UUID
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -77,5 +82,48 @@ class TerrainTest {
         val b = TerrainComposition.toBytes(floatArrayOf(0f, 1.5f, 3f))
         assertArrayEquals(byteArrayOf(0, Math.round(0.5f * 255f).toByte(), (-1).toByte()), b)
         assertEquals(0.0, TerrainComposition.noise2(3.0, 4.0), 1e-9) // lattice points are zero
+    }
+
+    @Test fun regionHandshakeSwapsTerrainCornerIndices() {
+        val w = WireWriter()
+        w.u32(0).u8(1).str1("TestSim").uuid(UUID(1, 2)).u8(0).f32(20f).f32(1f).uuid(UUID(3, 4))
+        // 4 terrain base UUIDs + 4 terrain detail UUIDs
+        repeat(4) { w.uuid(UUID(9, it.toLong())) }
+        repeat(4) { w.uuid(UUID(10, it.toLong())) }
+        // Wire order: 00 (SW)=10, 01 (NW)=20, 10 (SE)=30, 11 (NE)=40
+        w.f32(10f).f32(20f).f32(30f).f32(40f)
+        // Ranges: 00=1, 01=2, 10=3, 11=4
+        w.f32(1f).f32(2f).f32(3f).f32(4f)
+        val hs = Messages.parse(Msg.RegionHandshake, w.toByteArray()) as Incoming.RegionHandshake
+        // Composition order: 0=SW (00), 1=SE (10), 2=NW (01), 3=NE (11)
+        assertArrayEquals(floatArrayOf(10f, 30f, 20f, 40f), hs.terrainStartHeights!!, 1e-5f)
+        assertArrayEquals(floatArrayOf(1f, 3f, 2f, 4f), hs.terrainHeightRanges!!, 1e-5f)
+    }
+
+    @Test fun varRegionExtendedLayerDecodes16BitPatchesAndResizesHeightmap() {
+        val w = BitWriter()
+        w.bits(264, 16) // stride
+        w.bits(16, 8)   // patchSize
+        w.bits(0x4D, 8) // LAYER_LAND_EXTENDED (VarRegion)
+        // Patch header: quantWBits=0 (wordBits = (0 and 0xF) + 2 = 2), dcOffset=35f, range=0, 16-bit px=20, 16-bit py=24
+        w.bits(0, 8)
+        w.float(35f)
+        w.bits(0, 16)
+        w.bits(20, 16)
+        w.bits(24, 16)
+        // Coefficient 0 = EOB (bits '10': 1 = non-zero? Wait: 0 = zero, 10 = EOB)
+        w.bits(1, 1)
+        w.bits(0, 1)
+        // End-of-patches marker
+        w.bits(97, 8)
+        w.bits(0, 8)
+        val g = TerrainDecoder.decode(w.toByteArray())
+        assertEquals(1, g.patches.size)
+        assertEquals(20, g.patches[0].x)
+        assertEquals(24, g.patches[0].y)
+        val h = Heightmap()
+        h.put(g.patches[0])
+        assertTrue("Heightmap should grow beyond 256 for VarRegion patch (20,24), got ${h.size}", h.size >= 512)
+        assertEquals(35f, h.at(20 * 16 + 4f, 24 * 16 + 4f)!!, 0.5f)
     }
 }

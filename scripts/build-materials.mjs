@@ -1,16 +1,15 @@
-// Compiles materials/*.mat into src/linkpoint/renderer/materials/*.filamat with Filament's matc.
+// Compiles android-kotlin/materials/*.mat into android-kotlin/app/src/main/assets/materials/*.filamat with Filament's matc.
 //
-// The .filamat output is committed, so `npm run build` never needs this script or the network.
-// Run `npm run build:materials` after editing a .mat file or upgrading the `filament` package.
+// The .filamat output is committed, so builds never need this script or the network.
+// Run `npm run build:materials` after editing a .mat file or changing the pinned Android Filament version.
 //
-// matc is not on npm (the `filament` package ships only the wasm runtime), so it is taken from
-// the official release archive on GitHub, checked against a pinned SHA-256 and cached under
+// matc is taken from the official release archive on GitHub, checked against a pinned SHA-256 and cached under
 // node_modules/.cache/filament-matc. Set MATC=/path/to/matc to use a binary you already have.
-// The matc version must match the filament runtime (a package built by another version is
-// rejected at load time), so MATC_VERSION is pinned next to the `filament` dependency.
+// The matc version must match android-kotlin/gradle/libs.versions.toml (a package built by another version is
+// rejected at load time).
 //
 // Material sources may pull in shared GLSL with a line `//!include name.glsl`, resolved against
-// materials/include/. Pass --check to compile into a temp directory and fail if the committed
+// android-kotlin/materials/include/. Pass --check to compile into a temp directory and fail if the committed
 // blobs differ (matc output is deterministic for a given version).
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -39,12 +38,12 @@ const ARCHIVES = {
     binary: 'bin/matc.exe',
   },
 };
-/** WebGL2 runs ESSL 3.00, which is the mobile shader family at feature level 1. */
+/** Android OpenGL ES 3.0 runs ESSL 3.00, which is the mobile shader family at feature level 1. */
 const MATC_ARGS = ['--platform', 'mobile', '--api', 'opengl', '--feature-level', '1'];
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const sourceDir = path.join(root, 'materials');
-const outputDir = path.join(root, 'src', 'linkpoint', 'renderer', 'materials');
+const sourceDir = path.join(root, 'android-kotlin', 'materials');
+const outputDir = path.join(root, 'android-kotlin', 'app', 'src', 'main', 'assets', 'materials');
 const check = process.argv.includes('--check');
 
 function sha256(file) {
