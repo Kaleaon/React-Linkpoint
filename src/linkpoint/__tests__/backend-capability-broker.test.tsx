@@ -175,10 +175,12 @@ describe('Backend capability and event queue broker', () => {
       expect(envEventsAfterEq.length).toBe(envCountBeforeEq + 1);
       expect(envEventsAfterEq[envEventsAfterEq.length - 1].data.dayLength).toBe(7200);
 
-      // Simulate teleportHome re-emitting capabilities and refreshing environment
+      // Simulate teleportHome re-emitting capabilities and refreshing environment upon arrival
       const capCountBeforeTp = events.filter((e) => e.type === 'capabilities').length;
       mockRegion.caps.capsGetString.mockResolvedValueOnce(envPayload);
-      session.teleportHome();
+      const tpPromise = session.teleportHome();
+      session.handleTeleportEvent('finish', { regionName: 'Home Region' });
+      await tpPromise;
       await flush();
       expect(events.filter((e) => e.type === 'capabilities').length).toBeGreaterThan(
         capCountBeforeTp,
