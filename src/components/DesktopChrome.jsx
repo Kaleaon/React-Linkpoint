@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useApp } from '../context/AppContext.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
+import { useRlvState, RLV_STRINGS } from '../hooks/useRlvState.ts';
 import { app } from '../linkpoint/app';
 import { sideBorder } from '../theme/look.js';
 import Icon from './Icon.jsx';
@@ -29,15 +30,21 @@ const TOOLBAR = [
 export default function DesktopChrome() {
   const { state, actions } = useApp();
   const { V, t, ink } = useTheme();
-  const region = app.world?.regionName || app.protocol?.authReply?.sim_name || 'No region data';
+  const rlv = useRlvState();
+  const rawRegion = app.world?.regionName || app.protocol?.authReply?.sim_name || 'No region data';
   const position = app.world?.avatarPosition;
-  const canonicalLocation = position
-    ? `${region} (${position
-        .slice(0, 3)
-        .map((value) => Math.round(value))
-        .join(', ')})`
-    : region;
+  const canonicalLocation = !rlv.canShowLocation
+    ? RLV_STRINGS.hiddenRegion
+    : position
+      ? `${rawRegion} (${position
+          .slice(0, 3)
+          .map((value) => Math.round(value))
+          .join(', ')})`
+      : rawRegion;
   const [location, setLocation] = useState(canonicalLocation);
+  useEffect(() => {
+    setLocation(canonicalLocation);
+  }, [canonicalLocation]);
   const [balance, setBalance] = useState(app.protocol.balance ?? null);
   useEffect(() => {
     const update = (value) => setBalance(typeof value === 'number' ? value : null);
@@ -49,8 +56,12 @@ export default function DesktopChrome() {
 
   const goToLocation = (event) => {
     event.preventDefault();
+    if (!rlv.canTeleportLocation) {
+      actions.notify(RLV_STRINGS.blockedTeleport);
+      return;
+    }
     const destination = location.trim();
-    if (!destination) return;
+    if (!destination || destination === RLV_STRINGS.hiddenRegion) return;
     if (!app.auth.isLoggedIn()) {
       actions.notify('Connect to a grid to teleport.');
       return;

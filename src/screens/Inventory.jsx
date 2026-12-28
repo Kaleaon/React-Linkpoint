@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTheme } from '../context/ThemeContext.jsx';
 import { useApp } from '../context/AppContext.jsx';
+import { useRlvState, RLV_STRINGS } from '../hooks/useRlvState.ts';
 import { app } from '../linkpoint/app.ts';
 import Icon from '../components/Icon.jsx';
 import TouchTarget from '../components/TouchTarget.tsx';
@@ -34,6 +35,7 @@ function getStoredViewMode() {
 export default function Inventory() {
   const { V, t } = useTheme();
   const { actions } = useApp();
+  const rlv = useRlvState();
   const [viewMode, setViewMode] = useState(getStoredViewMode);
   const [revision, setRevision] = useState(0);
   const [filter, setFilter] = useState('');
@@ -299,6 +301,33 @@ export default function Inventory() {
     }
     return false;
   }, [revision]);
+
+  if (!rlv.canShowInventory) {
+    return (
+      <section className="live-screen" data-testid="inventory-rlv-restricted">
+        <div
+          className="tool-page"
+          style={{
+            padding: 20,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 10,
+            minHeight: 240,
+            color: V.ink,
+            fontFamily: t.font,
+          }}
+        >
+          <Icon name="lock" size={28} style={{ color: V.pri }} />
+          <strong style={{ fontSize: 14 }}>Inventory Restricted</strong>
+          <p style={{ margin: 0, fontSize: 12, color: V.ink2, textAlign: 'center' }}>
+            {RLV_STRINGS.blockedGeneric}
+          </p>
+        </div>
+      </section>
+    );
+  }
 
   const showSkeletons = (isLoading || refreshing) && rows.length === 0;
 
@@ -752,6 +781,42 @@ export default function Inventory() {
                       : 'Properties'}
                   </span>
                 </button>
+                {Number(selected.assetType) === 3 && (
+                  <button
+                    type="button"
+                    className="sync-action-btn"
+                    onClick={() => {
+                      const assetId = selected.assetId || selected.assetID || '';
+                      void app.protocol
+                        .teleportLandmark(assetId, selected.name || 'Landmark')
+                        .catch((err) => {
+                          if (!app.interactions.teleportSession) {
+                            actions.notify(
+                              err instanceof Error ? err.message : 'Failed to teleport to landmark',
+                            );
+                          }
+                        });
+                    }}
+                    style={{
+                      width: '100%',
+                      padding: '8px 12px',
+                      background: V.pri,
+                      color: V.onpri || V.bg,
+                      border: 'none',
+                      borderRadius: V.rs,
+                      fontSize: '12px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '6px',
+                    }}
+                  >
+                    <Icon name="map-pin" size={14} />
+                    <span>Teleport</span>
+                  </button>
+                )}
                 {Number(selected.assetType) === 7 && (
                   <button
                     type="button"

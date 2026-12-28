@@ -25,6 +25,7 @@ const READ_ONLY_CALLS = new Set([
   'getSceneSnapshot',
   'getTransactionHistory',
   'searchDir',
+  'resolveDirectoryTarget',
 ]);
 
 export interface SLBridgeConnectParams {
@@ -325,8 +326,26 @@ export class SLBridge extends Utils.EventEmitter {
     };
   }
 
+  private policyInterceptor:
+    ((method: string, params?: Record<string, unknown>) => string | null | undefined) | null = null;
+
+  /**
+   * Install or clear a synchronous outbound RPC policy interceptor (e.g. RLVa).
+   * Cleared to null when disabled so normal RPC calls incur zero overhead.
+   */
+  setPolicyInterceptor(
+    interceptor:
+      ((method: string, params?: Record<string, unknown>) => string | null | undefined) | null,
+  ) {
+    this.policyInterceptor = interceptor;
+  }
+
   /** Run one viewer-session method (see core/viewer-api.cjs) and return its result, or throw its message. */
   async call<T = any>(method: string, params?: Record<string, unknown>): Promise<T> {
+    if (this.policyInterceptor) {
+      const blockedReason = this.policyInterceptor(method, params);
+      if (blockedReason) throw new Error(blockedReason);
+    }
     if (!this.connected) throw new Error('Not connected to Second Life');
     const native = desktop();
     if (native) return native.call(method, params) as Promise<T>;
@@ -362,8 +381,52 @@ export class SLBridge extends Utils.EventEmitter {
       message: string;
     }>('teleport', params);
   }
-  teleportHome() {
-    return this.call<{ requested: string }>('teleportHome');
+  teleportHome(params?: { timeout?: number }) {
+    return this.call<{
+      requested: string;
+      arrived?: boolean;
+      cancelled?: boolean;
+      type?: 'finish' | 'local';
+      regionName?: string;
+      position?: [number, number, number] | null;
+    }>('teleportHome', params);
+  }
+  teleportLandmark(params: { assetId: string; name?: string; timeout?: number }) {
+    return this.call<{
+      requested: string;
+      assetId: string;
+      arrived?: boolean;
+      cancelled?: boolean;
+      type?: 'finish' | 'local';
+      regionName?: string;
+      position?: [number, number, number] | null;
+    }>('teleportLandmark', params);
+  }
+  cancelTeleport() {
+    return this.call<{ cancelled: boolean; sent?: boolean }>('cancelTeleport');
+  }
+  resolveDirectoryTarget(params: {
+    type: 'places' | 'events' | 'classifieds' | 'place' | 'event' | 'classified';
+    id?: string | number;
+    parcelId?: string;
+    eventId?: number;
+    classifiedId?: string;
+    timeout?: number;
+  }) {
+    return this.call<{
+      type: 'places' | 'events' | 'classifieds';
+      region: string;
+      x: number;
+      y: number;
+      z: number;
+      name?: string;
+      parcelId?: string;
+      eventId?: number;
+      classifiedId?: string;
+      globalX?: number;
+      globalY?: number;
+      globalZ?: number;
+    }>('resolveDirectoryTarget', params);
   }
   wearItem(params: { itemId: string }) {
     return this.call<{ worn: string; baked: boolean; reason?: string }>('wearItem', params);
@@ -578,7 +641,12 @@ export class SLBridge extends Utils.EventEmitter {
     attachmentOwnerId?: string;
     folderId?: string;
   }) {
-    return this.call<{ accepted: boolean }>('acceptGroupNoticeAttachment', params);
+    return this.call<{
+      accepted: boolean;
+      groupId?: string | null;
+      attachmentItemId?: string | null;
+      assetId?: string | null;
+    }>('acceptGroupNoticeAttachment', params);
   }
   dismissInteraction(params: { id: string }) {
     return this.call<{ dismissed: boolean }>('dismissInteraction', params);

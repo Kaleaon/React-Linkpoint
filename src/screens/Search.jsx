@@ -204,21 +204,39 @@ export default function Search() {
     );
   };
 
-  const teleportTo = (destination) => {
+  const teleportDirectoryItem = async (type, item) => {
     if (!app.protocol.connected && !slBridge.connected) {
       actions.notify('Connect to a grid to teleport.');
       return;
     }
-    app.protocol.teleportTo(destination).then(
-      () => actions.notify(`Teleport to ${destination} requested`),
-      (err) => {
-        if (!app.interactions.teleportSession) {
-          actions.notify(
-            err instanceof Error ? err.message : `Could not teleport to ${destination}`,
-          );
-        }
-      },
-    );
+    const label = item?.name || 'destination';
+    const targetId =
+      type === 'events'
+        ? (item?.eventId ?? item?.id)
+        : type === 'classifieds'
+          ? item?.classifiedId || item?.id
+          : item?.parcelId || item?.id;
+    try {
+      const resolved = await slBridge.resolveDirectoryTarget({
+        type,
+        id: targetId,
+        ...(type === 'places' ? { parcelId: String(targetId || '') } : {}),
+        ...(type === 'events' ? { eventId: Number(targetId) } : {}),
+        ...(type === 'classifieds' ? { classifiedId: String(targetId || '') } : {}),
+      });
+      await app.protocol.teleportCoordinate({
+        region: resolved.region,
+        x: resolved.x,
+        y: resolved.y,
+        z: resolved.z,
+        destination: item?.name || resolved.name || resolved.region,
+      });
+      actions.notify(`Teleport to ${label} requested`);
+    } catch (err) {
+      if (!app.interactions.teleportSession) {
+        actions.notify(err instanceof Error ? err.message : `Could not teleport to ${label}`);
+      }
+    }
   };
 
   const pillBtnStyle = (primary) => ({
@@ -825,7 +843,10 @@ export default function Search() {
                         {ev.ownerId ? ` • Host ID: ${ev.ownerId.slice(0, 8)}…` : ''}
                       </div>
                     </div>
-                    <button onClick={() => teleportTo(ev.name)} style={pillBtnStyle(true)}>
+                    <button
+                      onClick={() => teleportDirectoryItem('events', ev)}
+                      style={pillBtnStyle(true)}
+                    >
                       Teleport
                     </button>
                   </div>
@@ -879,7 +900,10 @@ export default function Search() {
                       {cls.price != null ? `Price: L$${cls.price}` : 'Classified Listing'}
                     </div>
                   </div>
-                  <button onClick={() => teleportTo(cls.name)} style={pillBtnStyle(true)}>
+                  <button
+                    onClick={() => teleportDirectoryItem('classifieds', cls)}
+                    style={pillBtnStyle(true)}
+                  >
                     Teleport
                   </button>
                 </div>
@@ -986,7 +1010,10 @@ export default function Search() {
                         (place.dwell ? `Dwell: ${place.dwell}` : 'Teleport destination')}
                     </div>
                   </div>
-                  <button onClick={() => teleportTo(place.name)} style={pillBtnStyle(true)}>
+                  <button
+                    onClick={() => teleportDirectoryItem('places', place)}
+                    style={pillBtnStyle(true)}
+                  >
                     Teleport
                   </button>
                 </div>

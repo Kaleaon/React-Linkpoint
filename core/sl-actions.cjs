@@ -1356,8 +1356,9 @@ async function commitObjectTransaction(bot, params = {}, lib) {
 
   // If circuit exists, send messages
   if (circuit && typeof circuit.sendMessage === 'function') {
+    const reliableFlag = resolveMessages(lib).PacketFlags?.Reliable ?? 0x40;
     for (const msg of messagesToSend) {
-      circuit.sendMessage(msg, 1);
+      circuit.sendMessage(msg, reliableFlag);
     }
   }
 

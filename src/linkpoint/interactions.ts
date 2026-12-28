@@ -9,7 +9,7 @@
 
 import { Utils } from './utils';
 import type { SLConnectionFull } from './sl-connection-full';
-import { serializeDeclineTeleportPacket } from './phase2/friends-extended';
+import { InstantMessageDialog } from './sl-message-types';
 
 export interface ScriptDialogRequest {
   kind: 'script-dialog';
@@ -121,6 +121,7 @@ export interface TeleportSession {
   active: boolean;
   destination: string;
   regionName?: string;
+  landmarkAssetId?: string | null;
   phase: TeleportPhase;
   stepPercent: number;
   statusText: string;
@@ -193,7 +194,11 @@ export class InteractionsManager extends Utils.EventEmitter {
     this.protocol.on('connection_failed', () => this.clear());
 
     this.protocol.on('teleport_started', (data: any) =>
-      this.startTeleportSession(data?.destination || 'Destination'),
+      this.startTeleportSession(
+        data?.destination || 'Destination',
+        data?.landmarkAssetId ?? null,
+        data?.percent,
+      ),
     );
     this.protocol.on('teleport_progress', (data: any) =>
       this.updateTeleportProgress(
@@ -303,14 +308,22 @@ export class InteractionsManager extends Utils.EventEmitter {
     }
   }
 
-  startTeleportSession(destination: string): TeleportSession {
+  startTeleportSession(
+    destination: string,
+    landmarkAssetId: string | null = null,
+    initialPercent?: number,
+  ): TeleportSession {
     const wasActive = this.activeTeleport !== null;
     this.clearCompletionTimer();
+    const stepPercent = Number.isFinite(Number(initialPercent))
+      ? Math.min(100, Math.max(0, Number(initialPercent)))
+      : 10;
     this.activeTeleport = {
       active: true,
       destination,
+      ...(landmarkAssetId ? { landmarkAssetId } : {}),
       phase: 'initiating',
-      stepPercent: 10,
+      stepPercent,
       statusText: `Resolving ${destination}...`,
       error: null,
       startedAt: Date.now(),
@@ -754,7 +767,7 @@ export class InteractionsManager extends Utils.EventEmitter {
     return Boolean(result);
   }
 
-  /** Decline a teleport lure. Sends a decline notification and DeclineTeleport packet to the inviter. */
+  /** Decline a teleport lure. Sends ImprovedInstantMessage dialog 24 (LURE_DECLINED) to the inviter. */
   async declineLure(id: string) {
     const lure = this.list.find((item) => item.id === id && item.kind === 'lure') as
       LureRequest | undefined;
@@ -763,18 +776,39 @@ export class InteractionsManager extends Utils.EventEmitter {
     }
 
     lure.status = 'declined';
-    const agentId = lure.fromId || '00000000-0000-0000-0000-000000000000';
-    const sessionId = lure.sessionId || '00000000-0000-0000-0000-000000000000';
-    const packet = serializeDeclineTeleportPacket(agentId, sessionId);
+    const inviterId = lure.fromId || '';
+    const sessionId = lure.sessionId || '';
+    const dialog = InstantMessageDialog.LURE_DECLINED; // 24
 
-    const result = await this.run(id, () =>
-      typeof (this.protocol as any).declineLure === 'function'
-        ? (this.protocol as any).declineLure({ id, agentId, sessionId, packet })
-        : this.protocol.dismissInteraction(id),
-    );
+    const result = await this.run(id, async () => {
+      if (typeof (this.protocol as any).declineLure === 'function') {
+        return (this.protocol as any).declineLure({
+          id,
+          agentId: inviterId,
+          sessionId,
+          dialog,
+        });
+      }
+      if (typeof (this.protocol as any).sendImprovedInstantMessage === 'function' && inviterId) {
+        try {
+          await (this.protocol as any).sendImprovedInstantMessage({
+            to: inviterId,
+            recipientId: inviterId,
+            toAgentId: inviterId,
+            dialog,
+            id: sessionId,
+            sessionId,
+            message: 'Teleport offer declined',
+          });
+        } catch (err) {
+          console.warn('[interactions] Failed to send lure decline IM:', err);
+        }
+      }
+      return this.protocol.dismissInteraction(id);
+    });
 
     if (result) {
-      this.emit('lure_declined', { lure, packet });
+      this.emit('lure_declined', { lure, dialog });
     }
     return Boolean(result);
   }
@@ -785,10 +819,27 @@ export class InteractionsManager extends Utils.EventEmitter {
     return Boolean(result);
   }
 
-  /** Decline an inventory offer. */
+  /** Decline an inventory offer using dialog 6 (InventoryDeclined) or 11 (TaskInventoryDeclined). */
   async declineInventoryOffer(id: string) {
     const offer = this.list.find((item) => item.id === id && item.kind === 'inventory-offer') as
-      InventoryOfferRequest | undefined;
+      | (InventoryOfferRequest & {
+          fromObject?: boolean;
+          fromTask?: boolean;
+          isTask?: boolean;
+          dialog?: number;
+        })
+      | undefined;
+    const isTaskOffer = Boolean(
+      offer?.fromObject ||
+      offer?.fromTask ||
+      offer?.isTask ||
+      offer?.dialog === InstantMessageDialog.TASK_INVENTORY_OFFERED ||
+      offer?.type === InstantMessageDialog.TASK_INVENTORY_OFFERED,
+    );
+    const declineDialog = isTaskOffer
+      ? InstantMessageDialog.TASK_INVENTORY_DECLINED
+      : InstantMessageDialog.INVENTORY_DECLINED;
+
     const result = await this.run(id, async () => {
       if (typeof (this.protocol as any).declineInventoryOffer === 'function') {
         return (this.protocol as any).declineInventoryOffer({ id });
@@ -802,7 +853,7 @@ export class InteractionsManager extends Utils.EventEmitter {
             to: offer.fromId,
             recipientId: offer.fromId,
             toAgentId: offer.fromId,
-            dialog: 10,
+            dialog: declineDialog,
             id: offer.requestId || '',
             message: offer.message || '',
           });

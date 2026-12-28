@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTheme } from '../context/ThemeContext.jsx';
+import { useRlvState, RLV_STRINGS } from '../hooks/useRlvState.ts';
 import { app } from '../linkpoint/app.ts';
 import { slBridge } from '../linkpoint/sl-bridge.ts';
 import {
@@ -90,6 +91,8 @@ function Tile({ tile, block, known, selected, showImage, onSelect, V }) {
 
 export default function Map() {
   const { V, t } = useTheme();
+  const rlv = useRlvState();
+  const mapRestricted = !rlv.canShowWorldMap || !rlv.canShowLocation;
   const [region, setRegion] = useState(app.world.region);
   const [focusTarget, setFocusTarget] = useState(() => app.world.mapFocusTarget);
   const [pan, setPan] = useState({ x: 0, y: 0 });
@@ -143,7 +146,7 @@ export default function Map() {
 
   // Ask the simulator for the names and ratings of every region in view, like the official map's block requests.
   useEffect(() => {
-    if (!view || !slBridge.connected) return undefined;
+    if (mapRestricted || !view || !slBridge.connected) return undefined;
     let cancelled = false;
     slBridge
       .call('getMapBlocks', mapRange(view, radius))
@@ -227,6 +230,33 @@ export default function Map() {
     background: V.pri,
     color: V.onpri,
   };
+
+  if (mapRestricted) {
+    return (
+      <section className="live-screen" data-testid="map-rlv-restricted">
+        <div
+          className="tool-page"
+          style={{
+            padding: 20,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 10,
+            minHeight: 240,
+            color: V.ink,
+            fontFamily: t.font,
+          }}
+        >
+          <Icon name="lock" size={28} style={{ color: V.pri }} />
+          <strong style={{ fontSize: 14 }}>World Map Restricted</strong>
+          <p style={{ margin: 0, fontSize: 12, color: V.ink2, textAlign: 'center' }}>
+            {RLV_STRINGS.blockedGeneric}
+          </p>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className="live-screen">

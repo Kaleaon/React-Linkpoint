@@ -9,6 +9,13 @@ import { act } from 'react';
 
 const { METHODS, callViewer } = createRequire(import.meta.url)('../../../core/viewer-api.cjs');
 const { ViewerSession } = createRequire(import.meta.url)('../../../core/viewer-session.cjs');
+const { UUID } = createRequire(import.meta.url)('@caspertech/node-metaverse');
+const { Message } = createRequire(import.meta.url)(
+  '@caspertech/node-metaverse/dist/lib/enums/Message',
+);
+const { FilterResponse } = createRequire(import.meta.url)(
+  '@caspertech/node-metaverse/dist/lib/enums/FilterResponse',
+);
 
 describe('SLBridge directory search', () => {
   beforeEach(() => {
@@ -59,6 +66,108 @@ describe('ViewerSession and viewer-api searchDir', () => {
     await expect(
       callViewer(session, 'searchDir', { category: 'people', query: 'test' }),
     ).rejects.toThrow('Not connected to Second Life');
+  });
+
+  it('registers resolveDirectoryTarget in allowed METHODS set', () => {
+    expect(METHODS.has('resolveDirectoryTarget')).toBe(true);
+  });
+
+  it('resolves place, event, and classified coordinates via ParcelInfoRequest, EventInfoRequest, and ClassifiedInfoRequest', async () => {
+    const AGENT_UUID = '11111111-2222-3333-4444-555555555555';
+    const SESSION_UUID = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+    const PARCEL_UUID = '22222222-3333-4444-5555-666666666666';
+    const CLASSIFIED_UUID = '33333333-4444-5555-6666-777777777777';
+
+    const sent: any[] = [];
+    const mockCircuit = {
+      sessionID: new UUID(SESSION_UUID),
+      sendMessage: vi.fn((msg: any) => sent.push(msg)),
+      waitForMessage: vi.fn(
+        async (msgType: number, _timeout: number, filterFn: (m: any) => any) => {
+          if (msgType === Message.ParcelInfoReply) {
+            const reply = {
+              Data: {
+                ParcelID: new UUID(PARCEL_UUID),
+                Name: Buffer.from('Ahern Welcome Area\0'),
+                SimName: Buffer.from('Ahern\0'),
+                GlobalX: 256000 + 73,
+                GlobalY: 256000 + 211,
+                GlobalZ: 27.5,
+              },
+            };
+            expect(filterFn(reply)).toBe(FilterResponse.Finish);
+            return reply;
+          }
+          if (msgType === Message.EventInfoReply) {
+            const reply = {
+              EventData: {
+                EventID: 4242,
+                Name: Buffer.from('Live Jazz Night\0'),
+                SimName: Buffer.from('Morris\0'),
+                GlobalPos: { x: 256256 + 19, y: -12, z: 45 },
+              },
+            };
+            expect(filterFn(reply)).toBe(FilterResponse.Finish);
+            return reply;
+          }
+          if (msgType === Message.ClassifiedInfoReply) {
+            const reply = {
+              Data: {
+                ClassifiedID: new UUID(CLASSIFIED_UUID),
+                Name: Buffer.from('Skyline Mall\0'),
+                SimName: Buffer.from('Kama City\0'),
+                PosGlobal: [512000 + 200, 512000 + 44, 62],
+              },
+            };
+            expect(filterFn(reply)).toBe(FilterResponse.Finish);
+            return reply;
+          }
+          throw new Error(`Unexpected message type ${msgType}`);
+        },
+      ),
+    };
+
+    const session = new ViewerSession(() => undefined);
+    session.bot = {
+      agent: { agentID: new UUID(AGENT_UUID) },
+      currentRegion: { regionName: 'Ahern', circuit: mockCircuit },
+    };
+
+    const place = await session.resolveDirectoryTarget({ type: 'places', id: PARCEL_UUID });
+    expect(place).toMatchObject({
+      type: 'places',
+      parcelId: PARCEL_UUID,
+      region: 'Ahern',
+      x: 73,
+      y: 211,
+      z: 27.5,
+    });
+    expect(sent[0].id).toBe(Message.ParcelInfoRequest);
+
+    const ev = await session.resolveDirectoryTarget({ type: 'events', id: 4242 });
+    expect(ev).toMatchObject({
+      type: 'events',
+      eventId: 4242,
+      region: 'Morris',
+      x: 19,
+      y: 244, // ((-12 % 256) + 256) % 256
+      z: 45,
+    });
+    expect(sent[1].id).toBe(Message.EventInfoRequest);
+
+    const cls = await session.resolveDirectoryTarget({
+      type: 'classifieds',
+      id: CLASSIFIED_UUID,
+    });
+    expect(cls).toMatchObject({
+      type: 'classifieds',
+      classifiedId: CLASSIFIED_UUID,
+      region: 'Kama City',
+      x: 200,
+      y: 44,
+      z: 62,
+    });
+    expect(sent[2].id).toBe(Message.ClassifiedInfoRequest);
   });
 });
 
@@ -159,20 +268,35 @@ describe('Search component UI', () => {
     expect(mounted.host.textContent).toContain('Join Group');
   });
 
-  it('queries places and supports Teleport action under Places tab', async () => {
+  it('queries places and resolves coordinates before calling teleportCoordinate under Places tab', async () => {
+    const PARCEL_UUID = '22222222-3333-4444-5555-666666666666';
     const searchSpy = vi.spyOn(slBridge, 'searchDir').mockImplementation(async (params) => {
       if (params.category === 'places') {
         return {
           results: [
-            { id: 'p1', name: 'Ahern Welcome Area', description: 'Public sandbox', type: 'places' },
+            {
+              id: PARCEL_UUID,
+              name: 'Ahern Welcome Area',
+              description: 'Public sandbox',
+              type: 'places',
+            },
           ],
           hasMore: false,
         };
       }
       return { results: [], hasMore: false };
     });
-    const teleportSpy = vi.spyOn(slBridge, 'teleport').mockResolvedValue({
-      requested: { region: 'Ahern Welcome Area', x: 128, y: 128, z: 2 },
+    const resolveSpy = vi.spyOn(slBridge, 'resolveDirectoryTarget').mockResolvedValue({
+      type: 'places',
+      parcelId: PARCEL_UUID,
+      name: 'Ahern Welcome Area',
+      region: 'Ahern',
+      x: 73,
+      y: 211,
+      z: 27,
+    });
+    const coordSpy = vi.spyOn(app.protocol, 'teleportCoordinate').mockResolvedValue({
+      requested: { region: 'Ahern', x: 73, y: 211, z: 27 },
       message: 'Teleporting',
     });
 
@@ -198,7 +322,18 @@ describe('Search component UI', () => {
       (b) => (b.textContent || '').trim() === 'Teleport',
     );
     await click(tpBtn);
-    expect(teleportSpy).toHaveBeenCalledWith({ destination: 'Ahern Welcome Area' });
+    expect(resolveSpy).toHaveBeenCalledWith({
+      type: 'places',
+      id: PARCEL_UUID,
+      parcelId: PARCEL_UUID,
+    });
+    expect(coordSpy).toHaveBeenCalledWith({
+      region: 'Ahern',
+      x: 73,
+      y: 211,
+      z: 27,
+      destination: 'Ahern Welcome Area',
+    });
   });
 
   it('handles network errors gracefully with retry banner and fallback error UI while keeping local contacts displayed', async () => {
