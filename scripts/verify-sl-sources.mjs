@@ -378,6 +378,115 @@ if (/https?:\/\/github\.com\/secondlife\/llsd(?![-a-z0-9_])/i.test(officialSourc
   );
 }
 
+// 4. Static audit of core/, scripts/patch-metaverse.cjs, and src/linkpoint/ (excluding __tests__)
+function listAuditSourceFiles(dirPath, results = []) {
+  if (!fs.existsSync(dirPath)) return results;
+  for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
+    const full = path.join(dirPath, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name === '__tests__' || entry.name === 'node_modules') continue;
+      listAuditSourceFiles(full, results);
+    } else if (entry.isFile() && /\.(ts|tsx|js|cjs|mjs)$/.test(entry.name)) {
+      results.push(full);
+    }
+  }
+  return results;
+}
+
+function stripCommentsPreserveLines(source) {
+  const withoutBlock = source.replace(/\/\*[\s\S]*?\*\//g, (match) => match.replace(/[^\n]/g, ' '));
+  return withoutBlock
+    .split('\n')
+    .map((line) => {
+      // Strip single-line // comments outside URLs (http://, https://)
+      return line.replace(/(^|[^:])\/\/.*$/, '$1');
+    })
+    .join('\n');
+}
+
+const canonicalByWireId = new Map(protocolDoc.messages.map((m) => [m.wire_id >>> 0, m]));
+const auditFiles = [
+  ...listAuditSourceFiles(path.join(repoRoot, 'core')),
+  ...listAuditSourceFiles(path.join(repoRoot, 'src', 'linkpoint')),
+  path.join(repoRoot, 'scripts', 'patch-metaverse.cjs'),
+].filter((filePath) => path.resolve(filePath) !== path.resolve(tsMsgPath));
+
+for (const filePath of auditFiles) {
+  const relPath = path.relative(repoRoot, filePath);
+  const raw = fs.readFileSync(filePath, 'utf8');
+  const code = stripCommentsPreserveLines(raw);
+  const lines = code.split('\n');
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const lineNo = i + 1;
+
+    // 4a. Disallow undefined .sendPacket( calls in production code
+    if (/\.sendPacket\s*\(/.test(line)) {
+      failures.push(`${relPath}:${lineNo}: undefined .sendPacket() call (use circuit.sendMessage)`);
+    }
+
+    // 4b. Disallow fabricated AgentTyping message references
+    if (/\bAgentTyping(Message)?\b/.test(line)) {
+      failures.push(
+        `${relPath}:${lineNo}: fabricated AgentTyping reference (use ChatFromViewer + AgentAnimation)`,
+      );
+    }
+
+    // 4c. Audit hardcoded Low/Fixed UDP opcodes (hex 0xFFFF0001..0xFFFF0200, 0xFFFFFF01..0xFFFFFFFE, or decimal equivalents)
+    const hexMatches = line.matchAll(/\b0x(ffff[0-9a-f]{4})\b/gi);
+    for (const m of hexMatches) {
+      const wireId = Number.parseInt(m[1], 16) >>> 0;
+      if (wireId === 0xffff0000 || wireId === 0xffffff00 || wireId === 0xffffffff) continue;
+      if (!(
+        (wireId >= 0xffff0001 && wireId <= 0xffff0200) ||
+        (wireId >= 0xffffff01 && wireId <= 0xfffffffe)
+      )) {
+        continue;
+      }
+      const entry = canonicalByWireId.get(wireId);
+      if (!entry) {
+        failures.push(
+          `${relPath}:${lineNo}: hardcoded untracked/non-canonical UDP opcode 0x${wireId.toString(16).toUpperCase()}`,
+        );
+      } else if (entry.trust === 'Trusted') {
+        failures.push(
+          `${relPath}:${lineNo}: hardcoded Trusted (sim-only) UDP opcode 0x${wireId.toString(16).toUpperCase()} (${entry.name})`,
+        );
+      } else if (entry.udp_blacklisted) {
+        failures.push(
+          `${relPath}:${lineNo}: hardcoded UDPBlackListed opcode 0x${wireId.toString(16).toUpperCase()} (${entry.name})`,
+        );
+      }
+    }
+
+    const decMatches = line.matchAll(/\b(4294901\d{3}|4294902\d{3}|4294967\d{3})\b/g);
+    for (const m of decMatches) {
+      const wireId = Number.parseInt(m[1], 10) >>> 0;
+      if (!(
+        (wireId >= 0xffff0001 && wireId <= 0xffff0200) ||
+        (wireId >= 0xffffff01 && wireId <= 0xfffffffe)
+      )) {
+        continue;
+      }
+      const entry = canonicalByWireId.get(wireId);
+      if (!entry) {
+        failures.push(
+          `${relPath}:${lineNo}: hardcoded untracked/non-canonical decimal UDP opcode ${wireId} (0x${wireId.toString(16).toUpperCase()})`,
+        );
+      } else if (entry.trust === 'Trusted') {
+        failures.push(
+          `${relPath}:${lineNo}: hardcoded Trusted (sim-only) decimal UDP opcode ${wireId} (${entry.name})`,
+        );
+      } else if (entry.udp_blacklisted) {
+        failures.push(
+          `${relPath}:${lineNo}: hardcoded UDPBlackListed decimal UDP opcode ${wireId} (${entry.name})`,
+        );
+      }
+    }
+  }
+}
+
 if (failures.length > 0) {
   console.error(`[sl-sources] ${failures.length} verification failure(s):`);
   for (const err of failures) {
@@ -387,5 +496,5 @@ if (failures.length > 0) {
 }
 
 console.log(
-  `[sl-sources] Verified ${vectorFiles.length} test-vector files against schemas, ${protocolDoc.messages.length} canonical UDP wire IDs across TS & Kotlin (${tsIds.size} TS constants, ${ktIds.size} Kotlin constants), and ${REQUIRED_OFFICIAL_LL_REPOS.length + REQUIRED_ECOSYSTEM_REPOS.length} upstream repository citations.`,
+  `[sl-sources] Verified ${vectorFiles.length} test-vector files against schemas, ${protocolDoc.messages.length} canonical UDP wire IDs across TS & Kotlin (${tsIds.size} TS constants, ${ktIds.size} Kotlin constants), ${auditFiles.length} production source files, and ${REQUIRED_OFFICIAL_LL_REPOS.length + REQUIRED_ECOSYSTEM_REPOS.length} upstream repository citations.`,
 );

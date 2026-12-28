@@ -43,6 +43,5 @@ ENV NODE_ENV=production
 ENV PORT=3000
 EXPOSE 3000
 
-# Serves the frontend, the /api/* HTTP endpoints, SSE events, and the
-# WebSocket UDP bridge at /api/udp-proxy.
+# Serves the frontend, the /api/* HTTP endpoints, and SSE events.
 CMD ["node", "dist-server/server.mjs"]

@@ -228,7 +228,7 @@ class SessionRobustnessTest {
             val sc = scope()
             val s = ViewerSession(noHttp, sc)
             s.connect(login(sim.socket.localPort, sim.agent))
-            im(sim, 0, "group spam", fromGroup = true) // group IMs are not shown as person-to-person chat
+            im(sim, 0, "group chat line", fromGroup = true) // group IMs route to ChatKind.GROUP, not person-to-person IM
             im(sim, 38, "friend?") // friendship offer (dialog 38)
             im(sim, 41, "") // typing start (dialog 41 -> typingPeers, not a friend offer)
             im(sim, 19, "scripted hello") // object IM
@@ -237,8 +237,10 @@ class SessionRobustnessTest {
             eventually { s.chat.value.firstOrNull { it.text == "hello there" } }
             val texts = s.chat.value.map { it.kind to it.text }
             assertTrue(texts.contains(ChatKind.IM to "hello there"))
+            assertTrue(texts.contains(ChatKind.GROUP to "group chat line"))
+            assertFalse(texts.contains(ChatKind.IM to "group chat line"))
             assertTrue(texts.contains(ChatKind.OBJECT_IM to "scripted hello"))
-            assertTrue(texts.none { it.second == "group spam" || it.second == "ignored dialog" })
+            assertTrue(texts.none { it.second == "ignored dialog" })
             assertEquals(1, s.offers.value.count { it is PendingOffer.Friend })
             assertTrue(UUID(7, 7) in s.typingPeers.value)
             s.logout(); sc.cancel()

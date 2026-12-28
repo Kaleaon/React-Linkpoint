@@ -25,9 +25,58 @@ class SocialTest {
         throw AssertionError("condition not met in ${timeoutMs}ms")
     }
 
-    private fun im(sim: FakeSim, from: UUID, name: String, dialog: Int, text: String) = sim.inject(Outgoing(Msg.ImprovedInstantMessage,
-        WireWriter().uuid(from).uuid(UUID(0, 0)).bool(false).uuid(sim.agent).u32(0).uuid(UUID(0, 0)).vec3(0f, 0f, 0f).u8(0).u8(dialog)
-            .uuid(UUID(5, 5)).u32(0).str1(name).str2(text).bin2(ByteArray(0)).u32(0).toByteArray(), true))
+    private fun im(
+        sim: FakeSim,
+        from: UUID,
+        name: String,
+        dialog: Int,
+        text: String,
+        fromGroup: Boolean = false,
+        sessionId: UUID = UUID(5, 5),
+    ) = sim.inject(Outgoing(Msg.ImprovedInstantMessage,
+        WireWriter().uuid(from).uuid(UUID(0, 0)).bool(fromGroup).uuid(sim.agent).u32(0).uuid(UUID(0, 0)).vec3(0f, 0f, 0f).u8(0).u8(dialog)
+            .uuid(sessionId).u32(0).str1(name).str2(text).bin2(ByteArray(0)).u32(0).toByteArray(), true))
+
+    @Test fun connectSendsRetrieveInstantMessagesAfterHandshake() = runBlocking {
+        FakeSim().use { sim ->
+            val sc = scope(); val s = ViewerSession(noHttp, sc)
+            s.connect(login(sim))
+            eventually { sim.received.firstOrNull { it == Msg.RetrieveInstantMessages } }
+            assertTrue(sim.received.contains(Msg.RetrieveInstantMessages))
+            s.logout(); sc.cancel()
+        }
+    }
+
+    @Test fun groupChatMessagesRouteToGroupKindAndDialog41IsNotAFriendOffer() = runBlocking {
+        FakeSim().use { sim ->
+            val sc = scope(); val s = ViewerSession(noHttp, sc)
+            s.connect(login(sim))
+            val groupId = UUID.randomUUID()
+            val sender = UUID.randomUUID()
+
+            // Dialog 41 (typing start) must NOT produce a friend offer or system friend-offer line.
+            im(sim, sender, "Typing Resident", 41, "")
+            // Dialog 17 (SessionSend) and Dialog 0 with fromGroup=true both route to ChatKind.GROUP.
+            im(sim, sender, "Group Speaker", 17, "hello group 17", fromGroup = false, sessionId = groupId)
+            im(sim, sender, "Group Notice", 0, "hello group 0", fromGroup = true, sessionId = groupId)
+
+            eventually { s.chat.value.firstOrNull { it.kind == ChatKind.GROUP && it.text == "hello group 17" } }
+            eventually { s.chat.value.firstOrNull { it.kind == ChatKind.GROUP && it.text == "hello group 0" } }
+
+            assertTrue("Dialog 41 must not be treated as a friendship offer", s.offers.value.isEmpty())
+            assertFalse(s.chat.value.any { it.text.contains("sent a friendship offer") })
+            assertEquals(groupId, s.chat.value.first { it.text == "hello group 17" }.sessionId)
+
+            // Outgoing group chat sends Dialog 17 with groupId as session/target.
+            s.sendGroupChat(groupId, "reply to group")
+            val sent = eventually { sim.imsSent.firstOrNull { it.first == 17 } }
+            assertEquals(groupId, sent.second)
+            assertEquals("reply to group", sent.third)
+            assertTrue(s.chat.value.any { it.kind == ChatKind.GROUP && it.outgoing && it.text == "reply to group" })
+
+            s.logout(); sc.cancel()
+        }
+    }
 
     @Test fun aFriendRequestIsSentAsDialog38ToTheRightPerson() = runBlocking {
         FakeSim().use { sim ->

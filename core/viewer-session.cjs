@@ -70,7 +70,21 @@ const {
 const {
   ParcelBuyMessage,
 } = require('@caspertech/node-metaverse/dist/lib/classes/messages/ParcelBuy');
+const {
+  ParcelPropertiesUpdateMessage,
+} = require('@caspertech/node-metaverse/dist/lib/classes/messages/ParcelPropertiesUpdate');
+const {
+  GroupTitleUpdateMessage,
+} = require('@caspertech/node-metaverse/dist/lib/classes/messages/GroupTitleUpdate');
+const {
+  GrantUserRightsMessage,
+} = require('@caspertech/node-metaverse/dist/lib/classes/messages/GrantUserRights');
+const {
+  ChatFromViewerMessage,
+} = require('@caspertech/node-metaverse/dist/lib/classes/messages/ChatFromViewer');
 const { DirFindFlags } = require('@caspertech/node-metaverse/dist/lib/enums/DirFindFlags');
+
+const TYPING_ANIM_UUID = 'c541c47f-e0c0-058b-ad1a-d6ae3a4584d9';
 
 /**
  * Appends a query parameter to an opaque Second Life / OpenSim capability URL verbatim
@@ -97,185 +111,6 @@ const BAKED_SENTINEL_UUIDS = new Set([
   '03642e83-2bd1-4eb9-34b4-4c47ed586d2d', // IMG_USE_BAKED_AUX2
   'edd51b77-fc10-ce7a-4b3d-011dfc349e4f', // IMG_USE_BAKED_AUX3
 ]);
-
-/**
- * Second Life events directory search uses DirFindQuery (Low 31 = 0xFFFF001F) with
- * DirFindFlags.Events (0x00000008) and QueryText formatted as "<date>|<category>|<search>".
- * (Low 62 = 0xFFFF003E is TeleportRequest and must never be used for directory queries.)
- */
-class DirEventsQueryMessage {
-  constructor() {
-    this.name = 'DirFindQuery';
-    this.messageFlags = 20; // MessageFlags.Zerocoded | MessageFlags.FrequencyLow
-    this.id = 0xffff001f >>> 0; // 4294901791 (Low 31: DirFindQuery)
-    this.AgentData = { AgentID: UUID.zero(), SessionID: UUID.zero() };
-    this.QueryData = {
-      QueryID: UUID.zero(),
-      SearchText: Buffer.allocUnsafe(0),
-      QueryFlags: 0x00000008, // DirFindFlags.Events
-      Category: 0,
-      DateText: Buffer.allocUnsafe(0),
-      QueryStart: 0,
-    };
-  }
-
-  _buildQueryTextBuffer() {
-    const stripNull = (buf) => {
-      if (!Buffer.isBuffer(buf)) return String(buf || '').replace(/\0/g, '');
-      const end = buf.indexOf(0);
-      return (end === -1 ? buf : buf.subarray(0, end)).toString('utf8');
-    };
-    const dateStr = stripNull(this.QueryData.DateText) || 'u';
-    const cat = Number(this.QueryData.Category) || 0;
-    const searchStr = stripNull(this.QueryData.SearchText);
-    const formatted = `${dateStr}|${cat}|${searchStr}`;
-    const raw = Buffer.from(formatted, 'utf8').subarray(0, 254);
-    return Buffer.concat([raw, Buffer.from([0])]);
-  }
-
-  getSize() {
-    const queryText = this._buildQueryTextBuffer();
-    return 56 + 1 + queryText.length;
-  }
-
-  writeToBuffer(buf, pos) {
-    const startPos = pos;
-    const queryText = this._buildQueryTextBuffer();
-    this.AgentData.AgentID.writeToBuffer(buf, pos);
-    pos += 16;
-    this.AgentData.SessionID.writeToBuffer(buf, pos);
-    pos += 16;
-    this.QueryData.QueryID.writeToBuffer(buf, pos);
-    pos += 16;
-
-    buf.writeUInt8(queryText.length, pos++);
-    queryText.copy(buf, pos);
-    pos += queryText.length;
-
-    const flags = ((Number(this.QueryData.QueryFlags) || 0) | 0x00000008) >>> 0;
-    buf.writeUInt32LE(flags, pos);
-    pos += 4;
-
-    buf.writeInt32LE(Number(this.QueryData.QueryStart) || 0, pos);
-    pos += 4;
-
-    return pos - startPos;
-  }
-}
-
-/**
- * Authoritative Second Life ParcelPropertiesUpdate (Low 198 = 0xFFFF00C6) binary layout
- * per secondlife/master-message-template message_template.msg.
- */
-class ParcelPropertiesUpdateMessage {
-  constructor() {
-    this.name = 'ParcelPropertiesUpdate';
-    this.messageFlags = 20; // MessageFlags.Zerocoded | MessageFlags.FrequencyLow
-    this.id = 0xffff00c6 >>> 0; // 4294901958 (Low 198: ParcelPropertiesUpdate)
-    this.AgentData = {
-      AgentID: UUID.zero(),
-      SessionID: UUID.zero(),
-    };
-    this.ParcelData = {
-      LocalID: 0,
-      Flags: 0,
-      ParcelFlags: 0,
-      SalePrice: 0,
-      Name: Buffer.alloc(0),
-      Desc: Buffer.alloc(0),
-      MusicURL: Buffer.alloc(0),
-      MediaURL: Buffer.alloc(0),
-      MediaID: UUID.zero(),
-      MediaAutoScale: 0,
-      GroupID: UUID.zero(),
-      PassPrice: 0,
-      PassHours: 0,
-      Category: 0,
-      AuthBuyerID: UUID.zero(),
-      SnapshotID: UUID.zero(),
-      UserLocation: [0, 0, 0],
-      UserLookAt: [0, 0, 0],
-      LandingType: 0,
-    };
-  }
-
-  getSize() {
-    const nameLen = Math.min(255, this.ParcelData.Name?.length || 0);
-    const descLen = Math.min(255, this.ParcelData.Desc?.length || 0);
-    const musicLen = Math.min(255, this.ParcelData.MusicURL?.length || 0);
-    const mediaLen = Math.min(255, this.ParcelData.MediaURL?.length || 0);
-    // 32 (AgentData) + 4 (LocalID) + 4 (Flags) + 4 (ParcelFlags) + 4 (SalePrice)
-    // + (1+name) + (1+desc) + (1+music) + (1+media)
-    // + 16 (MediaID) + 1 (MediaAutoScale) + 16 (GroupID) + 4 (PassPrice) + 4 (PassHours)
-    // + 1 (Category) + 16 (AuthBuyerID) + 16 (SnapshotID) + 12 (UserLocation) + 12 (UserLookAt) + 1 (LandingType)
-    // = 147 fixed bytes + 4 length prefixes + string bytes
-    return 147 + (nameLen + 1) + (descLen + 1) + (musicLen + 1) + (mediaLen + 1);
-  }
-
-  writeToBuffer(buf, pos) {
-    const startPos = pos;
-    this.AgentData.AgentID.writeToBuffer(buf, pos);
-    pos += 16;
-    this.AgentData.SessionID.writeToBuffer(buf, pos);
-    pos += 16;
-
-    buf.writeInt32LE(Number(this.ParcelData.LocalID) | 0, pos);
-    pos += 4;
-    buf.writeUInt32LE((Number(this.ParcelData.Flags) || 0) >>> 0, pos);
-    pos += 4;
-    buf.writeUInt32LE((Number(this.ParcelData.ParcelFlags) || 0) >>> 0, pos);
-    pos += 4;
-    buf.writeInt32LE(Number(this.ParcelData.SalePrice) | 0, pos);
-    pos += 4;
-
-    const writeVar1 = (raw) => {
-      const b = Buffer.isBuffer(raw) ? raw.subarray(0, 255) : Buffer.alloc(0);
-      buf.writeUInt8(b.length, pos++);
-      b.copy(buf, pos);
-      pos += b.length;
-    };
-
-    writeVar1(this.ParcelData.Name);
-    writeVar1(this.ParcelData.Desc);
-    writeVar1(this.ParcelData.MusicURL);
-    writeVar1(this.ParcelData.MediaURL);
-
-    (this.ParcelData.MediaID || UUID.zero()).writeToBuffer(buf, pos);
-    pos += 16;
-    buf.writeUInt8((Number(this.ParcelData.MediaAutoScale) || 0) & 0xff, pos++);
-    (this.ParcelData.GroupID || UUID.zero()).writeToBuffer(buf, pos);
-    pos += 16;
-    buf.writeInt32LE(Number(this.ParcelData.PassPrice) | 0, pos);
-    pos += 4;
-    buf.writeFloatLE(Number(this.ParcelData.PassHours) || 0, pos);
-    pos += 4;
-    buf.writeUInt8((Number(this.ParcelData.Category) || 0) & 0xff, pos++);
-    (this.ParcelData.AuthBuyerID || UUID.zero()).writeToBuffer(buf, pos);
-    pos += 16;
-    (this.ParcelData.SnapshotID || UUID.zero()).writeToBuffer(buf, pos);
-    pos += 16;
-
-    const loc = this.ParcelData.UserLocation || [0, 0, 0];
-    buf.writeFloatLE(Array.isArray(loc) ? loc[0] || 0 : loc.x || 0, pos);
-    pos += 4;
-    buf.writeFloatLE(Array.isArray(loc) ? loc[1] || 0 : loc.y || 0, pos);
-    pos += 4;
-    buf.writeFloatLE(Array.isArray(loc) ? loc[2] || 0 : loc.z || 0, pos);
-    pos += 4;
-
-    const look = this.ParcelData.UserLookAt || [0, 0, 0];
-    buf.writeFloatLE(Array.isArray(look) ? look[0] || 0 : look.x || 0, pos);
-    pos += 4;
-    buf.writeFloatLE(Array.isArray(look) ? look[1] || 0 : look.y || 0, pos);
-    pos += 4;
-    buf.writeFloatLE(Array.isArray(look) ? look[2] || 0 : look.z || 0, pos);
-    pos += 4;
-
-    buf.writeUInt8((Number(this.ParcelData.LandingType) || 0) & 0xff, pos++);
-
-    return pos - startPos;
-  }
-}
 
 class ActivateGesturesMessage {
   constructor() {
@@ -423,22 +258,35 @@ class DeactivateGesturesMessage {
 function sanitizeParcelProperties(params = {}) {
   const localId = Number(params.localId ?? params.LocalID ?? 0) | 0;
   const flags =
-    Number(params.parcelFlags ?? params.flags ?? params.Flags ?? params.ParcelFlags ?? 0) >>> 0;
-  const name = String(params.name ?? params.Name ?? '')
-    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
-    .trim()
-    .slice(0, 255);
-  const desc = String(params.desc ?? params.description ?? params.Desc ?? '')
-    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
-    .slice(0, 255);
-  const musicUrl = String(params.musicUrl ?? params.MusicURL ?? '')
-    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
-    .trim()
-    .slice(0, 255);
-  const mediaUrl = String(params.mediaUrl ?? params.MediaURL ?? '')
-    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
-    .trim()
-    .slice(0, 255);
+    Number(params.flags ?? params.Flags ?? params.parcelFlags ?? params.ParcelFlags ?? 0) >>> 0;
+  const parcelFlags =
+    Number(params.parcelFlags ?? params.ParcelFlags ?? params.flags ?? params.Flags ?? 0) >>> 0;
+  const salePrice = Number(params.salePrice ?? params.SalePrice ?? 0) | 0;
+  const name = truncateUtf8Bytes(
+    String(params.name ?? params.Name ?? '')
+      .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
+      .trim(),
+    254,
+  );
+  const desc = truncateUtf8Bytes(
+    String(params.desc ?? params.description ?? params.Desc ?? '').replace(
+      /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g,
+      '',
+    ),
+    254,
+  );
+  const musicUrl = truncateUtf8Bytes(
+    String(params.musicUrl ?? params.MusicURL ?? '')
+      .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
+      .trim(),
+    254,
+  );
+  const mediaUrl = truncateUtf8Bytes(
+    String(params.mediaUrl ?? params.MediaURL ?? '')
+      .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
+      .trim(),
+    254,
+  );
   const sanitizeUUIDStr = (id) => {
     if (!id) return '00000000-0000-0000-0000-000000000000';
     const str = String(id).trim();
@@ -465,8 +313,9 @@ function sanitizeParcelProperties(params = {}) {
 
   return {
     localId,
-    parcelFlags: flags,
+    parcelFlags,
     flags,
+    salePrice,
     name,
     desc,
     description: desc,
@@ -497,6 +346,18 @@ function sanitizeQueryString(input) {
 const {
   TeleportLandmarkRequestMessage,
 } = require('@caspertech/node-metaverse/dist/lib/classes/messages/TeleportLandmarkRequest');
+const {
+  TeleportCancelMessage,
+} = require('@caspertech/node-metaverse/dist/lib/classes/messages/TeleportCancel');
+const {
+  ParcelInfoRequestMessage,
+} = require('@caspertech/node-metaverse/dist/lib/classes/messages/ParcelInfoRequest');
+const {
+  EventInfoRequestMessage,
+} = require('@caspertech/node-metaverse/dist/lib/classes/messages/EventInfoRequest');
+const {
+  ClassifiedInfoRequestMessage,
+} = require('@caspertech/node-metaverse/dist/lib/classes/messages/ClassifiedInfoRequest');
 const { Message } = require('@caspertech/node-metaverse/dist/lib/enums/Message');
 const { MessageFlags } = require('@caspertech/node-metaverse/dist/lib/enums/MessageFlags');
 const { PacketFlags } = require('@caspertech/node-metaverse/dist/lib/enums/PacketFlags');
@@ -524,6 +385,12 @@ const {
 const {
   GroupRoleChangesMessage,
 } = require('@caspertech/node-metaverse/dist/lib/classes/messages/GroupRoleChanges');
+const {
+  GroupRoleUpdateMessage,
+} = require('@caspertech/node-metaverse/dist/lib/classes/messages/GroupRoleUpdate');
+const {
+  RegionEnvironment,
+} = require('@caspertech/node-metaverse/dist/lib/classes/public/RegionEnvironment');
 const {
   RequestPayPriceMessage,
 } = require('@caspertech/node-metaverse/dist/lib/classes/messages/RequestPayPrice');
@@ -556,11 +423,21 @@ const {
 const {
   SoundTriggerMessage,
 } = require('@caspertech/node-metaverse/dist/lib/classes/messages/SoundTrigger');
+const {
+  RetrieveInstantMessagesMessage,
+} = require('@caspertech/node-metaverse/dist/lib/classes/messages/RetrieveInstantMessages');
 const { Long } = require('@caspertech/node-metaverse/dist/lib/classes/LongUtil');
 
 const MAX_INVENTORY_BATCH_UPDATES = 100;
+const MAX_DISPLAY_NAME_BATCH = 100;
 const MAX_UDP_UPDATE_PACKET_BYTES = 1100;
 const ZERO_UUID_STRING = '00000000-0000-0000-0000-000000000000';
+
+function stripResidentSurname(name) {
+  const trimmed = String(name ?? '').trim();
+  if (!trimmed) return '';
+  return trimmed.replace(/\s+Resident$/i, '').trim() || trimmed;
+}
 
 function toSafeUuid(value) {
   if (!value) return UUID.zero();
@@ -755,52 +632,6 @@ class TerminateFriendshipMessage {
   }
 }
 
-/**
- * Authoritative Second Life GroupTitleUpdate (Low 377 = 0xFFFF0179) message.
- * Replaces legacy fabricated opcode 0xFFFF01A2 which collided with ScriptMailRegistration.
- */
-class AgentSetGroupTitleMessage {
-  constructor() {
-    this.name = 'GroupTitleUpdate';
-    this.messageFlags = MessageFlags.FrequencyLow;
-    this.id = Message.GroupTitleUpdate || 0xffff0179 >>> 0;
-    this.AgentData = {
-      AgentID: UUID.zero(),
-      SessionID: UUID.zero(),
-      GroupID: UUID.zero(),
-      RoleID: UUID.zero(),
-      TitleRoleID: UUID.zero(),
-    };
-  }
-  getSize() {
-    return 64;
-  }
-  writeToBuffer(buf, pos) {
-    const startPos = pos;
-    this.AgentData.AgentID.writeToBuffer(buf, pos);
-    pos += 16;
-    this.AgentData.SessionID.writeToBuffer(buf, pos);
-    pos += 16;
-    this.AgentData.GroupID.writeToBuffer(buf, pos);
-    pos += 16;
-    const roleUuid = this.AgentData.TitleRoleID || this.AgentData.RoleID || UUID.zero();
-    roleUuid.writeToBuffer(buf, pos);
-    pos += 16;
-    return pos - startPos;
-  }
-  readFromBuffer(buf, pos) {
-    const roleUuid = new UUID(buf, pos + 48);
-    this.AgentData = {
-      AgentID: new UUID(buf, pos),
-      SessionID: new UUID(buf, pos + 16),
-      GroupID: new UUID(buf, pos + 32),
-      RoleID: roleUuid,
-      TitleRoleID: roleUuid,
-    };
-    return 64;
-  }
-}
-
 const NOT_CONNECTED = 'Not connected to Second Life';
 /** How many times a failed (non-permanent) asset is fetched again on its own before waiting for a manual retry. */
 const ASSET_AUTO_RETRIES = 4;
@@ -846,6 +677,7 @@ class ViewerSession {
     this.decodedAssets = new Map();
     this.friendPresence = new Map();
     this.voiceSessionCaps = new Map();
+    this.voiceWebrtcSupport = new WeakMap();
     /** Friend names already resolved, by lowercase id, so a later list does not ask the grid again. */
     this.friendNames = new Map();
     this.soundRequests = new Set();
@@ -856,6 +688,13 @@ class ViewerSession {
     this.activeGestures = new Map();
     this.activeGroupId = '00000000-0000-0000-0000-000000000000';
     this.activeRoleId = '00000000-0000-0000-0000-000000000000';
+    this.teleportSeq = 0;
+    this.activeTeleport = null;
+    this.teleportCancelledUntil = 0;
+    this.lastTeleportFinish = null;
+    this.teleportWatcher = null;
+    this.watchedCaps = null;
+    this.watchedCapsSub = null;
     /** Filled in by connect(): who is logged in and where. */
     this.identity = { agentId: '', firstName: '', lastName: '', simName: '', inventoryRootId: '' };
   }
@@ -869,7 +708,7 @@ class ViewerSession {
         this.decodedAssets.set(`texture:${data.assetId}`, { type, data });
       else if (type === 'material-ready' && data?.assetId)
         this.decodedAssets.set(`material:${data.assetId}`, { type, data });
-      else if (type === 'terrain' || type === 'world-data')
+      else if (type === 'terrain' || type === 'world-data' || type === 'environment')
         this.decodedAssets.set(type, { type, data });
     }
     this.sendEvent(type, data);
@@ -1565,6 +1404,306 @@ class ViewerSession {
     );
   }
 
+  /**
+   * Download an LSL/SLua script source asset (`AssetType.LSLText = 10`) via `ViewerAsset`
+   * capability, falling back to `TransferRequest`. Capability URLs are preserved verbatim
+   * and failures are never persistently negative-cached.
+   */
+  async downloadScript(assetId) {
+    if (!assetId) throw new Error('A script asset ID is required');
+    const cleanId = String(assetId).trim();
+    const caps = this.currentRegion()?.caps;
+    if (caps?.getCapability) {
+      try {
+        const capUrl = await caps.getCapability('ViewerAsset');
+        if (capUrl && typeof caps.requestGet === 'function') {
+          const base = String(capUrl);
+          const sep = base.includes('?') ? '&' : '?';
+          const url = `${base}${sep}lsl_id=${encodeURIComponent(cleanId)}`;
+          const response = await caps.requestGet(url, { responseType: 'buffer' });
+          if (response?.body) {
+            return Buffer.isBuffer(response.body) ? response.body : Buffer.from(response.body);
+          }
+        }
+      } catch (capErr) {
+        const regionName = this.currentRegion()?.regionName || 'unknown';
+        console.warn(
+          `[SL Session] ViewerAsset script download failed (region=${regionName}):`,
+          capErr?.message || capErr,
+        );
+      }
+    }
+    if (this.bot?.clientCommands?.asset?.transfer) {
+      try {
+        const {
+          TransferChannelType,
+        } = require('@caspertech/node-metaverse/dist/lib/enums/TransferChannelType');
+        const {
+          TransferSourceType,
+        } = require('@caspertech/node-metaverse/dist/lib/enums/TransferSourceTypes');
+        const params = Buffer.alloc(20);
+        new UUID(cleanId).writeToBuffer(params, 0);
+        params.writeInt32LE(AssetType.LSLText ?? 10, 16);
+        const buffer = await this.bot.clientCommands.asset.transfer(
+          TransferChannelType.Asset,
+          TransferSourceType.Asset,
+          false,
+          params,
+        );
+        if (buffer && buffer.length > 0) return Buffer.from(buffer);
+      } catch (transferErr) {
+        console.warn(
+          `[SL Session] Script TransferRequest fallback failed for ${cleanId}:`,
+          transferErr?.message || transferErr,
+        );
+      }
+    }
+    throw new Error(`Script ${cleanId} unavailable: ViewerAsset and TransferRequest failed`);
+  }
+
+  async fetchScript({ id, itemId, taskId } = {}) {
+    const assetId = id || itemId;
+    if (!assetId) throw new Error('A script asset ID or item ID is required');
+    this.requireBot();
+    const buffer = await this.queueAssetDownload(() => this.downloadScript(assetId));
+    const source = buffer.toString('utf-8');
+    return {
+      id: assetId,
+      itemId: itemId || id,
+      ...(taskId ? { taskId } : {}),
+      source,
+      data: source,
+      size: buffer.length,
+    };
+  }
+
+  /**
+   * Fetch active-region compiler syntax metadata via the `LSLSyntax` HTTP capability.
+   * Capability URLs are opaque and preserved verbatim; never logged on error.
+   */
+  async fetchLslSyntax() {
+    this.requireBot();
+    const region = this.currentRegion();
+    const caps = region?.caps;
+    if (!caps) return { available: false, syntax: null };
+    try {
+      if (typeof caps.capsGet === 'function') {
+        const syntax = await caps.capsGet('LSLSyntax');
+        return {
+          available: Boolean(syntax),
+          regionName: region?.regionName || null,
+          syntax: syntax || null,
+        };
+      }
+      if (typeof caps.getCapability === 'function' && typeof caps.requestGet === 'function') {
+        const capUrl = await caps.getCapability('LSLSyntax');
+        if (!capUrl) return { available: false, syntax: null };
+        const response = await caps.requestGet(String(capUrl));
+        return {
+          available: Boolean(response?.body),
+          regionName: region?.regionName || null,
+          syntax: response?.body || null,
+        };
+      }
+    } catch (capErr) {
+      console.warn(
+        `[SL Session] LSLSyntax capability failed (region=${region?.regionName || 'unknown'}):`,
+        capErr?.message || capErr,
+      );
+    }
+    return { available: false, syntax: null };
+  }
+
+  /**
+   * Upload and compile an LSL or SLua script via `UpdateScriptAgent` (agent inventory)
+   * or `UpdateScriptTask` (in-world task inventory, with `UpdateTaskInventory` fallback).
+   * Enforces the 65,536-byte payload ceiling and supports `mono`, `lsl2`, and `luau` targets.
+   */
+  async saveScript({ itemId, taskId, source, data, target = 'mono', isRunning = true } = {}) {
+    if (!itemId) throw new Error('An inventory item ID is required to save script');
+    const allowedTargets = new Set(['mono', 'lsl2', 'luau']);
+    const normalizedTarget = String(target || 'mono').toLowerCase();
+    if (!allowedTargets.has(normalizedTarget)) {
+      throw new Error(`Unsupported script compiler target: ${target}`);
+    }
+    const rawSource = source !== undefined ? source : data;
+    if (rawSource === undefined || rawSource === null) {
+      throw new Error('Script source is required');
+    }
+    const payload = Buffer.isBuffer(rawSource)
+      ? rawSource
+      : Buffer.from(String(rawSource), 'utf-8');
+    if (payload.length > 65536) {
+      throw new Error('Script exceeds 65536 byte limit');
+    }
+    this.requireBot();
+    const region = this.currentRegion();
+    const caps = region?.caps;
+    if (!caps?.capsPostXML || !caps?.capsRequestUpload) {
+      throw new Error('Script upload capabilities are unavailable on this region');
+    }
+    const LLSD = require('@caspertech/llsd');
+    const isTask = Boolean(taskId);
+    const capCandidates = isTask
+      ? ['UpdateScriptTask', 'UpdateTaskInventory']
+      : ['UpdateScriptAgent'];
+    let lastError = null;
+    for (const capName of capCandidates) {
+      try {
+        const xmlPayload = isTask
+          ? {
+              item_id: new LLSD.UUID(String(itemId)),
+              task_id: new LLSD.UUID(String(taskId)),
+              is_script_running: isRunning ? 1 : 0,
+              target: normalizedTarget,
+            }
+          : {
+              item_id: new LLSD.UUID(String(itemId)),
+              target: normalizedTarget,
+            };
+        const result = await caps.capsPostXML(capName, xmlPayload);
+        if (result && result.uploader) {
+          const uploadResult = await caps.capsRequestUpload(result.uploader, payload);
+          const errors = Array.isArray(uploadResult?.errors) ? uploadResult.errors.map(String) : [];
+          const compiled =
+            typeof uploadResult?.compiled === 'boolean'
+              ? uploadResult.compiled
+              : errors.length === 0 &&
+                Boolean(uploadResult?.state === 'complete' || uploadResult?.new_asset_id);
+          const newAssetId = uploadResult?.new_asset_id ? String(uploadResult.new_asset_id) : null;
+          return {
+            success: compiled && errors.length === 0,
+            compiled,
+            errors,
+            itemId: String(itemId),
+            ...(isTask ? { taskId: String(taskId) } : {}),
+            newAssetId,
+            target: normalizedTarget,
+            capability: capName,
+          };
+        }
+      } catch (capErr) {
+        lastError = capErr;
+        console.warn(
+          `[SL Session] ${capName} capability failed (region=${region?.regionName || 'unknown'}):`,
+          capErr?.message || capErr,
+        );
+      }
+    }
+    throw new Error(
+      `Failed to save script: ${lastError?.message || 'UpdateScript capability unavailable'}`,
+    );
+  }
+
+  /**
+   * Query whether a task script is currently running via `GetScriptRunning` (Low 243).
+   * Receives `ScriptRunningReply` (Low 244) from the simulator; never sends `ScriptRunningReply`.
+   */
+  async getScriptRunning({ objectId, itemId } = {}) {
+    if (!objectId || !itemId) {
+      throw new Error('Both objectId and itemId are required for GetScriptRunning');
+    }
+    const bot = this.requireBot();
+    const circuit = this.currentRegion()?.circuit || bot.circuit;
+    if (!circuit || typeof circuit.sendMessage !== 'function') {
+      throw new Error('Simulator circuit unavailable');
+    }
+    const {
+      GetScriptRunningMessage,
+    } = require('@caspertech/node-metaverse/dist/lib/classes/messages/GetScriptRunning');
+    const msg = new GetScriptRunningMessage();
+    msg.Script = {
+      ObjectID: new UUID(String(objectId)),
+      ItemID: new UUID(String(itemId)),
+    };
+    circuit.sendMessage(msg, PacketFlags.Reliable);
+    if (typeof circuit.waitForMessage === 'function') {
+      try {
+        const reply = await circuit.waitForMessage(Message.ScriptRunningReply, 5000, (packet) => {
+          const m = packet?.message || packet;
+          return (
+            m?.Script?.ObjectID?.toString?.() === String(objectId) &&
+            m?.Script?.ItemID?.toString?.() === String(itemId)
+          );
+        });
+        const replyMsg = reply?.message || reply;
+        return {
+          objectId: String(objectId),
+          itemId: String(itemId),
+          running: Boolean(replyMsg?.Script?.Running),
+        };
+      } catch {
+        // Fall through and let asynchronous ScriptRunningReply update the UI when it arrives
+      }
+    }
+    return { objectId: String(objectId), itemId: String(itemId), running: null };
+  }
+
+  /**
+   * Start or stop a task script via `SetScriptRunning` (Low 245).
+   */
+  async setScriptRunning({ objectId, itemId, running = true } = {}) {
+    if (!objectId || !itemId) {
+      throw new Error('Both objectId and itemId are required for SetScriptRunning');
+    }
+    const bot = this.requireBot();
+    const circuit = this.currentRegion()?.circuit || bot.circuit;
+    if (!circuit || typeof circuit.sendMessage !== 'function') {
+      throw new Error('Simulator circuit unavailable');
+    }
+    const {
+      SetScriptRunningMessage,
+    } = require('@caspertech/node-metaverse/dist/lib/classes/messages/SetScriptRunning');
+    const agentId =
+      bot.agent?.agentID ||
+      (this.identity?.agentId ? new UUID(this.identity.agentId) : UUID.zero());
+    const sessionId = circuit.sessionID || UUID.zero();
+    const msg = new SetScriptRunningMessage();
+    msg.AgentData = {
+      AgentID: agentId instanceof UUID ? agentId : new UUID(String(agentId)),
+      SessionID: sessionId instanceof UUID ? sessionId : new UUID(String(sessionId)),
+    };
+    msg.Script = {
+      ObjectID: new UUID(String(objectId)),
+      ItemID: new UUID(String(itemId)),
+      Running: Boolean(running),
+    };
+    circuit.sendMessage(msg, PacketFlags.Reliable);
+    return { objectId: String(objectId), itemId: String(itemId), running: Boolean(running) };
+  }
+
+  /**
+   * Reset a task script via `ScriptReset` (Low 246).
+   */
+  async resetScript({ objectId, itemId } = {}) {
+    if (!objectId || !itemId) {
+      throw new Error('Both objectId and itemId are required for ScriptReset');
+    }
+    const bot = this.requireBot();
+    const circuit = this.currentRegion()?.circuit || bot.circuit;
+    if (!circuit || typeof circuit.sendMessage !== 'function') {
+      throw new Error('Simulator circuit unavailable');
+    }
+    const {
+      ScriptResetMessage,
+    } = require('@caspertech/node-metaverse/dist/lib/classes/messages/ScriptReset');
+    const agentId =
+      bot.agent?.agentID ||
+      (this.identity?.agentId ? new UUID(this.identity.agentId) : UUID.zero());
+    const sessionId = circuit.sessionID || UUID.zero();
+    const msg = new ScriptResetMessage();
+    msg.AgentData = {
+      AgentID: agentId instanceof UUID ? agentId : new UUID(String(agentId)),
+      SessionID: sessionId instanceof UUID ? sessionId : new UUID(String(sessionId)),
+    };
+    msg.Script = {
+      ObjectID: new UUID(String(objectId)),
+      ItemID: new UUID(String(itemId)),
+    };
+    circuit.sendMessage(msg, PacketFlags.Reliable);
+    return { reset: true, objectId: String(objectId), itemId: String(itemId) };
+  }
+
   loadTexture(assetId) {
     if (!assetId) return;
     const normalized = String(assetId).toLowerCase();
@@ -1740,23 +1879,53 @@ class ViewerSession {
       timestamp: Date.now(),
     }));
     this.subscribe(events.onInstantMessage, 'im', (event) => {
-      if (event.dialog === 41 || event.dialog === 42) {
+      const dialog =
+        typeof event.dialog === 'number'
+          ? event.dialog
+          : event.flags === 2
+            ? 41
+            : event.flags === 4
+              ? 42
+              : 0;
+      const fromName = stripResidentSurname(event.fromName) || '—';
+      if (dialog === 41 || dialog === 42) {
         this.send('im_typing', {
           fromId: event.from?.toString(),
-          fromName: event.fromName || 'Resident',
-          isTyping: event.dialog === 41,
+          fromName,
+          isTyping: dialog === 41,
           timestamp: Date.now(),
         });
       }
       return {
         id: newId(),
         fromId: event.from?.toString(),
-        fromName: event.fromName || 'Resident',
+        fromName,
         message: event.message,
-        dialog: event.dialog,
+        dialog,
+        offline: Number(event.offline) || 0,
         timestamp: Date.now(),
       };
     });
+    if (events.onGroupChat) {
+      this.subscribe(events.onGroupChat, 'group-chat', (event) => {
+        const groupId =
+          event.groupID?.toString?.() ||
+          event.groupId?.toString?.() ||
+          event.sessionID?.toString?.() ||
+          event.sessionId?.toString?.() ||
+          '';
+        return {
+          id: newId(),
+          groupId,
+          ...(event.groupName ? { groupName: event.groupName } : {}),
+          fromId: event.from?.toString?.() || event.fromId?.toString?.(),
+          fromName: stripResidentSurname(event.fromName) || '—',
+          message: event.message,
+          dialog: 17,
+          timestamp: Date.now(),
+        };
+      });
+    }
     if (events.onAgentTyping) {
       this.subscribe(events.onAgentTyping, 'typing', (event) => ({
         agentId: event.from?.toString() || event.agentId?.toString(),
@@ -1842,6 +2011,31 @@ class ViewerSession {
         this.send(type, data),
       ),
     );
+    // Raw circuit subscriptions for ScriptQuestion (188), ScriptControlChange (189),
+    // LoadURL (194), ScriptTeleportRequest (195), and receive-only ScriptRunningReply (244).
+    const activeCircuit = this.currentRegion()?.circuit || this.bot?.circuit;
+    if (activeCircuit) {
+      this.subscriptions.push(
+        ...interactions.subscribeCircuitInteractions(activeCircuit, this.pending, (type, data) =>
+          this.send(type, data),
+        ),
+      );
+      if (typeof activeCircuit.subscribeToMessages === 'function') {
+        const runningSub = activeCircuit.subscribeToMessages(
+          [Message.ScriptRunningReply],
+          (packet) => {
+            const msg = packet?.message || packet;
+            if (!msg?.Script) return;
+            this.send('script-running-reply', {
+              objectId: msg.Script.ObjectID?.toString?.() || null,
+              itemId: msg.Script.ItemID?.toString?.() || null,
+              running: Boolean(msg.Script.Running),
+            });
+          },
+        );
+        if (runningSub) this.subscriptions.push(runningSub);
+      }
+    }
     if (events?.onBalanceUpdated) {
       this.subscriptions.push(
         events.onBalanceUpdated.subscribe((event) => {
@@ -1864,6 +2058,348 @@ class ViewerSession {
     this.subscribe(events.onDisconnected, 'disconnected', (event) => ({
       message: event.message || 'Disconnected from Second Life',
     }));
+    this.ensureTeleportWatcher();
+  }
+
+  /**
+   * Subscribe to simulator TeleportStart, TeleportProgress, TeleportFinish, TeleportLocal, and
+   * TeleportFailed packets across UDP circuits (re-attaching across region changes) and EventQueueGet.
+   */
+  ensureTeleportWatcher() {
+    if (this.teleportWatcher) {
+      this.teleportWatcher.attach?.();
+      return;
+    }
+    const readText = (value) => {
+      if (value == null) return '';
+      if (Buffer.isBuffer(value)) return Utils.BufferToStringSimple(value);
+      if (value instanceof Uint8Array) return Utils.BufferToStringSimple(Buffer.from(value));
+      return String(value).replace(/\0+$/g, '').trim();
+    };
+    const readIp = (raw) => {
+      if (!raw) return '';
+      if (typeof raw === 'string') return raw;
+      if (
+        typeof raw.toString === 'function' &&
+        !Array.isArray(raw) &&
+        !Buffer.isBuffer(raw) &&
+        !(raw instanceof Uint8Array) &&
+        typeof raw.toArray !== 'function'
+      ) {
+        const s = raw.toString();
+        if (s && s !== '[object Object]') return s;
+      }
+      const bytes =
+        typeof raw.toArray === 'function'
+          ? raw.toArray()
+          : Buffer.isBuffer(raw) || raw instanceof Uint8Array || Array.isArray(raw)
+            ? Array.from(raw)
+            : null;
+      if (bytes && bytes.length >= 4) {
+        return bytes
+          .slice(0, 4)
+          .map((b) => Number(b) & 0xff)
+          .join('.');
+      }
+      return '';
+    };
+    const readHandle = (raw) => {
+      if (raw == null) return '';
+      if (typeof raw === 'string' || typeof raw === 'number' || typeof raw === 'bigint') {
+        return String(raw);
+      }
+      if (typeof raw.toArray === 'function') {
+        const buf = Buffer.from(raw.toArray());
+        if (buf.length >= 8) return buf.readBigUInt64LE(0).toString();
+      }
+      if (Buffer.isBuffer(raw) || raw instanceof Uint8Array) {
+        const buf = Buffer.from(raw);
+        if (buf.length >= 8) return buf.readBigUInt64LE(0).toString();
+      }
+      if (typeof raw.toString === 'function') return raw.toString();
+      return '';
+    };
+    const readVec3 = (raw) => {
+      if (!raw) return null;
+      if (Array.isArray(raw) && raw.length >= 3) {
+        const coords = raw.slice(0, 3).map(Number);
+        return coords.every(Number.isFinite) ? coords : null;
+      }
+      if (
+        Number.isFinite(Number(raw.x)) &&
+        Number.isFinite(Number(raw.y)) &&
+        Number.isFinite(Number(raw.z))
+      ) {
+        return [Number(raw.x), Number(raw.y), Number(raw.z)];
+      }
+      return null;
+    };
+
+    const handlePacket = (packet) => {
+      const msg = packet?.message || packet;
+      if (!msg) return;
+      if (msg.id === Message.TeleportStart || msg.name === 'TeleportStart') {
+        this.handleTeleportEvent('start', {
+          flags: Number(msg.Info?.TeleportFlags ?? 0),
+          source: 'udp',
+        });
+      } else if (msg.id === Message.TeleportProgress || msg.name === 'TeleportProgress') {
+        this.handleTeleportEvent('progress', {
+          flags: Number(msg.Info?.TeleportFlags ?? 0),
+          message: readText(msg.Info?.Message),
+          source: 'udp',
+        });
+      } else if (msg.id === Message.TeleportFinish || msg.name === 'TeleportFinish') {
+        const info = msg.Info || {};
+        this.handleTeleportEvent('finish', {
+          simIP: readIp(info.SimIP),
+          simPort: Number(info.SimPort ?? 0),
+          regionHandle: readHandle(info.RegionHandle),
+          seedCapability: readText(info.SeedCapability),
+          teleportFlags: Number(info.TeleportFlags ?? 0),
+          regionName: this.currentRegion()?.regionName || undefined,
+          source: 'udp',
+        });
+      } else if (msg.id === Message.TeleportLocal || msg.name === 'TeleportLocal') {
+        const info = msg.Info || {};
+        this.handleTeleportEvent('local', {
+          position: readVec3(info.Position),
+          lookAt: readVec3(info.LookAt),
+          teleportFlags: Number(info.TeleportFlags ?? 0),
+          regionName: this.currentRegion()?.regionName || undefined,
+          source: 'udp',
+        });
+      } else if (msg.id === Message.TeleportFailed || msg.name === 'TeleportFailed') {
+        const reason =
+          readText(msg.Info?.Reason) ||
+          readText(Array.isArray(msg.AlertInfo) ? msg.AlertInfo[0]?.Message : '') ||
+          'Teleport failed';
+        this.handleTeleportEvent('failed', {
+          reason,
+          source: 'udp',
+        });
+      }
+    };
+
+    const handleQueueEvents = (queueEvents) => {
+      if (!Array.isArray(queueEvents)) return;
+      for (const ev of queueEvents) {
+        const name = ev?.message;
+        const body = ev?.body || {};
+        const info = Array.isArray(body.Info) ? body.Info[0] || {} : body.Info || {};
+        if (name === 'TeleportStart') {
+          this.handleTeleportEvent('start', {
+            flags: Number(info.TeleportFlags ?? 0),
+            source: 'event-queue',
+          });
+        } else if (name === 'TeleportProgress') {
+          this.handleTeleportEvent('progress', {
+            flags: Number(info.TeleportFlags ?? 0),
+            message: readText(info.Message),
+            source: 'event-queue',
+          });
+        } else if (name === 'TeleportFinish') {
+          this.handleTeleportEvent('finish', {
+            simIP: readIp(info.SimIP),
+            simPort: Number(info.SimPort ?? 0),
+            regionHandle: readHandle(info.RegionHandle),
+            seedCapability: readText(info.SeedCapability),
+            teleportFlags: Number(info.TeleportFlags ?? 0),
+            regionName: this.currentRegion()?.regionName || undefined,
+            source: 'event-queue',
+          });
+        } else if (name === 'TeleportLocal') {
+          this.handleTeleportEvent('local', {
+            position: readVec3(info.Position),
+            lookAt: readVec3(info.LookAt),
+            teleportFlags: Number(info.TeleportFlags ?? 0),
+            regionName: this.currentRegion()?.regionName || undefined,
+            source: 'event-queue',
+          });
+        } else if (name === 'TeleportFailed') {
+          const reason =
+            readText(info.Reason) ||
+            readText(Array.isArray(body.AlertInfo) ? body.AlertInfo[0]?.Message : '') ||
+            'Teleport failed';
+          this.handleTeleportEvent('failed', {
+            reason,
+            source: 'event-queue',
+          });
+        }
+      }
+    };
+
+    let attachedCircuit = null;
+    let circuitSub = null;
+    const attach = () => {
+      const circuit = this.currentRegion()?.circuit || null;
+      if (!circuit || circuit === attachedCircuit) return;
+      circuitSub?.unsubscribe?.();
+      attachedCircuit = circuit;
+      if (typeof circuit.subscribeToMessages === 'function') {
+        circuitSub = circuit.subscribeToMessages(
+          [
+            Message.TeleportStart,
+            Message.TeleportProgress,
+            Message.TeleportFinish,
+            Message.TeleportLocal,
+            Message.TeleportFailed,
+          ],
+          handlePacket,
+        );
+      }
+    };
+    attach();
+    const timer = setInterval(attach, 1000);
+    timer.unref?.();
+    const stopQueue = observeEventQueue(handleQueueEvents);
+
+    this.teleportWatcher = {
+      attach,
+      handleQueueEvents,
+      unsubscribe: () => {
+        clearInterval(timer);
+        circuitSub?.unsubscribe?.();
+        circuitSub = null;
+        attachedCircuit = null;
+        stopQueue?.();
+        this.teleportWatcher = null;
+      },
+    };
+    this.subscriptions.push(this.teleportWatcher);
+  }
+
+  handleTeleportEvent(kind, payload = {}) {
+    const now = Date.now();
+    // Drop stale simulator events arriving after a user-initiated TeleportCancel.
+    if (this.teleportCancelledUntil && now < this.teleportCancelledUntil) {
+      return;
+    }
+    const active = this.activeTeleport;
+
+    if (kind === 'start') {
+      this.send('teleport-start', {
+        flags: payload.flags ?? 0,
+        phase: 'contacting',
+        percent: 40,
+        statusText: 'Contacting destination region...',
+        source: payload.source || 'udp',
+      });
+      return;
+    }
+
+    if (kind === 'progress') {
+      const message = String(payload.message || '').trim();
+      this.send('teleport-progress', {
+        flags: payload.flags ?? 0,
+        message,
+        phase: 'preparing',
+        percent: 65,
+        statusText: message || 'Preparing avatar transfer...',
+        source: payload.source || 'udp',
+      });
+      return;
+    }
+
+    if (kind === 'finish') {
+      const dedupeKey = `${this.teleportSeq}:${payload.simIP || ''}:${payload.simPort || 0}:${payload.regionHandle || ''}`;
+      if (
+        this.lastTeleportFinish &&
+        this.lastTeleportFinish.key === dedupeKey &&
+        now - this.lastTeleportFinish.at < 5000
+      ) {
+        return;
+      }
+      this.lastTeleportFinish = { key: dedupeKey, at: now };
+      const eventData = {
+        simIP: payload.simIP || '',
+        simPort: payload.simPort || 0,
+        regionHandle: payload.regionHandle || '',
+        seedCapability: payload.seedCapability || '',
+        teleportFlags: payload.teleportFlags ?? 0,
+        regionName: payload.regionName || this.currentRegion()?.regionName || undefined,
+        phase: 'arriving',
+        percent: 90,
+        statusText: 'Arriving at destination...',
+        source: payload.source || 'event-queue',
+      };
+      this.send('teleport-finish', eventData);
+      if (active && !active.settled) {
+        active.resolve({ arrived: true, type: 'finish', ...eventData });
+      }
+      return;
+    }
+
+    if (kind === 'local') {
+      if (active?.settled) return;
+      const eventData = {
+        position: payload.position || null,
+        lookAt: payload.lookAt || null,
+        teleportFlags: payload.teleportFlags ?? 0,
+        regionName: payload.regionName || this.currentRegion()?.regionName || undefined,
+        phase: 'arriving',
+        percent: 90,
+        statusText: 'Arriving at destination...',
+        source: payload.source || 'udp',
+      };
+      this.send('teleport-local', eventData);
+      if (active && !active.settled) {
+        active.resolve({ arrived: true, type: 'local', ...eventData });
+      }
+      return;
+    }
+
+    if (kind === 'failed') {
+      if (active?.settled) return;
+      const reason = String(payload.reason || 'Teleport failed').trim() || 'Teleport failed';
+      this.send('teleport-failed', {
+        reason,
+        message: reason,
+        source: payload.source || 'udp',
+      });
+      if (active && !active.settled) {
+        active.reject(new Error(reason));
+      }
+    }
+  }
+
+  beginTeleportAttempt() {
+    this.teleportCancelledUntil = 0;
+    this.teleportSeq += 1;
+    this.ensureTeleportWatcher();
+    return this.teleportSeq;
+  }
+
+  awaitTeleportArrival(seq, timeoutMs = 30000) {
+    if (this.activeTeleport && !this.activeTeleport.settled) {
+      this.activeTeleport.resolve({ superseded: true });
+    }
+    return new Promise((resolve, reject) => {
+      const waiter = {
+        seq,
+        settled: false,
+        timer: null,
+        resolve: (value) => {
+          if (waiter.settled) return;
+          waiter.settled = true;
+          if (waiter.timer) clearTimeout(waiter.timer);
+          if (this.activeTeleport === waiter) this.activeTeleport = null;
+          resolve(value);
+        },
+        reject: (err) => {
+          if (waiter.settled) return;
+          waiter.settled = true;
+          if (waiter.timer) clearTimeout(waiter.timer);
+          if (this.activeTeleport === waiter) this.activeTeleport = null;
+          reject(err);
+        },
+      };
+      waiter.timer = setTimeout(() => {
+        waiter.reject(new Error('Teleport timed out waiting for simulator confirmation'));
+      }, timeoutMs);
+      waiter.timer.unref?.();
+      this.activeTeleport = waiter;
+    });
   }
 
   /** Nearby avatars: announce arrivals, movement and departures as presence events. */
@@ -1991,8 +2527,12 @@ class ViewerSession {
       onChange: (list) => this.send('voice-neighbors', { neighbors: list }),
     });
     this.subscriptions.push({
-      unsubscribe: observeEventQueue((events) => this.neighbors.handleEvents(events)),
+      unsubscribe: observeEventQueue((events) => {
+        this.neighbors.handleEvents(events);
+        this.handleEventQueueEvents(events);
+      }),
     });
+    this.watchRegionCapabilities(region);
     this.syncNeighborCurrent();
     const neighborTimer = setInterval(() => this.syncNeighborCurrent(), 2000);
     neighborTimer.unref?.();
@@ -2005,6 +2545,27 @@ class ViewerSession {
     );
     this.subscriptions.push({ unsubscribe: () => this.muteLoader?.cancel() });
     this.muteLoader.request();
+
+    // Ask the simulator to deliver stored offline IMs, notices, and offers once the circuit is ready.
+    const retrieveCircuit = region?.circuit;
+    const retrieveAgentId = this.bot.agent?.agentID;
+    if (retrieveCircuit?.sendMessage && retrieveAgentId) {
+      try {
+        const retrieveMsg = new RetrieveInstantMessagesMessage();
+        retrieveMsg.AgentData = {
+          AgentID:
+            typeof retrieveAgentId === 'string' ? new UUID(retrieveAgentId) : retrieveAgentId,
+          SessionID: retrieveCircuit.sessionID
+            ? typeof retrieveCircuit.sessionID === 'string'
+              ? new UUID(retrieveCircuit.sessionID)
+              : retrieveCircuit.sessionID
+            : UUID.zero(),
+        };
+        retrieveCircuit.sendMessage(retrieveMsg, PacketFlags.Reliable);
+      } catch (err) {
+        console.warn('[SL Session] RetrieveInstantMessages warning:', err?.message || err);
+      }
+    }
 
     let inventoryRootId = '';
     try {
@@ -2054,8 +2615,6 @@ class ViewerSession {
       }),
     );
 
-    const capsSnapshot = this.snapshotRegionCapabilities(region, reply);
-
     return {
       login: true,
       // Returned after a successful multi-factor login so this device is not asked again.
@@ -2065,43 +2624,223 @@ class ViewerSession {
       last_name: lastName,
       session_id: region?.circuit?.sessionID?.toString?.() || null,
       circuit_code: region?.circuit?.circuitCode ?? null,
-      seed_capability: capsSnapshot.seedCapability,
-      capabilities: capsSnapshot.capabilities,
       sim_name: region?.regionName || 'Unknown region',
       region_x: finite(region?.xCoordinate),
       region_y: finite(region?.yCoordinate),
       inventory_root: inventoryRootId,
       message: reply?.loginMessage || 'Connected to Second Life',
       world_data: worldData,
+      capabilities: this.getCapabilities(),
     };
   }
 
-  /** Snapshot current region seed_capability and capabilities (including ExtEnvironment) verbatim. */
-  snapshotRegionCapabilities(region = this.currentRegion(), loginReply = null) {
-    const caps = region?.caps;
-    const rawMap =
-      caps?.capabilities && typeof caps.capabilities === 'object' ? caps.capabilities : {};
-    const capabilities = {};
-    for (const [key, value] of Object.entries(rawMap)) {
-      if (typeof value === 'string' && value.trim()) {
-        capabilities[key] = value;
+  /**
+   * Return a sanitized Record<CapName, boolean> map for the active region.
+   * Secret capability URLs remain strictly inside ViewerSession and are never transmitted.
+   */
+  getCapabilities() {
+    const region = this.currentRegion();
+    const raw =
+      region?.caps &&
+      typeof region.caps.capabilities === 'object' &&
+      region.caps.capabilities !== null
+        ? region.caps.capabilities
+        : !region?.caps &&
+            region?.capabilities &&
+            typeof region.capabilities === 'object' &&
+            region.capabilities !== null
+          ? region.capabilities
+          : null;
+    const sanitized = {};
+    if (!raw) return sanitized;
+    for (const [name, value] of Object.entries(raw)) {
+      if (value === true || (typeof value === 'string' && value.trim().length > 0)) {
+        sanitized[name] = true;
       }
     }
-    const seedCapability =
-      loginReply?.seed_capability ||
-      loginReply?.seedCapability ||
-      caps?.seedURL ||
-      region?.seedCapability ||
-      null;
-    return {
-      seedCapability: seedCapability ? String(seedCapability) : null,
-      capabilities,
-      regionName: region?.regionName || null,
-    };
+    return sanitized;
   }
 
-  getCapabilities() {
-    return this.snapshotRegionCapabilities(this.currentRegion());
+  emitCapabilities() {
+    const caps = this.getCapabilities();
+    this.send('capabilities', caps);
+    return caps;
+  }
+
+  /**
+   * Bind to the active region's Caps lifecycle so capability readiness and EEP environment
+   * updates stream to clients once seed negotiation settles or after region handoffs/teleports.
+   */
+  watchRegionCapabilities(region = this.currentRegion()) {
+    const caps = region?.caps || null;
+    if (!caps) return;
+    if (this.watchedCaps === caps) return;
+    if (this.watchedCapsSub) {
+      try {
+        this.watchedCapsSub.unsubscribe();
+      } catch {
+        /* already unsubscribed */
+      }
+      this.watchedCapsSub = null;
+    }
+    this.watchedCaps = caps;
+
+    const onReady = () => {
+      this.emitCapabilities();
+      void this.refreshEnvironment(this.currentRegion() || region);
+    };
+
+    if (typeof caps.onGotSeedCap?.subscribe === 'function') {
+      this.watchedCapsSub = caps.onGotSeedCap.subscribe(() => onReady());
+    }
+    if (caps.gotSeedCap || Object.keys(this.getCapabilities()).length > 0) {
+      queueMicrotask(() => onReady());
+    }
+  }
+
+  /**
+   * Fetch/serialize EEP environment settings from ExtEnvironment or EnvironmentSettings and emit
+   * a live `environment` event. Never logs raw capability URLs.
+   */
+  async refreshEnvironment(region = this.currentRegion(), options = {}) {
+    if (!region) return null;
+    const force = Boolean(options?.force);
+
+    if (!force && region.environment) {
+      const serialized = serializeEnvironment(region.environment);
+      if (serialized) {
+        this.send('environment', serialized);
+        return serialized;
+      }
+    }
+
+    const caps = region.caps;
+    if (caps) {
+      const candidates = ['ExtEnvironment', 'EnvironmentSettings'];
+      for (const capName of candidates) {
+        const capAvailable =
+          typeof caps.isCapAvailable === 'function'
+            ? await caps.isCapAvailable(capName).catch(() => false)
+            : Boolean(caps.capabilities?.[capName]);
+        if (!capAvailable) continue;
+        try {
+          let rawPayload = null;
+          if (typeof caps.capsGetString === 'function') {
+            rawPayload = await caps.capsGetString(capName);
+          } else if (typeof caps.capsGetXML === 'function') {
+            rawPayload = await caps.capsGetXML(capName);
+          }
+          if (!rawPayload) continue;
+          const parsed =
+            typeof rawPayload === 'string' ? LLSD.LLSD.parseXML(rawPayload) : rawPayload;
+          if (parsed && typeof parsed === 'object') {
+            const isWireLlsd = Boolean(
+              parsed.environment ||
+              parsed.day_cycle ||
+              parsed.day_length !== undefined ||
+              parsed.day_offset !== undefined,
+            );
+            if (isWireLlsd) {
+              try {
+                region.environment = new RegionEnvironment(parsed);
+              } catch {
+                region.environment = parsed;
+              }
+            } else {
+              region.environment = parsed;
+            }
+            const serialized = serializeEnvironment(region.environment);
+            if (serialized) {
+              this.send('environment', serialized);
+              return serialized;
+            }
+          }
+        } catch (error) {
+          const regionLabel = region.regionName || region.name || 'unknown-region';
+          console.warn(
+            `[SL Session] Failed to resolve ${capName} for region ${regionLabel}: ${error?.message || 'unknown error'}`,
+          );
+        }
+      }
+    }
+
+    if (region.environment) {
+      const serialized = serializeEnvironment(region.environment);
+      if (serialized) {
+        this.send('environment', serialized);
+        return serialized;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Observe EventQueueGet batches for region handoffs and asynchronous environment updates.
+   */
+  handleEventQueueEvents(events) {
+    if (!Array.isArray(events) || events.length === 0) return;
+    let needsCapabilityRefresh = false;
+    let needsEnvironmentRefresh = false;
+    let inlineEnvironment = null;
+
+    for (const event of events) {
+      const message = String(event?.message || '');
+      if (!message) continue;
+      if (
+        message === 'EstablishAgentCommunication' ||
+        message === 'TeleportFinish' ||
+        message === 'CrossedRegion' ||
+        message === 'SimulatorFeatures'
+      ) {
+        needsCapabilityRefresh = true;
+        needsEnvironmentRefresh = true;
+      } else if (
+        message === 'ExtEnvironment' ||
+        message === 'EnvironmentSettings' ||
+        message === 'RegionEnvironment' ||
+        message === 'ParcelEnvironment' ||
+        message === 'EnvironmentUpdate'
+      ) {
+        needsEnvironmentRefresh = true;
+        if (event.body && typeof event.body === 'object') {
+          inlineEnvironment = event.body;
+        }
+      }
+    }
+
+    if (needsCapabilityRefresh) {
+      const region = this.currentRegion();
+      this.watchRegionCapabilities(region);
+      this.emitCapabilities();
+    }
+
+    if (inlineEnvironment) {
+      const region = this.currentRegion();
+      let envObj = inlineEnvironment;
+      const isWireLlsd = Boolean(
+        inlineEnvironment.environment ||
+        inlineEnvironment.day_cycle ||
+        inlineEnvironment.day_length !== undefined ||
+        inlineEnvironment.day_offset !== undefined,
+      );
+      if (isWireLlsd) {
+        try {
+          envObj = new RegionEnvironment(inlineEnvironment);
+        } catch {
+          /* use raw serialized shape */
+        }
+      }
+      if (region) region.environment = envObj;
+      const serialized = serializeEnvironment(envObj);
+      if (serialized) {
+        this.send('environment', serialized);
+        return;
+      }
+    }
+
+    if (needsEnvironmentRefresh) {
+      void this.refreshEnvironment(this.currentRegion(), { force: true });
+    }
   }
 
   // ---- communication ----------------------------------------------------------------------------
@@ -2147,26 +2886,40 @@ class ViewerSession {
       else await comms.stopTypingLocal?.().catch(() => {});
     } else if (circuit?.sendMessage && agentId) {
       try {
-        const {
-          ChatFromViewerMessage,
-        } = require('@caspertech/node-metaverse/dist/lib/classes/messages/ChatFromViewer');
-        const msg = new ChatFromViewerMessage();
-        msg.AgentData = {
-          AgentID: typeof agentId === 'string' ? new UUID(agentId) : agentId,
-          SessionID: circuit.sessionID
-            ? typeof circuit.sessionID === 'string'
-              ? new UUID(circuit.sessionID)
-              : circuit.sessionID
-            : UUID.zero(),
+        const agentUuid = typeof agentId === 'string' ? new UUID(agentId) : agentId;
+        const sessionUuid = circuit.sessionID
+          ? typeof circuit.sessionID === 'string'
+            ? new UUID(circuit.sessionID)
+            : circuit.sessionID
+          : UUID.zero();
+
+        const chatMsg = new ChatFromViewerMessage();
+        chatMsg.AgentData = {
+          AgentID: agentUuid,
+          SessionID: sessionUuid,
         };
-        msg.ChatData = {
-          Message: Buffer.from([0]),
-          Type: isTyping ? 4 : 5,
+        chatMsg.ChatData = {
+          Message: Buffer.alloc(0),
+          Type: isTyping ? 4 : 5, // CHAT_TYPE_START (4) / CHAT_TYPE_STOP (5)
           Channel: 0,
         };
-        circuit.sendMessage(msg, PacketFlags.Reliable);
+        circuit.sendMessage(chatMsg, PacketFlags.Reliable);
+
+        const animMsg = new AgentAnimationMessage();
+        animMsg.AgentData = {
+          AgentID: agentUuid,
+          SessionID: sessionUuid,
+        };
+        animMsg.AnimationList = [
+          {
+            AnimID: new UUID(TYPING_ANIM_UUID),
+            StartAnim: isTyping,
+          },
+        ];
+        animMsg.PhysicalAvatarEventList = [];
+        circuit.sendMessage(animMsg, PacketFlags.Reliable);
       } catch (err) {
-        console.warn('[ViewerSession] ChatFromViewer typing dispatch warning:', err);
+        console.warn('[ViewerSession] Spatial typing packet dispatch warning:', err);
       }
     }
 
@@ -2284,10 +3037,7 @@ class ViewerSession {
       'Session ID',
     );
 
-    const hasSendMessage = typeof circuit.sendMessage === 'function';
-    const hasBotSendPacket = typeof bot.sendPacket === 'function';
-    const hasCircuitSendPacket = typeof circuit.sendPacket === 'function';
-    if (!hasSendMessage && !hasBotSendPacket && !hasCircuitSendPacket) {
+    if (typeof circuit.sendMessage !== 'function') {
       throw new Error('Simulator circuit is offline');
     }
 
@@ -2300,13 +3050,7 @@ class ViewerSession {
       OtherID: new UUID(targetId),
     };
 
-    if (hasSendMessage) {
-      circuit.sendMessage(msg, PacketFlags.Reliable);
-    } else if (hasBotSendPacket) {
-      bot.sendPacket('TerminateFriendship', msg, PacketFlags.Reliable);
-    } else if (hasCircuitSendPacket) {
-      circuit.sendPacket('TerminateFriendship', msg, PacketFlags.Reliable);
-    }
+    circuit.sendMessage(msg, PacketFlags.Reliable);
 
     const lowerTarget = targetId.toLowerCase();
     this.friendPresence.delete(lowerTarget);
@@ -2338,17 +3082,19 @@ class ViewerSession {
   // ---- agent actions ----------------------------------------------------------------------------
 
   async teleport(params) {
+    this.beginTeleportAttempt();
     const result = await actions.teleport(this.requireBot(), params);
-    const capsSnapshot = this.snapshotRegionCapabilities(this.currentRegion());
+    const region = this.currentRegion();
+    this.watchRegionCapabilities(region);
+    const capabilities = this.emitCapabilities();
+    void this.refreshEnvironment(region, { force: true });
     this.send('region-changed', {
-      regionName: capsSnapshot.regionName,
-      seed_capability: capsSnapshot.seedCapability,
-      capabilities: capsSnapshot.capabilities,
+      regionName: region?.regionName || null,
+      capabilities,
     });
     return {
       ...result,
-      seed_capability: capsSnapshot.seedCapability,
-      capabilities: capsSnapshot.capabilities,
+      capabilities,
     };
   }
   touchObject(params) {
@@ -2389,16 +3135,81 @@ class ViewerSession {
   }
 
   /** Ask the simulator to teleport home: a landmark teleport with the null landmark, as the official viewer does. */
-  teleportHome() {
+  async teleportHome(params = {}) {
     const bot = this.requireBot();
     const circuit = this.currentRegion()?.circuit;
     const agentId = bot.agent?.agentID;
     if (!circuit?.sendMessage || !agentId)
       throw new Error('Teleport home is unavailable until the region has loaded');
+    const timeoutMs = Number(params?.timeout) > 0 ? Number(params.timeout) : 30000;
+    const seq = this.beginTeleportAttempt();
+    const arrivalPromise = this.awaitTeleportArrival(seq, timeoutMs);
     const message = new TeleportLandmarkRequestMessage();
     message.Info = { AgentID: agentId, SessionID: circuit.sessionID, LandmarkID: UUID.zero() };
     circuit.sendMessage(message, PacketFlags.Reliable);
-    return { requested: 'home' };
+    const arrival = await arrivalPromise;
+    if (!arrival?.cancelled) {
+      const region = this.currentRegion();
+      this.watchRegionCapabilities(region);
+      this.emitCapabilities();
+      void this.refreshEnvironment(region, { force: true });
+    }
+    return {
+      requested: 'home',
+      ...(arrival && typeof arrival === 'object' ? arrival : {}),
+    };
+  }
+
+  /** Ask the simulator to teleport to a landmark asset via TeleportLandmarkRequest (Low 65). */
+  async teleportLandmark(params = {}) {
+    const bot = this.requireBot();
+    const circuit = this.currentRegion()?.circuit;
+    const agentId = bot.agent?.agentID;
+    if (!circuit?.sendMessage || !agentId)
+      throw new Error('Teleport is unavailable until the region has loaded');
+    const rawId = String(params?.assetId || params?.landmarkId || params?.id || '').trim();
+    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const ZERO_ID = '00000000-0000-0000-0000-000000000000';
+    if (!rawId || !UUID_RE.test(rawId) || rawId === ZERO_ID) {
+      throw new Error('A valid non-zero landmark assetId is required');
+    }
+    const timeoutMs = Number(params?.timeout) > 0 ? Number(params.timeout) : 30000;
+    const seq = this.beginTeleportAttempt();
+    const arrivalPromise = this.awaitTeleportArrival(seq, timeoutMs);
+    const message = new TeleportLandmarkRequestMessage();
+    message.Info = { AgentID: agentId, SessionID: circuit.sessionID, LandmarkID: new UUID(rawId) };
+    circuit.sendMessage(message, PacketFlags.Reliable);
+    const arrival = await arrivalPromise;
+    if (!arrival?.cancelled) {
+      const region = this.currentRegion();
+      this.watchRegionCapabilities(region);
+      this.emitCapabilities();
+      void this.refreshEnvironment(region, { force: true });
+    }
+    return {
+      requested: 'landmark',
+      assetId: rawId,
+      ...(arrival && typeof arrival === 'object' ? arrival : {}),
+    };
+  }
+
+  /** Cancel an in-flight teleport by sending TeleportCancel (Low 72) and dropping stale events. */
+  cancelTeleport() {
+    const bot = this.requireBot();
+    const circuit = this.currentRegion()?.circuit;
+    const agentId = bot.agent?.agentID;
+    this.teleportSeq += 1;
+    this.teleportCancelledUntil = Date.now() + 15000;
+    if (this.activeTeleport && !this.activeTeleport.settled) {
+      this.activeTeleport.resolve({ cancelled: true });
+    }
+    if (circuit?.sendMessage && agentId) {
+      const message = new TeleportCancelMessage();
+      message.Info = { AgentID: agentId, SessionID: circuit.sessionID };
+      circuit.sendMessage(message, PacketFlags.Reliable);
+      return { cancelled: true, sent: true };
+    }
+    return { cancelled: true, sent: false };
   }
 
   // ---- outfit, attachments and shape --------------------------------------------------------------
@@ -2481,12 +3292,12 @@ class ViewerSession {
       this.activeGroupId = ZERO_UUID;
       this.activeRoleId = ZERO_UUID;
 
-      const titleMsg = new AgentSetGroupTitleMessage();
+      const titleMsg = new GroupTitleUpdateMessage();
       titleMsg.AgentData = {
         AgentID: new UUID(agentUUIDStr),
         SessionID: new UUID(sessionUUIDStr),
         GroupID: new UUID(ZERO_UUID),
-        RoleID: new UUID(ZERO_UUID),
+        TitleRoleID: new UUID(ZERO_UUID),
       };
       circuit.sendMessage(titleMsg, PacketFlags.Reliable);
 
@@ -2528,11 +3339,15 @@ class ViewerSession {
       ControlFlags.AGENT_CONTROL_LEFT_NEG,
       ControlFlags.AGENT_CONTROL_UP_POS,
       ControlFlags.AGENT_CONTROL_UP_NEG,
+      ControlFlags.AGENT_CONTROL_YAW_POS,
+      ControlFlags.AGENT_CONTROL_YAW_NEG,
       ControlFlags.AGENT_CONTROL_TURN_LEFT,
       ControlFlags.AGENT_CONTROL_TURN_RIGHT,
       ControlFlags.AGENT_CONTROL_FAST_AT,
       ControlFlags.AGENT_CONTROL_FAST_LEFT,
       ControlFlags.AGENT_CONTROL_FAST_UP,
+      ControlFlags.AGENT_CONTROL_LBUTTON_DOWN,
+      ControlFlags.AGENT_CONTROL_ML_LBUTTON_DOWN,
     ];
     for (const flag of directional) agent.clearControlFlag(flag);
     const choose = (value, positive, negative) => {
@@ -2548,14 +3363,28 @@ class ViewerSession {
       ControlFlags.AGENT_CONTROL_TURN_RIGHT,
       ControlFlags.AGENT_CONTROL_TURN_LEFT,
     );
+    // Scripted vehicles and HUDs listen for CONTROL_ROT_LEFT (YAW_POS 0x100) and CONTROL_ROT_RIGHT (YAW_NEG 0x200).
+    choose(params.turn, ControlFlags.AGENT_CONTROL_YAW_NEG, ControlFlags.AGENT_CONTROL_YAW_POS);
     if (params.run && params.forward) agent.setControlFlag(ControlFlags.AGENT_CONTROL_FAST_AT);
     if (params.run && params.right) agent.setControlFlag(ControlFlags.AGENT_CONTROL_FAST_LEFT);
     if (params.run && params.up) agent.setControlFlag(ControlFlags.AGENT_CONTROL_FAST_UP);
+    if (params.leftButton) agent.setControlFlag(ControlFlags.AGENT_CONTROL_LBUTTON_DOWN);
+    if (params.mouselookLeftButton)
+      agent.setControlFlag(ControlFlags.AGENT_CONTROL_ML_LBUTTON_DOWN);
     agent.sendAgentUpdate();
-    return { moving: Boolean(params.forward || params.right || params.up || params.turn) };
+    return {
+      moving: Boolean(
+        params.forward ||
+        params.right ||
+        params.up ||
+        params.turn ||
+        params.leftButton ||
+        params.mouselookLeftButton,
+      ),
+    };
   }
   // Flags the client owns when it sends a full flag word: everything except what the library sets itself.
-  // One-shot flags (stop, stand up, sit on ground, nudges) are cleared right after the update that carries them.
+  // One-shot flags (stop, stand up, sit on ground, nudges, mouse button releases) are cleared right after the update that carries them.
   setControlFlags(agent, requested) {
     const flags = Number(requested);
     if (!Number.isInteger(flags) || flags < 0 || flags > 0xffffffff)
@@ -2570,7 +3399,7 @@ class ViewerSession {
     agent.sendAgentUpdate();
     for (let bit = 0; bit < 32; bit++)
       if ((oneShot >>> bit) & 1) agent.clearControlFlag((1 << bit) | 0);
-    return { moving: Boolean(flags & 0x0600003f), flags };
+    return { moving: Boolean(flags & 0x0600033f), flags };
   }
   async grantUserRights(params = {}) {
     const bot = this.requireBot();
@@ -2617,22 +3446,23 @@ class ViewerSession {
             rightsMask,
           };
 
-    if (bot && typeof bot.sendPacket === 'function') {
-      bot.sendPacket('GrantUserRights', packet);
+    const ZERO_UUID = '00000000-0000-0000-0000-000000000000';
+    const msg = new GrantUserRightsMessage();
+    msg.AgentData = {
+      AgentID: new UUID(agentId || ZERO_UUID),
+      SessionID: new UUID(sessionId || ZERO_UUID),
+    };
+    msg.Rights = [
+      {
+        AgentRelated: new UUID(String(targetId)),
+        RelatedRights: rightsMask | 0,
+      },
+    ];
+
+    if (!circuit || typeof circuit.sendMessage !== 'function') {
+      throw new Error('Simulator circuit is offline');
     }
-    if (
-      circuit &&
-      typeof circuit.sendPacket === 'function' &&
-      circuit.sendPacket !== bot?.sendPacket
-    ) {
-      circuit.sendPacket('GrantUserRights', packet);
-    } else if (
-      bot?.circuit &&
-      typeof bot.circuit.sendPacket === 'function' &&
-      bot.circuit.sendPacket !== bot?.sendPacket
-    ) {
-      bot.circuit.sendPacket('GrantUserRights', packet);
-    }
+    circuit.sendMessage(msg, PacketFlags.Reliable);
 
     return { success: true, targetId, rightsMask, packet };
   }
@@ -2829,6 +3659,21 @@ class ViewerSession {
   respondScriptDialog(params = {}) {
     return interactions.respondScriptDialog(this.requireBot(), this.pending, params);
   }
+  answerScriptQuestion(params = {}) {
+    return interactions.answerScriptQuestion(this.requireBot(), this.pending, params);
+  }
+  revokePermissions(params = {}) {
+    return interactions.revokePermissions(this.requireBot(), params);
+  }
+  forceReleaseScriptControls() {
+    return interactions.forceReleaseScriptControls(this.requireBot());
+  }
+  confirmLoadURL(params = {}) {
+    return interactions.confirmLoadURL(this.pending, params);
+  }
+  acceptScriptTeleport(params = {}) {
+    return interactions.acceptScriptTeleport(this.requireBot(), this.pending, params);
+  }
   acceptLure(params = {}) {
     return interactions.acceptLure(this.requireBot(), this.pending, params);
   }
@@ -2899,14 +3744,16 @@ class ViewerSession {
   syncNeighborCurrent() {
     const region = this.currentRegion();
     const handle = region?.regionHandle;
+    if (region?.caps) {
+      this.watchRegionCapabilities(region);
+    }
     if (!region?.caps || handle === undefined || handle === null) return;
     const handleStr = BigInt.asUintN(64, BigInt(handle.toString())).toString();
     if (this.lastRegionHandle && this.lastRegionHandle !== handleStr) {
-      const capsSnapshot = this.snapshotRegionCapabilities(region);
+      const capabilities = this.emitCapabilities();
       this.send('region-changed', {
-        regionName: capsSnapshot.regionName,
-        seed_capability: capsSnapshot.seedCapability,
-        capabilities: capsSnapshot.capabilities,
+        regionName: region?.regionName || null,
+        capabilities,
       });
     }
     this.lastRegionHandle = handleStr;
@@ -2929,11 +3776,41 @@ class ViewerSession {
     return caps;
   }
 
+  /**
+   * Verify via `SimulatorFeatures` that the region advertises `VoiceServerType === 'webrtc'`,
+   * matching `NeighborRegions.resolveWebrtc`. Caches only confirmed WebRTC regions per `Caps`
+   * instance so region teleports re-check and transient HTTP errors can recover.
+   */
+  async ensureWebrtcVoiceSupported(caps) {
+    if (!caps?.getCapability || typeof caps.capsPerformXMLGet !== 'function') {
+      throw new Error('WebRTC voice is not supported in this region');
+    }
+    if (this.voiceWebrtcSupport.get(caps) === true) return;
+    let featuresUrl;
+    try {
+      featuresUrl = await caps.getCapability('SimulatorFeatures');
+    } catch {
+      throw new Error('WebRTC voice is not supported in this region');
+    }
+    if (!featuresUrl) {
+      throw new Error('WebRTC voice is not supported in this region');
+    }
+    const features = await caps.capsPerformXMLGet(featuresUrl);
+    if (features?.VoiceServerType !== 'webrtc') {
+      const serverType = features?.VoiceServerType ? String(features.VoiceServerType) : 'none';
+      throw new Error(
+        `WebRTC voice is not supported in this region (VoiceServerType: ${serverType})`,
+      );
+    }
+    this.voiceWebrtcSupport.set(caps, true);
+  }
+
   async voiceProvision({ body, regionHandle } = {}) {
     const clean = sanitizeVoiceBody(body, VOICE_PROVISION_KEYS);
     if (clean.jsep?.type !== 'offer' || typeof clean.jsep.sdp !== 'string' || !clean.jsep.sdp)
       throw new Error('A WebRTC offer is required');
     const caps = this.voiceCaps(regionHandle);
+    await this.ensureWebrtcVoiceSupported(caps);
     const url = await caps?.getCapability?.('ProvisionVoiceAccountRequest');
     if (!url) throw new Error('Voice is not available in this region');
     const response = await caps.capsPerformXMLPost(url, clean);
@@ -2994,16 +3871,18 @@ class ViewerSession {
       const friend = friendCommands?.getFriend(buddy.buddyID);
       const known = this.friendNames.get(String(id).toLowerCase());
       if (friend && !isPlaceholder(friend.getName?.())) {
-        this.friendNames.set(String(id).toLowerCase(), friend.getName());
+        const cleanName = stripResidentSurname(friend.getName());
+        this.friendNames.set(String(id).toLowerCase(), cleanName);
         results.push({
           ...serializeFriend(friend, { id }),
+          name: cleanName,
           onlineStatus: online(id, Boolean(friend.online)),
           ...rights(buddy),
         });
       } else if (known) {
         results.push({
           id,
-          name: known,
+          name: stripResidentSurname(known),
           onlineStatus: online(id, Boolean(friend?.online)),
           ...rights(buddy),
         });
@@ -3012,40 +3891,16 @@ class ViewerSession {
       }
     }
 
-    const nameOf = (res) =>
-      res.getName?.() || `${res.getFirstName?.() || ''} ${res.getLastName?.() || ''}`.trim();
-    const names = new Map();
-    const grid = bot.clientCommands?.grid;
-    if (unresolved.length && grid) {
-      const BATCH = 50;
-      for (let i = 0; i < unresolved.length; i += BATCH) {
-        const batch = unresolved.slice(i, i + BATCH);
-        try {
-          const resolved = await grid.avatarKey2Name(batch);
-          for (const res of Array.isArray(resolved) ? resolved : [resolved]) {
-            if (res) names.set(res.getKey().toString().toLowerCase(), nameOf(res));
-          }
-        } catch (error) {
-          // One unknown key fails the whole batch, so ask for each friend on its own.
-          console.warn(
-            '[SL Session] avatarKey2Name batch resolution warning:',
-            error?.message || error,
-          );
-          const singles = await Promise.allSettled(batch.map((key) => grid.avatarKey2Name(key)));
-          singles.forEach((single, index) => {
-            if (single.status === 'fulfilled' && single.value)
-              names.set(batch[index].toString().toLowerCase(), nameOf(single.value));
-          });
-        }
-      }
-    }
+    const resolvedNames = unresolved.length
+      ? (await this.resolveAvatarNames({ ids: unresolved.map((k) => k.toString()) })).names
+      : {};
     for (const key of unresolved) {
       const id = key.toString();
-      const name = names.get(id.toLowerCase());
+      const name = resolvedNames[id] || resolvedNames[id.toLowerCase()];
       if (name) this.friendNames.set(id.toLowerCase(), name);
       results.push({
         id,
-        name: name || `Resident (${id.slice(0, 8)})`,
+        name: name || '—',
         onlineStatus: online(id, Boolean(friendCommands?.getFriend(key)?.online)),
         ...rights(buddyList.find((b) => b.buddyID?.toString() === id)),
       });
@@ -3082,12 +3937,12 @@ class ViewerSession {
           this.identity.agentId || this.bot.agent?.agentID?.toString() || ZERO_UUID;
         const sessionUUIDStr = circuit.sessionID?.toString() || ZERO_UUID;
 
-        const msg = new AgentSetGroupTitleMessage();
+        const msg = new GroupTitleUpdateMessage();
         msg.AgentData = {
           AgentID: new UUID(agentUUIDStr),
           SessionID: new UUID(sessionUUIDStr),
           GroupID: new UUID(targetGroupId),
-          RoleID: new UUID(targetRoleId),
+          TitleRoleID: new UUID(targetRoleId),
         };
         circuit.sendMessage(msg, PacketFlags.Reliable);
 
@@ -3302,6 +4157,114 @@ class ViewerSession {
     };
   }
 
+  /**
+   * Create, update, or delete a group role via GroupRoleUpdate UDP (0xFFFF017A, Low 378).
+   */
+  async updateGroupRole({
+    groupId,
+    roleId,
+    name = '',
+    title = '',
+    description = '',
+    powers = '0',
+    updateType = 3,
+  } = {}) {
+    const ZERO_UUID = '00000000-0000-0000-0000-000000000000';
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const targetGroupId = typeof groupId === 'string' ? groupId.trim() : '';
+    if (!uuidRegex.test(targetGroupId)) {
+      throw new Error(`Invalid group ID format: ${targetGroupId}`);
+    }
+
+    const UPDATE_TYPE_MAP = {
+      no_update: 0,
+      update_data: 1,
+      update_powers: 2,
+      update_all: 3,
+      update: 3,
+      create: 4,
+      delete: 5,
+    };
+    let resolvedUpdateType = 3;
+    if (
+      typeof updateType === 'number' &&
+      Number.isInteger(updateType) &&
+      updateType >= 0 &&
+      updateType <= 5
+    ) {
+      resolvedUpdateType = updateType;
+    } else if (
+      typeof updateType === 'string' &&
+      updateType.trim().toLowerCase() in UPDATE_TYPE_MAP
+    ) {
+      resolvedUpdateType = UPDATE_TYPE_MAP[updateType.trim().toLowerCase()];
+    }
+
+    const rawRoleId = typeof roleId === 'string' ? roleId.trim() : '';
+    const targetRoleId = rawRoleId || (resolvedUpdateType === 4 ? crypto.randomUUID() : '');
+    if (!uuidRegex.test(targetRoleId)) {
+      throw new Error(`Invalid role ID format: ${targetRoleId}`);
+    }
+
+    let powersBigInt = 0n;
+    if (typeof powers === 'bigint') {
+      powersBigInt = powers;
+    } else if (typeof powers === 'number' && Number.isFinite(powers)) {
+      powersBigInt = BigInt(Math.max(0, Math.trunc(powers)));
+    } else if (typeof powers === 'string' && powers.trim()) {
+      powersBigInt = BigInt(powers.trim());
+    }
+    const powersLong = Long.fromString(powersBigInt.toString(), true);
+
+    const safeName = truncateUtf8Bytes(typeof name === 'string' ? name : '', 255);
+    const safeDesc = truncateUtf8Bytes(typeof description === 'string' ? description : '', 255);
+    const safeTitle = truncateUtf8Bytes(typeof title === 'string' ? title : '', 255);
+
+    if (this.bot) {
+      const circuit = this.currentRegion()?.circuit;
+      if (circuit) {
+        const agentUUIDStr =
+          this.identity.agentId || this.bot.agent?.agentID?.toString() || ZERO_UUID;
+        const sessionUUIDStr = circuit.sessionID?.toString() || ZERO_UUID;
+
+        const msg = new GroupRoleUpdateMessage();
+        msg.AgentData = {
+          AgentID: new UUID(agentUUIDStr),
+          SessionID: new UUID(sessionUUIDStr),
+          GroupID: new UUID(targetGroupId),
+        };
+        msg.RoleData = [
+          {
+            RoleID: new UUID(targetRoleId),
+            Name: Buffer.from(safeName, 'utf8'),
+            Description: Buffer.from(safeDesc, 'utf8'),
+            Title: Buffer.from(safeTitle, 'utf8'),
+            Powers: powersLong,
+            UpdateType: resolvedUpdateType,
+          },
+        ];
+        circuit.sendMessage(msg, PacketFlags.Reliable);
+      }
+    }
+
+    const payload = {
+      groupId: targetGroupId,
+      roleId: targetRoleId,
+      name: safeName,
+      title: safeTitle,
+      description: safeDesc,
+      powers: powersBigInt.toString(),
+      updateType: resolvedUpdateType,
+    };
+    this.send('group_role_updated', payload);
+
+    return {
+      success: true,
+      ...payload,
+      messageId: '0xFFFF017A',
+    };
+  }
+
   async getGroups() {
     const bot = this.requireBot();
     if (!bot.clientCommands?.agent) return [];
@@ -3331,14 +4294,23 @@ class ViewerSession {
       throw new Error('Valid group ID required');
     const groups = this.requireBot().clientCommands?.groups;
     if (!groups) throw new Error('Group interface unavailable');
-    if (section === 'members')
-      return (await groups.getMemberList(groupId)).map((m) => ({
-        id: m.AgentID.toString(),
-        title: m.Title,
-        onlineStatus: m.OnlineStatus,
-        isOwner: m.IsOwner,
-        powers: m.AgentPowers?.toString(),
-      }));
+    if (section === 'members') {
+      const rawMembers = await groups.getMemberList(groupId);
+      const memberIds = rawMembers.map((m) => m.AgentID.toString());
+      const { names } = await this.resolveAvatarNames({ ids: memberIds });
+      return rawMembers.map((m) => {
+        const id = m.AgentID.toString();
+        const resolvedName = names[id] || names[id.toLowerCase()];
+        return {
+          id,
+          ...(resolvedName ? { name: resolvedName } : {}),
+          title: m.Title,
+          onlineStatus: m.OnlineStatus,
+          isOwner: m.IsOwner,
+          powers: m.AgentPowers?.toString(),
+        };
+      });
+    }
     if (section === 'roles')
       return (await groups.getGroupRoles(groupId)).map((r) => ({
         id: r.RoleID.toString(),
@@ -3601,7 +4573,8 @@ class ViewerSession {
           .map((id) => String(id || '').trim())
           .filter((id) => id.length > 0 && id !== ZERO_UUID_STRING),
       ),
-    ).slice(0, MAX_INVENTORY_BATCH_UPDATES);
+    );
+    const requestedByLower = new Map(cleanIds.map((id) => [id.toLowerCase(), id]));
 
     const names = {};
     const isValidResolvedName = (val) => {
@@ -3612,29 +4585,42 @@ class ViewerSession {
       return (
         lower !== 'unknown' &&
         lower !== 'unknown avatar' &&
+        lower !== 'unknown friend' &&
+        lower !== 'resident' &&
         lower !== 'loading...' &&
         lower !== '(loading)' &&
         lower !== 'n/a' &&
+        trimmed !== '—' &&
         trimmed !== ZERO_UUID_STRING
       );
     };
+    const recordResolved = (rawId, rawLabel) => {
+      const idStr = String(rawId || '').trim();
+      const label = stripResidentSurname(rawLabel);
+      if (!idStr || !isValidResolvedName(label)) return;
+      const lower = idStr.toLowerCase();
+      this._avatarNameCache.set(lower, label);
+      const requestedKey = requestedByLower.get(lower) || idStr;
+      names[requestedKey] = label;
+    };
 
-    const selfId = this.identity?.agent_id || this.bot?.agent?.agentID?.toString?.();
+    const selfId =
+      this.identity?.agentId || this.identity?.agent_id || this.bot?.agent?.agentID?.toString?.();
     const selfName =
       this.identity?.display_name ||
       this.identity?.full_name ||
-      (this.identity?.first_name
-        ? `${this.identity.first_name} ${this.identity.last_name || ''}`.trim()
+      (this.identity?.firstName || this.identity?.first_name
+        ? `${this.identity.firstName || this.identity.first_name} ${this.identity.lastName || this.identity.last_name || ''}`.trim()
         : '');
     if (selfId && isValidResolvedName(selfName)) {
-      this._avatarNameCache.set(selfId, selfName);
+      this._avatarNameCache.set(String(selfId).toLowerCase(), stripResidentSurname(selfName));
     }
 
     const unresolved = [];
     for (const id of cleanIds) {
-      const cached = this._avatarNameCache.get(id);
+      const cached = this._avatarNameCache.get(id.toLowerCase()) || this._avatarNameCache.get(id);
       if (isValidResolvedName(cached)) {
-        names[id] = cached;
+        names[id] = stripResidentSurname(cached);
       } else {
         unresolved.push(id);
       }
@@ -3656,14 +4642,13 @@ class ViewerSession {
           agent?.getName?.() ||
           (agent?.firstName ? `${agent.firstName} ${agent.lastName || ''}`.trim() : '');
         if (isValidResolvedName(candidate)) {
-          this._avatarNameCache.set(id, candidate);
-          names[id] = candidate;
+          recordResolved(id, candidate);
           unresolved.splice(i, 1);
         }
       }
     }
 
-    // Try GetDisplayNames capability if available
+    // Try GetDisplayNames capability if available (max 100 UUIDs per request, opaque URL preserved verbatim)
     const caps = region?.caps || bot.caps;
     if (unresolved.length > 0 && caps) {
       try {
@@ -3680,40 +4665,42 @@ class ViewerSession {
         }
 
         if (displayNamesUrl && typeof fetch === 'function') {
-          const sep = String(displayNamesUrl).includes('?') ? '&' : '?';
-          const query = unresolved.map((id) => `ids=${encodeURIComponent(id)}`).join('&');
-          const resp = await Promise.race([
-            fetch(`${displayNamesUrl}${sep}${query}`, {
-              method: 'GET',
-              headers: { Accept: 'application/llsd+xml, application/json' },
-            }),
-            new Promise((_, reject) =>
-              setTimeout(() => reject(new Error('GetDisplayNames timeout')), timeout),
-            ),
-          ]);
-          if (resp && resp.ok) {
-            const text = await resp.text();
-            let parsed = null;
-            try {
-              parsed = LLSD.LLSD.parseXML(text);
-            } catch {
+          const baseUrl = String(displayNamesUrl);
+          const sep = baseUrl.includes('?') ? '&' : '?';
+          for (let i = 0; i < unresolved.length; i += MAX_DISPLAY_NAME_BATCH) {
+            const batch = unresolved.slice(i, i + MAX_DISPLAY_NAME_BATCH);
+            const query = batch.map((id) => `ids=${encodeURIComponent(id)}`).join('&');
+            const resp = await Promise.race([
+              fetch(`${baseUrl}${sep}${query}`, {
+                method: 'GET',
+                headers: { Accept: 'application/llsd+xml, application/json' },
+              }),
+              new Promise((_, reject) =>
+                setTimeout(() => reject(new Error('GetDisplayNames timeout')), timeout),
+              ),
+            ]);
+            if (resp && resp.ok) {
+              const text = await resp.text();
+              let parsed = null;
               try {
-                parsed = JSON.parse(text);
+                parsed = LLSD.LLSD.parseXML(text);
               } catch {
-                parsed = null;
+                try {
+                  parsed = JSON.parse(text);
+                } catch {
+                  parsed = null;
+                }
               }
-            }
-            const agents = Array.isArray(parsed?.agents) ? parsed.agents : [];
-            for (const entry of agents) {
-              const id = String(entry?.id || '');
-              const fullLegacy =
-                entry?.legacy_first_name && entry?.legacy_last_name
-                  ? `${entry.legacy_first_name} ${entry.legacy_last_name}`.trim()
+              const agents = Array.isArray(parsed?.agents) ? parsed.agents : [];
+              for (const entry of agents) {
+                const id = String(entry?.id || '');
+                const fullLegacy = entry?.legacy_first_name
+                  ? entry?.legacy_last_name && entry.legacy_last_name !== 'Resident'
+                    ? `${entry.legacy_first_name} ${entry.legacy_last_name}`.trim()
+                    : String(entry.legacy_first_name).trim()
                   : '';
-              const label = entry?.display_name || fullLegacy || entry?.username || '';
-              if (id && isValidResolvedName(label)) {
-                this._avatarNameCache.set(id, label);
-                names[id] = label;
+                const label = entry?.display_name || fullLegacy || entry?.username || '';
+                recordResolved(id, label);
               }
             }
           }
@@ -3725,27 +4712,64 @@ class ViewerSession {
 
     const remaining = unresolved.filter((id) => !names[id]);
     if (remaining.length > 0 && typeof bot.clientCommands?.grid?.avatarKey2Name === 'function') {
-      try {
-        const uuidObjs = remaining.map((id) => toSafeUuid(id));
-        const result = await Promise.race([
-          bot.clientCommands.grid.avatarKey2Name(uuidObjs.length === 1 ? uuidObjs[0] : uuidObjs),
-          new Promise((_, reject) =>
-            setTimeout(() => reject(new Error('avatarKey2Name timeout')), timeout),
-          ),
-        ]);
-        const list = Array.isArray(result) ? result : result ? [result] : [];
-        for (const avatar of list) {
-          const id = avatar?.getKey?.()?.toString?.() || avatar?.key?.toString?.() || '';
-          const label =
-            avatar?.getName?.() ||
-            (avatar?.firstName ? `${avatar.firstName} ${avatar.lastName || ''}`.trim() : '');
-          if (id && isValidResolvedName(label)) {
-            this._avatarNameCache.set(id, label);
-            names[id] = label;
+      const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      const toLookupKey = (id) => {
+        if (UUID_RE.test(id)) {
+          try {
+            return new UUID(id);
+          } catch {
+            return { toString: () => id };
           }
         }
-      } catch {
-        // Unresolvable identities intentionally omitted so UI displays "―"
+        return { toString: () => id };
+      };
+      const extractLabel = (avatar) => {
+        if (!avatar) return '';
+        const direct = avatar.getName?.();
+        if (direct) return direct;
+        const first = avatar.getFirstName?.() ?? avatar.firstName ?? '';
+        const last = avatar.getLastName?.() ?? avatar.lastName ?? '';
+        return `${first} ${last}`.trim();
+      };
+      const BATCH = 50;
+      for (let i = 0; i < remaining.length; i += BATCH) {
+        const batchIds = remaining.slice(i, i + BATCH);
+        const batchKeys = batchIds.map(toLookupKey);
+        try {
+          const result = await Promise.race([
+            bot.clientCommands.grid.avatarKey2Name(
+              batchKeys.length === 1 ? batchKeys[0] : batchKeys,
+            ),
+            new Promise((_, reject) =>
+              setTimeout(() => reject(new Error('avatarKey2Name timeout')), timeout),
+            ),
+          ]);
+          const list = Array.isArray(result) ? result : result ? [result] : [];
+          for (const avatar of list) {
+            const id = avatar?.getKey?.()?.toString?.() || avatar?.key?.toString?.() || '';
+            recordResolved(id, extractLabel(avatar));
+          }
+        } catch {
+          // One unknown key can fail the whole batch; retry individually so valid keys still resolve.
+          const singles = await Promise.allSettled(
+            batchKeys.map((key) =>
+              Promise.race([
+                bot.clientCommands.grid.avatarKey2Name(key),
+                new Promise((_, reject) =>
+                  setTimeout(() => reject(new Error('avatarKey2Name timeout')), timeout),
+                ),
+              ]),
+            ),
+          );
+          singles.forEach((single, index) => {
+            if (single.status === 'fulfilled' && single.value) {
+              const avatar = single.value;
+              const id =
+                avatar?.getKey?.()?.toString?.() || avatar?.key?.toString?.() || batchIds[index];
+              recordResolved(id, extractLabel(avatar));
+            }
+          });
+        }
       }
     }
 
@@ -4876,8 +5900,8 @@ class ViewerSession {
       Type: AssetType.Landmark ?? 3,
       InvType: InventoryType?.Landmark ?? 3,
       WearableType: 0,
-      Name: Buffer.from(cleanName, 'utf8'),
-      Description: Buffer.from(cleanDescription, 'utf8'),
+      Name: Buffer.from(`${truncateUtf8Bytes(cleanName, 254)}\0`, 'utf8'),
+      Description: Buffer.from(`${truncateUtf8Bytes(cleanDescription, 254)}\0`, 'utf8'),
     };
 
     const udpTimeoutMs = typeof params.udpTimeout === 'number' ? params.udpTimeout : 3000;
@@ -5014,7 +6038,7 @@ class ViewerSession {
       state: 'CONNECTED',
       latencyMs: typeof circuit?.ping === 'number' ? circuit.ping : null,
       packetLossPct: typeof circuit?.packetLoss === 'number' ? circuit.packetLoss : null,
-      capabilities: Object.keys(region?.caps || region?.capabilities || {}).length,
+      capabilities: Object.keys(this.getCapabilities()).length,
       circuitCode: circuit?.circuitCode || null,
       simAddress: region?.ip || circuit?.ip || '',
       simPort: region?.port || circuit?.port || null,
@@ -5091,18 +6115,28 @@ class ViewerSession {
           ? FilterResponse.Finish
           : FilterResponse.NoMatch;
       });
+      const validReplies = (reply.QueryReplies || []).filter(
+        (p) => p.AgentID && !p.AgentID.isZero(),
+      );
+      const peopleIds = validReplies.map((p) => p.AgentID.toString());
+      const { names: resolvedPeopleNames } = peopleIds.length
+        ? await this.resolveAvatarNames({ ids: peopleIds })
+        : { names: {} };
       const results = [];
-      for (const p of reply.QueryReplies || []) {
-        if (!p.AgentID || p.AgentID.isZero()) continue;
+      for (const p of validReplies) {
+        const id = p.AgentID.toString();
         const firstName = Utils.BufferToStringSimple(p.FirstName || '');
         const lastName = Utils.BufferToStringSimple(p.LastName || '');
         const group = Utils.BufferToStringSimple(p.Group || '');
         const username =
-          lastName && lastName !== 'Resident' ? `${firstName} ${lastName}` : firstName;
-        const displayName = `${firstName} ${lastName}`.trim();
+          lastName && lastName !== 'Resident'
+            ? `${firstName} ${lastName}`.trim()
+            : firstName.trim();
+        const displayName =
+          resolvedPeopleNames[id] || resolvedPeopleNames[id.toLowerCase()] || username || '—';
         results.push({
-          id: p.AgentID.toString(),
-          name: displayName || username,
+          id,
+          name: displayName,
           displayName,
           username,
           firstName,
@@ -5157,7 +6191,7 @@ class ViewerSession {
       }
       return { results, hasMore: results.length >= 100 };
     } else if (category === 'events') {
-      const msg = new DirEventsQueryMessage();
+      const msg = new DirFindQueryMessage();
       msg.AgentData = {
         AgentID: this.bot.agent.agentID,
         SessionID: circuit.sessionID,
@@ -5165,13 +6199,16 @@ class ViewerSession {
       const queryID = UUID.random();
       const sanitizedQuery = sanitizeQueryString(query);
       const categoryFilter = Number(params.categoryFilter) || 0;
-      const timeFilter = String(params.timeFilter || 'u');
+      const timeFilter = String(params.timeFilter || 'u').trim() || 'u';
+      const queryText = truncateUtf8Bytes(`${timeFilter}|${categoryFilter}|${sanitizedQuery}`, 254);
       msg.QueryData = {
         QueryID: queryID,
-        SearchText: Utils.StringToBuffer(sanitizedQuery).subarray(0, 255),
-        QueryFlags: DirFindFlags.IncludePG | DirFindFlags.IncludeMature | DirFindFlags.IncludeAdult,
-        Category: categoryFilter,
-        DateText: Utils.StringToBuffer(timeFilter).subarray(0, 255),
+        QueryText: Buffer.from(`${queryText}\0`, 'utf8'),
+        QueryFlags:
+          (DirFindFlags.DateEvents ?? 32) |
+          DirFindFlags.IncludePG |
+          DirFindFlags.IncludeMature |
+          DirFindFlags.IncludeAdult,
         QueryStart: start,
       };
       circuit.sendMessage(msg, PacketFlags.Reliable);
@@ -5239,6 +6276,152 @@ class ViewerSession {
     return { results: [], hasMore: false };
   }
 
+  /**
+   * Resolve a directory search listing (place, event, or classified) to a simulator region name
+   * and local coordinates via ParcelInfoRequest (Low 54), EventInfoRequest (Low 179), or
+   * ClassifiedInfoRequest (Low 43).
+   */
+  async resolveDirectoryTarget(params = {}) {
+    this.requireBot();
+    const circuit = this.currentRegion()?.circuit;
+    const agentId = this.bot.agent?.agentID;
+    if (!circuit?.sendMessage || !circuit?.waitForMessage || !agentId) {
+      throw new Error('Not connected to a simulator region');
+    }
+    const kind = String(params.type || params.category || '').toLowerCase();
+    const timeout = Number(params.timeout) > 0 ? Number(params.timeout) : 10000;
+    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const ZERO_ID = '00000000-0000-0000-0000-000000000000';
+    const readText = (val) => {
+      if (val == null) return '';
+      if (Buffer.isBuffer(val)) return Utils.BufferToStringSimple(val);
+      if (val instanceof Uint8Array) return Utils.BufferToStringSimple(Buffer.from(val));
+      return String(val).replace(/\0+$/g, '').trim();
+    };
+    const toLocal = (coord) => {
+      const n = Number(coord);
+      if (!Number.isFinite(n)) return 128;
+      return ((n % 256) + 256) % 256;
+    };
+    const readGlobalVec = (vec) => {
+      if (!vec) return [NaN, NaN, NaN];
+      if (Array.isArray(vec)) return [Number(vec[0]), Number(vec[1]), Number(vec[2])];
+      return [Number(vec.x), Number(vec.y), Number(vec.z)];
+    };
+
+    if (kind === 'places' || kind === 'place' || kind === 'parcel') {
+      const parcelId = String(params.parcelId || params.id || '').trim();
+      if (!UUID_RE.test(parcelId) || parcelId === ZERO_ID) {
+        throw new Error('A valid parcelId is required to resolve a place');
+      }
+      const targetUuid = new UUID(parcelId);
+      const msg = new ParcelInfoRequestMessage();
+      msg.AgentData = { AgentID: agentId, SessionID: circuit.sessionID };
+      msg.Data = { ParcelID: targetUuid };
+      circuit.sendMessage(msg, PacketFlags.Reliable);
+      const reply = await circuit.waitForMessage(Message.ParcelInfoReply, timeout, (pir) => {
+        const pid = pir?.Data?.ParcelID;
+        if (
+          pid?.equals?.(targetUuid) ||
+          String(pid || '').toLowerCase() === parcelId.toLowerCase()
+        ) {
+          return FilterResponse.Finish;
+        }
+        return FilterResponse.NoMatch;
+      });
+      const data = reply?.Data || {};
+      const region = readText(data.SimName);
+      if (!region) throw new Error('Parcel info reply did not include a region name');
+      const globalX = Number(data.GlobalX);
+      const globalY = Number(data.GlobalY);
+      const globalZ = Number(data.GlobalZ);
+      return {
+        type: 'places',
+        parcelId,
+        name: readText(data.Name),
+        region,
+        x: toLocal(globalX),
+        y: toLocal(globalY),
+        z: Number.isFinite(globalZ) ? globalZ : 30,
+        globalX: Number.isFinite(globalX) ? globalX : undefined,
+        globalY: Number.isFinite(globalY) ? globalY : undefined,
+        globalZ: Number.isFinite(globalZ) ? globalZ : undefined,
+      };
+    }
+
+    if (kind === 'events' || kind === 'event') {
+      const eventId = Number(params.eventId ?? params.id);
+      if (!Number.isInteger(eventId) || eventId <= 0) {
+        throw new Error('A valid eventId is required to resolve an event');
+      }
+      const msg = new EventInfoRequestMessage();
+      msg.AgentData = { AgentID: agentId, SessionID: circuit.sessionID };
+      msg.EventData = { EventID: eventId };
+      circuit.sendMessage(msg, PacketFlags.Reliable);
+      const reply = await circuit.waitForMessage(Message.EventInfoReply, timeout, (eir) => {
+        return Number(eir?.EventData?.EventID) === eventId
+          ? FilterResponse.Finish
+          : FilterResponse.NoMatch;
+      });
+      const data = reply?.EventData || {};
+      const region = readText(data.SimName);
+      if (!region) throw new Error('Event info reply did not include a region name');
+      const [globalX, globalY, globalZ] = readGlobalVec(data.GlobalPos);
+      return {
+        type: 'events',
+        eventId,
+        name: readText(data.Name),
+        region,
+        x: toLocal(globalX),
+        y: toLocal(globalY),
+        z: Number.isFinite(globalZ) ? globalZ : 30,
+        globalX: Number.isFinite(globalX) ? globalX : undefined,
+        globalY: Number.isFinite(globalY) ? globalY : undefined,
+        globalZ: Number.isFinite(globalZ) ? globalZ : undefined,
+      };
+    }
+
+    if (kind === 'classifieds' || kind === 'classified') {
+      const classifiedId = String(params.classifiedId || params.id || '').trim();
+      if (!UUID_RE.test(classifiedId) || classifiedId === ZERO_ID) {
+        throw new Error('A valid classifiedId is required to resolve a classified');
+      }
+      const targetUuid = new UUID(classifiedId);
+      const msg = new ClassifiedInfoRequestMessage();
+      msg.AgentData = { AgentID: agentId, SessionID: circuit.sessionID };
+      msg.Data = { ClassifiedID: targetUuid };
+      circuit.sendMessage(msg, PacketFlags.Reliable);
+      const reply = await circuit.waitForMessage(Message.ClassifiedInfoReply, timeout, (cir) => {
+        const cid = cir?.Data?.ClassifiedID;
+        if (
+          cid?.equals?.(targetUuid) ||
+          String(cid || '').toLowerCase() === classifiedId.toLowerCase()
+        ) {
+          return FilterResponse.Finish;
+        }
+        return FilterResponse.NoMatch;
+      });
+      const data = reply?.Data || {};
+      const region = readText(data.SimName);
+      if (!region) throw new Error('Classified info reply did not include a region name');
+      const [globalX, globalY, globalZ] = readGlobalVec(data.PosGlobal);
+      return {
+        type: 'classifieds',
+        classifiedId,
+        name: readText(data.Name),
+        region,
+        x: toLocal(globalX),
+        y: toLocal(globalY),
+        z: Number.isFinite(globalZ) ? globalZ : 30,
+        globalX: Number.isFinite(globalX) ? globalX : undefined,
+        globalY: Number.isFinite(globalY) ? globalY : undefined,
+        globalZ: Number.isFinite(globalZ) ? globalZ : undefined,
+      };
+    }
+
+    throw new Error(`Unsupported directory target type: ${kind || 'unknown'}`);
+  }
+
   /** Objects and decoded assets, for a client that connected after they were first announced. */
   getSceneSnapshot({ retryFailed = false } = {}) {
     if (retryFailed) this.resetAssetFailures();
@@ -5253,6 +6436,15 @@ class ViewerSession {
         /* already gone */
       }
     }
+    if (this.watchedCapsSub) {
+      try {
+        this.watchedCapsSub.unsubscribe();
+      } catch {
+        /* already gone */
+      }
+      this.watchedCapsSub = null;
+    }
+    this.watchedCaps = null;
     this.appearanceWatcher = null;
     this.assetRequests.clear();
     this.resetAssetFailures();
@@ -5438,25 +6630,27 @@ class ViewerSession {
           ? circuit.sessionID
           : new UUID(String(circuit.sessionID || '00000000-0000-0000-0000-000000000000')),
     };
+    const [locX = 0, locY = 0, locZ = 0] = sanitized.userLocation;
+    const [lookX = 0, lookY = 0, lookZ = 0] = sanitized.userLookAt;
     msg.ParcelData = {
       LocalID: sanitized.localId,
-      Flags: 0,
+      Flags: sanitized.flags,
       ParcelFlags: sanitized.parcelFlags,
-      SalePrice: Number(params.salePrice ?? params.SalePrice ?? 0) | 0,
-      AuthBuyerID: new UUID(sanitized.authBuyerId),
-      SnapshotID: new UUID(sanitized.snapshotId),
-      UserLocation: sanitized.userLocation,
-      UserLookAt: sanitized.userLookAt,
-      Category: sanitized.category,
-      Name: Buffer.from(sanitized.name, 'utf8'),
-      Desc: Buffer.from(sanitized.desc, 'utf8'),
-      MusicURL: Buffer.from(sanitized.musicUrl, 'utf8'),
-      MediaURL: Buffer.from(sanitized.mediaUrl, 'utf8'),
+      SalePrice: sanitized.salePrice,
+      Name: Buffer.from(`${sanitized.name}\0`, 'utf8'),
+      Desc: Buffer.from(`${sanitized.desc}\0`, 'utf8'),
+      MusicURL: Buffer.from(`${sanitized.musicUrl}\0`, 'utf8'),
+      MediaURL: Buffer.from(`${sanitized.mediaUrl}\0`, 'utf8'),
       MediaID: new UUID(sanitized.mediaId),
       MediaAutoScale: sanitized.mediaAutoScale,
       GroupID: new UUID(sanitized.groupId),
       PassPrice: sanitized.passPrice,
       PassHours: sanitized.passHours,
+      Category: sanitized.category,
+      AuthBuyerID: new UUID(sanitized.authBuyerId),
+      SnapshotID: new UUID(sanitized.snapshotId),
+      UserLocation: new Vector3([locX, locY, locZ]),
+      UserLookAt: new Vector3([lookX, lookY, lookZ]),
       LandingType: sanitized.landingType,
     };
 
@@ -5517,11 +6711,10 @@ class ViewerSession {
       timestamp: Date.now(),
     });
 
-    if (typeof circuit.sendMessage === 'function') {
-      circuit.sendMessage(msg, PacketFlags.Reliable);
-    } else if (typeof this.bot.sendPacket === 'function') {
-      this.bot.sendPacket('ParcelBuy', msg);
+    if (typeof circuit.sendMessage !== 'function') {
+      throw new Error('Simulator circuit is offline');
     }
+    circuit.sendMessage(msg, PacketFlags.Reliable);
 
     return {
       success: true,
@@ -5554,6 +6747,9 @@ module.exports = {
   serializeTerrainMaterials,
   PCode,
   ParcelPropertiesUpdateMessage,
+  GroupTitleUpdateMessage,
+  GrantUserRightsMessage,
+  GroupRoleUpdateMessage,
   CreateInventoryItemMessage,
   ActivateGesturesMessage,
   DeactivateGesturesMessage,

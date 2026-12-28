@@ -65,8 +65,8 @@ viewer).
 - Voice: both per-person gain conversions now match `llvoicewebrtc.cpp`: `volume * 220`
   for a change and `volume * 200` when re-sending a stored gain on join.
 - Voice: the viewer's SDP rewrite appends its `fmtp` after the original on one line; we replace the line.
-- Voice: the default ear is the avatar, not the camera, because a camera quaternion in the SL frame
-  is not available; set `EarLocation.Camera` once it is.
+- Voice: the default ear is the camera (`EarLocation.Camera`, matching `VoiceEarLocation` 0) using
+  `Camera3D.slQuaternion()`, falling back to `EarLocation.Avatar` before the first camera pose arrives.
 - Particles: the distance and pixel-size throttles and HUD particles are not implemented.
   `ANGLE_CONE_EMPTY` emits nothing special,
   as in the viewer.
@@ -101,8 +101,10 @@ viewer).
   which nothing defines. So there is no official behaviour to port, and none was invented. Particles and flexible prims do use the wind.
 - Voice reconnect: the schedule is the viewer's (`RetryBackoff`), but the triggers are browser ones
   (peer `failed`, data channel closed unasked) because a browser has no renegotiation callback.
-- Voice channel: chosen from the parcel as `voiceConnectionStateMachine` does (own channel, estate channel, or none from
-  `PF_ALLOW_VOICE_CHAT` / `PF_USE_ESTATE_VOICE_CHAN`). The region-wide "voice enabled" flag is not consulted.
+- Voice channel: `ViewerSession.voiceProvision` gates WebRTC provisioning on `SimulatorFeatures`
+  (`VoiceServerType === 'webrtc'`), matching `NeighborRegions.resolveWebrtc`. Parcel channels are chosen
+  as `voiceConnectionStateMachine` does (own channel, estate channel, or none from
+  `PF_ALLOW_VOICE_CHAT` / `PF_USE_ESTATE_VOICE_CHAN`); the separate region-wide "voice enabled" flag is not consulted.
 - Cross-region voice: on the estate channel only, as in the viewer, listen-only connections to the neighbouring regions within 100 m.
   The viewer promotes a neighbour's connection when the avatar crosses a border; here the connections are rebuilt for the new
   region (a short gap). Neighbours are found from the event queue (`EnableSimulator`, `EstablishAgentCommunication`) by wrapping
@@ -113,7 +115,8 @@ viewer).
   mic-toggle click sound is not played.
 - Grid mute list: `MuteListRequest`, the Xfer download (`llxfermanager.cpp`), `UpdateMuteListEntry`/`RemoveMuteListEntry`, and the flag rules of
   `LLMuteList`. No on-disk cache is kept, so the CRC sent is 0 and the simulator always sends the list; it sends nothing when the account has none,
-  which shows as a failed load after 15 s. Muting particles by owner is not applied (the particle data carries no owner).
+  so a 15 s timeout on an open circuit with no active Xfer resolves to an empty loaded mute list, while closed circuits, stalled Xfers, or `AbortXfer`
+  report a failed load. Muting particles by owner is not applied (the particle data carries no owner).
 - Sound-local parcels: `ParcelOverlay` and the agent parcel's bitmap and flags (`canHearSound`). Only the current region's overlay is known, so
   a sound in another region is treated as being in an ordinary parcel.
 - Gamepad: the viewer has no gamepad support, only six-axis joystick support (`LLViewerJoystick`). `moveAvatar` is ported (`joystick.ts`);
@@ -138,4 +141,4 @@ viewer).
   - `test-vectors/llsd/python_llsd_conformance_vectors.json` verifies XML, notation, and `<?llsd/binary?>` round-trips, XML entity escaping, IEEE-754 special reals, nil UUID / epoch defaults, and nested container edge cases offline against `secondlife/python-llsd` semantics.
   - `src/linkpoint/secondlife/lsl-definitions-data.ts` verifies LSL/SLua constant bitmasks (`CONTROL_*`, `AGENT_*`, `PERMISSION_*`, `CHANGED_*`, `PRIM_*`, `INVENTORY_*` / `AssetType`), event signatures, and core built-in function signatures offline against `secondlife/lsl-definitions` (`lsl_definitions.yaml`, `slua_definitions.yaml`) and `secondlife/slua` (`builtins.txt`).
 - **Live simulator and voice server validation remains separate:** Offline conformance tests do not certify end-to-end interoperability against a live Agni, Aditi, OpenSimulator, or WebRTC voice server; live-grid verification requires an authenticated session (`npm run test:live-grid`).
-- **Simulator-internal control bit translation:** While `AGENT_CONTROL_*` wire bits come from `indra/llcommon/indra_constants.h` (`src/linkpoint/agent-controls.ts`) and LSL `CONTROL_*` script constants come from `secondlife/lsl-definitions` / `slua/builtins.txt` (`src/linkpoint/secondlife/lsl-definitions-data.ts`), the closed simulator's exact internal translation path from `AgentUpdate.ControlFlags` to a script's `control()` event mask is only observable indirectly from open sources (`opensim/opensim`) rather than an official Linden simulator repository.
+- **Simulator-internal control bit translation:** While `AGENT_CONTROL_*` wire bits come from `indra/llcommon/indra_constants.h` (`src/linkpoint/agent-controls.ts`, `src/linkpoint/agent-keyboard.ts`, `core/viewer-session.cjs`) — including verified emission of `AGENT_CONTROL_YAW_POS` (`0x00000100`), `AGENT_CONTROL_YAW_NEG` (`0x00000200`), `AGENT_CONTROL_LBUTTON_DOWN` (`0x10000000`) / `UP` (`0x20000000`), and `AGENT_CONTROL_ML_LBUTTON_DOWN` (`0x40000000`) / `UP` (`0x80000000`) in `AgentUpdate.ControlFlags` — and LSL `CONTROL_*` script constants come from `secondlife/lsl-definitions` / `slua/builtins.txt` (`src/linkpoint/secondlife/lsl-definitions-data.ts`), the closed simulator's exact internal translation path from `AgentUpdate.ControlFlags` to a script's `control()` event mask is only observable indirectly from open sources (`opensim/opensim`) rather than an official Linden simulator repository.

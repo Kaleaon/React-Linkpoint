@@ -47,7 +47,9 @@ describe('XMLRPCClient', () => {
           SparkMD5.hash('aa:bb:cc:dd:ee:ff') +
           '</string></value>',
       );
-      expect(xml).toContain('<name>id0</name>\n<value><string>custom-id0</string></value>');
+      expect(xml).toContain(
+        '<name>id0</name>\n<value><string>' + SparkMD5.hash('custom-id0') + '</string></value>',
+      );
       expect(xml).toContain(
         '<name>viewer_digest</name>\n<value><string>custom-digest</string></value>',
       );
@@ -91,7 +93,9 @@ describe('XMLRPCClient', () => {
           SparkMD5.hash('00:11:22:33:44:55') +
           '</string></value>',
       );
-      expect(xml).toContain('<name>id0</name>\n<value><string>test-id0-12345</string></value>');
+      expect(xml).toContain(
+        '<name>id0</name>\n<value><string>' + SparkMD5.hash('test-id0-12345') + '</string></value>',
+      );
       expect(xml).toContain(
         '<name>viewer_digest</name>\n<value><string>test-digest-67890</string></value>',
       );

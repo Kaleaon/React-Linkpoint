@@ -87,17 +87,42 @@ describe('buildLoginParams', () => {
       actions.buildLoginParams(request({ mfaToken: '9'.repeat(100) }), lib).token,
     ).toHaveLength(32);
   });
-  it('rejects missing passwords and unusable login addresses', () => {
+  it('rejects missing passwords, http:// login URLs, embedded credentials, and unusable addresses', () => {
     expect(() => actions.buildLoginParams(request({ password: '' }), lib)).toThrow(/password/);
     expect(() => actions.buildLoginParams(request({ loginUrl: 'not a url' }), lib)).toThrow(
       /login address/,
     );
+    expect(() =>
+      actions.buildLoginParams(request({ loginUrl: 'http://login.osgrid.org/' }), lib),
+    ).toThrow(/https/i);
+    expect(() =>
+      actions.buildLoginParams(
+        request({ loginUrl: 'https://user:pass@login.agni.lindenlab.com/cgi-bin/login.cgi' }),
+        lib,
+      ),
+    ).toThrow(/credentials|https/i);
     expect(() =>
       actions.buildLoginParams(request({ loginUrl: 'file:///etc/passwd' }), lib),
     ).toThrow(/http/);
     expect(() =>
       actions.buildLoginParams(request({ loginUrl: 'javascript:alert(1)' }), lib),
     ).toThrow();
+  });
+  it('forwards 32-char MD5 mac and id0 hashes and hashes raw values before forwarding', () => {
+    const mac = '0123456789abcdef0123456789abcdef';
+    const id0 = 'fedcba9876543210fedcba9876543210';
+    const p = actions.buildLoginParams(request({ mac: mac.toUpperCase(), id0 }), lib);
+    expect(p.mac).toBe(mac);
+    expect(p.id0).toBe(id0);
+
+    const hashed = actions.buildLoginParams(
+      request({ mac: '00:11:22:33:44:55', id0: 'raw-device-uuid' }),
+      lib,
+    );
+    expect(hashed.mac).toMatch(/^[0-9a-f]{32}$/);
+    expect(hashed.id0).toMatch(/^[0-9a-f]{32}$/);
+    expect(hashed.mac).not.toBe('00:11:22:33:44:55');
+    expect(hashed.id0).not.toBe('raw-device-uuid');
   });
 });
 
@@ -164,10 +189,44 @@ describe('viewer identity patch for node-metaverse (TPV_COMPLIANCE.md section 1)
     process.cwd(),
     'node_modules/@caspertech/node-metaverse/dist/lib/LoginHandler.js',
   );
-  it.skipIf(!existsSync(loginHandler))('the installed library identifies as this viewer', () => {
-    const text = readFileSync(loginHandler, 'utf8');
-    expect(text).not.toContain("channel: 'libnmv'");
-    expect(text).toContain(`channel: ${JSON.stringify(patcher.readViewerIdentity().channel)}`);
+  it.skipIf(!existsSync(loginHandler))(
+    'the installed library identifies as this viewer and forwards client MD5 mac/id0',
+    () => {
+      const text = readFileSync(loginHandler, 'utf8');
+      expect(text).not.toContain("channel: 'libnmv'");
+      expect(text).toContain(`channel: ${JSON.stringify(patcher.readViewerIdentity().channel)}`);
+      expect(text).toContain('const resolvedId0 = clientId0 ||');
+      expect(text).toContain('id0: resolvedId0,');
+      expect(text).toContain('mac: resolvedMac,');
+    },
+  );
+  it('patches LoginHandler hardware identity idempotently and rejects unexpected shapes', () => {
+    const sample = `        const nameHash = Utils_1.Utils.SHA1String(params.firstName + params.lastName + viewerDigest);
+        const macAddress = [];
+        for (let i = 0; i < 12; i = i + 2) {
+            macAddress.push(nameHash.substring(i, i + 2));
+        }
+        let hardwareID = null;
+        const hardwareIDFile = path.resolve(__dirname, 'deviceToken.json');
+        try {
+            const hwID = await fs.promises.readFile(hardwareIDFile);
+            const data = JSON.parse(hwID.toString('utf-8'));
+            hardwareID = data.id0;
+        }
+        catch (_e) {
+        }
+        if (hardwareID === null || !validator_1.default.isUUID(String(hardwareID), 'loose')) {
+            hardwareID = UUID_1.UUID.random().toString();
+            await fs.promises.writeFile(hardwareIDFile, JSON.stringify({ id0: hardwareID }));
+        }
+                    id0: Utils_1.Utils.MD5String(String(hardwareID)),
+                    mac: macAddress.join(':'),`;
+    const out = patcher.patchLoginHardwareIdentity(sample);
+    expect(out).toContain('const resolvedId0 = clientId0 ||');
+    expect(out).toContain('id0: resolvedId0,');
+    expect(out).toContain('mac: resolvedMac,');
+    expect(patcher.patchLoginHardwareIdentity(out)).toBe(out);
+    expect(patcher.patchLoginHardwareIdentity('unexpected')).toBeNull();
   });
 });
 

@@ -355,7 +355,8 @@ export class ChatManager extends Utils.EventEmitter {
       channel === 0 &&
       (type === ChatType.WHISPER || type === ChatType.NORMAL || type === ChatType.SHOUT) &&
       this.gestureEngine &&
-      this.chatCommandsEnabled
+      this.chatCommandsEnabled &&
+      (!this.rlv?.isEnabled() || this.rlv.canPlayGestures())
     ) {
       const triggerResult = this.gestureEngine.processOutboundChat(message, { channel, type });
       if (triggerResult.triggered) {
@@ -614,6 +615,16 @@ export class ChatManager extends Utils.EventEmitter {
       msgText.includes('Script run-time error') ||
       msgText.includes('Stack-Heap Collision'),
     );
+    if (isScriptError && msgText) {
+      this.emit('script_debug', {
+        objectId: senderId ? String(senderId) : senderName,
+        objectName: senderName,
+        ownerName: String(data.ownerName || data.OwnerName || ''),
+        channel: Number.isFinite(Number(data.channel)) ? Number(data.channel) : 0x7fffffff,
+        message: msgText,
+        timestamp: Number.isFinite(Number(data.timestamp)) ? Number(data.timestamp) : Date.now(),
+      });
+    }
     const isObject = Boolean(
       data.sourceType === 2 ||
       data.sourceType === 'object' ||
@@ -664,6 +675,8 @@ export class ChatManager extends Utils.EventEmitter {
       }
     }
 
+    const offlineFlag = Number(data.offline) > 0 || data.offline === true ? 1 : 0;
+
     const messageData = {
       id: data.id || Utils.generateUUID(),
       sender: rlvName,
@@ -674,6 +687,7 @@ export class ChatManager extends Utils.EventEmitter {
       text: rlvText,
       timestamp: data.timestamp || Date.now(),
       type: isGroup ? 'group' : isIM ? 'im' : data.chatType || data.type || 'local',
+      offline: offlineFlag,
       isObject,
       isScriptError,
       sourceType: isObject ? 2 : data.sourceType || 1,
@@ -684,8 +698,8 @@ export class ChatManager extends Utils.EventEmitter {
     this.addMessage(messageData);
     this.emit('message_received', messageData);
 
-    // Auto-reply logic for incoming IMs
-    if (isIM && this.autoReplyEnabled && this.awayMessage && senderId) {
+    // Auto-reply logic for incoming live IMs (never auto-reply to stored offline IM deliveries)
+    if (isIM && !offlineFlag && this.autoReplyEnabled && this.awayMessage && senderId) {
       const myId = this.auth?.user?.id;
       // Do not reply to messages sent by our own avatar
       if (!myId || senderId !== myId) {
@@ -696,6 +710,9 @@ export class ChatManager extends Utils.EventEmitter {
 
   async triggerAutoReply(recipientId: string, recipientName: string) {
     if (!recipientId || this.autoReplyRecipients.has(recipientId)) {
+      return;
+    }
+    if (this.rlv?.isEnabled() && !this.rlv.canSendIM(recipientId)) {
       return;
     }
 

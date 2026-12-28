@@ -1,13 +1,11 @@
 import express from 'express';
-import fs from 'fs';
 import { createServer as createViteServer } from 'vite';
 import axios, { type AxiosResponse } from 'axios';
+import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import cors from 'cors';
 import http from 'http';
-import { WebSocketServer, WebSocket } from 'ws';
-import dgram from 'dgram';
 import { createViewerViteConfig } from './vite.config.mts';
 import { createRequire } from 'module';
 const requireCjs = createRequire(import.meta.url);
@@ -36,6 +34,148 @@ import {
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+interface CanonicalUdpMessageEntry {
+  name: string;
+  wire_id: number;
+  trust: 'NotTrusted' | 'Trusted';
+  encoding: 'Zerocoded' | 'Unencoded';
+  udp_blacklisted: boolean;
+  viewer_outbound_eligible: boolean;
+}
+
+export interface UdpPacketValidationResult {
+  valid: boolean;
+  wireId?: number;
+  name?: string;
+  reason?: string;
+}
+
+let cachedCanonicalUdpMessages: Map<number, CanonicalUdpMessageEntry> | null = null;
+
+function getCanonicalUdpMessages(): Map<number, CanonicalUdpMessageEntry> {
+  if (cachedCanonicalUdpMessages) return cachedCanonicalUdpMessages;
+  const candidatePaths = [
+    path.resolve(__dirname, 'test-vectors/protocol/master_message_template_vectors.json'),
+    path.resolve(process.cwd(), 'test-vectors/protocol/master_message_template_vectors.json'),
+  ];
+  const vectorsPath = candidatePaths.find((p) => fs.existsSync(p));
+  if (!vectorsPath) {
+    throw new Error('master_message_template_vectors.json not found for UDP proxy validation');
+  }
+  const doc = JSON.parse(fs.readFileSync(vectorsPath, 'utf8')) as {
+    messages: CanonicalUdpMessageEntry[];
+  };
+  const map = new Map<number, CanonicalUdpMessageEntry>();
+  for (const entry of doc.messages) {
+    map.set(entry.wire_id >>> 0, entry);
+  }
+  cachedCanonicalUdpMessages = map;
+  return map;
+}
+
+/**
+ * Validates an outbound Second Life UDP packet before forwarding via /api/udp-proxy.
+ * Enforces the 6-byte LLUDP header, valid packet flags, zero-coded prefix decoding,
+ * encoding compatibility (no Zerocoded flag on Unencoded messages), and the canonical
+ * viewer-outbound opcode allowlist from master_message_template_vectors.json.
+ */
+export function validateOutboundUdpPacket(
+  datagram: Buffer | Uint8Array,
+): UdpPacketValidationResult {
+  if (!datagram || datagram.length < 7) {
+    return { valid: false, reason: 'UDP packet shorter than minimum 7 bytes (6-byte header + ID)' };
+  }
+
+  const flags = datagram[0];
+  if ((flags & 0x0f) !== 0) {
+    return {
+      valid: false,
+      reason: `Invalid UDP header flags 0x${flags.toString(16).padStart(2, '0')}`,
+    };
+  }
+
+  const extraHeaderLen = datagram[5];
+  const bodyOffset = 6 + extraHeaderLen;
+  if (bodyOffset >= datagram.length) {
+    return {
+      valid: false,
+      reason: `UDP extra header length (${extraHeaderLen}) exceeds packet length (${datagram.length})`,
+    };
+  }
+
+  const zerocoded = (flags & 0x80) !== 0;
+  const idBytes: number[] = [];
+  if (zerocoded) {
+    let i = bodyOffset;
+    while (i < datagram.length && idBytes.length < 4) {
+      const b = datagram[i++];
+      if (b === 0x00) {
+        if (i >= datagram.length) {
+          return { valid: false, reason: 'Truncated zero-coded run in UDP packet header' };
+        }
+        const runLen = datagram[i++];
+        if (runLen === 0) {
+          return { valid: false, reason: 'Invalid zero-coded run length 0 in UDP packet' };
+        }
+        for (let k = 0; k < runLen && idBytes.length < 4; k++) {
+          idBytes.push(0);
+        }
+      } else {
+        idBytes.push(b);
+      }
+    }
+  } else {
+    for (let i = bodyOffset; i < datagram.length && idBytes.length < 4; i++) {
+      idBytes.push(datagram[i]);
+    }
+  }
+
+  if (idBytes.length === 0) {
+    return { valid: false, reason: 'Missing UDP message ID bytes' };
+  }
+
+  let wireId: number;
+  if (idBytes[0] !== 0xff) {
+    wireId = idBytes[0] >>> 0;
+  } else if (idBytes.length >= 2 && idBytes[1] !== 0xff) {
+    wireId = (0xff00 | idBytes[1]) >>> 0;
+  } else if (idBytes.length >= 4) {
+    wireId = (0xffff0000 | (idBytes[2] << 8) | idBytes[3]) >>> 0;
+  } else {
+    return { valid: false, reason: 'Truncated multi-byte UDP message ID' };
+  }
+
+  const allowlist = getCanonicalUdpMessages();
+  const entry = allowlist.get(wireId);
+  if (!entry) {
+    return {
+      valid: false,
+      wireId,
+      reason: `Untracked or non-canonical UDP opcode 0x${wireId.toString(16).toUpperCase()}`,
+    };
+  }
+
+  if (!entry.viewer_outbound_eligible || entry.trust !== 'NotTrusted' || entry.udp_blacklisted) {
+    return {
+      valid: false,
+      wireId,
+      name: entry.name,
+      reason: `Disallowed outbound UDP opcode 0x${wireId.toString(16).toUpperCase()} (${entry.name})`,
+    };
+  }
+
+  if (zerocoded && entry.encoding === 'Unencoded') {
+    return {
+      valid: false,
+      wireId,
+      name: entry.name,
+      reason: `Zerocoded flag (0x80) is forbidden on Unencoded message ${entry.name}`,
+    };
+  }
+
+  return { valid: true, wireId, name: entry.name };
+}
 
 // Filter out harmless SL packet padding and diagnostic warnings from node-metaverse
 const _origConsoleError = console.error;
@@ -106,13 +246,15 @@ export async function createApp(httpServer?: http.Server) {
           .status(400)
           .json({ error: 'USERNAME and PASSWORD secrets are not configured on server' });
       }
-      const { start } = req.body || {};
+      const { start, mac, id0 } = req.body || {};
       console.log(`[SL Session] Auto-logging in resident "${username}" to Second Life (agni)...`);
       const session = await createSLSession({
         loginUrl: 'https://login.agni.lindenlab.com/cgi-bin/login.cgi',
         username,
         password,
         start: start || 'last',
+        mac,
+        id0,
       });
       res.json(session);
     } catch (err: any) {
@@ -123,7 +265,7 @@ export async function createApp(httpServer?: http.Server) {
 
   app.post('/api/sl/connect', async (req, res) => {
     try {
-      const { loginUrl, username, password, start, mfaToken, mfaHash } = req.body || {};
+      const { loginUrl, username, password, start, mfaToken, mfaHash, mac, id0 } = req.body || {};
       if (!username || !password) {
         return res.status(400).json({ error: 'Username and password are required' });
       }
@@ -137,6 +279,8 @@ export async function createApp(httpServer?: http.Server) {
         start,
         mfaToken,
         mfaHash,
+        mac,
+        id0,
       });
       res.json(session);
     } catch (err: any) {
@@ -221,76 +365,6 @@ export async function createApp(httpServer?: http.Server) {
     const { sessionId } = req.body || {};
     if (sessionId) closeSLSession(sessionId);
     res.json({ ok: true });
-  });
-
-  // --- Local / Removable Flashdrive Cache System ---
-  const getCacheDir = (customPath?: string) => {
-    if (customPath && typeof customPath === 'string' && customPath.trim().length > 0) {
-      if (customPath.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(customPath)) {
-        return customPath;
-      }
-      return path.resolve(process.cwd(), customPath);
-    }
-    return path.resolve(process.cwd(), '.sl-cache');
-  };
-
-  app.post('/api/sl/cache/inventory', async (req, res) => {
-    try {
-      const { agentId, customPath, inventoryData } = req.body || {};
-      if (!agentId || !inventoryData) {
-        return res.status(400).json({ error: 'Missing agentId or inventoryData' });
-      }
-      const cacheDir = getCacheDir(customPath);
-      await fs.promises.mkdir(cacheDir, { recursive: true });
-      const filePath = path.join(cacheDir, `inventory_${agentId}.json`);
-      await fs.promises.writeFile(filePath, JSON.stringify(inventoryData), 'utf8');
-      res.json({ ok: true, path: filePath, foldersCount: inventoryData.foldersCount || 0 });
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
-    }
-  });
-
-  app.get('/api/sl/cache/inventory', async (req, res) => {
-    try {
-      const agentId = req.query.agentId as string;
-      const customPath = req.query.path as string;
-      if (!agentId) return res.status(400).json({ error: 'Missing agentId' });
-      const cacheDir = getCacheDir(customPath);
-      const filePath = path.join(cacheDir, `inventory_${agentId}.json`);
-      if (!fs.existsSync(filePath)) {
-        return res.status(404).json({ error: 'Cache not found' });
-      }
-      const data = await fs.promises.readFile(filePath, 'utf8');
-      res.json(JSON.parse(data));
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
-    }
-  });
-
-  app.post('/api/sl/cache/texture', async (req, res) => {
-    try {
-      const { uuid, dataUrl, customPath } = req.body || {};
-      if (!uuid || !dataUrl) return res.status(400).json({ error: 'Missing uuid or dataUrl' });
-      const texDir = path.join(getCacheDir(customPath), 'textures');
-      await fs.promises.mkdir(texDir, { recursive: true });
-      await fs.promises.writeFile(path.join(texDir, `${uuid}.txt`), dataUrl, 'utf8');
-      res.json({ ok: true });
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
-    }
-  });
-
-  app.post('/api/sl/cache/clear', async (req, res) => {
-    try {
-      const { customPath } = req.body || {};
-      const cacheDir = getCacheDir(customPath);
-      if (fs.existsSync(cacheDir)) {
-        await fs.promises.rm(cacheDir, { recursive: true, force: true });
-      }
-      res.json({ ok: true });
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
-    }
   });
 
   // LLSD assistant status. This only explains pasted LLSD; it cannot stand in for a grid.
@@ -484,6 +558,11 @@ export async function createApp(httpServer?: http.Server) {
     }
   });
 
+  // Return 404 JSON for unknown or retired API routes before SPA fallback
+  app.all('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'Not found' });
+  });
+
   // Handle payload too large or body-parser errors gracefully
   app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
     if (
@@ -531,84 +610,13 @@ async function startServer() {
   const app = await createApp(server);
   server.on('request', app);
 
-  // WebSocket to UDP bridging
-  const wss = new WebSocketServer({ noServer: true });
-  server.on('upgrade', (req, socket, head) => {
-    // Leave Vite's socket upgrades for Vite; ws's automatic path rejection
-    // would otherwise close them before its listener can complete the handshake.
+  // Reject retired /api/udp-proxy WebSocket upgrades immediately without disrupting Vite HMR.
+  server.on('upgrade', (req, socket) => {
     const pathname = new URL(req.url || '/', 'http://localhost').pathname;
-    if (pathname !== '/api/udp-proxy') return;
-    wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
-  });
-
-  wss.on('connection', (ws) => {
-    let udpSocket: dgram.Socket | null = null;
-    let targetIp: string | null = null;
-    let targetPort: number | null = null;
-
-    ws.on('message', (message) => {
-      // First message must be a JSON config containing ip and port
-      if (!udpSocket) {
-        try {
-          const config = JSON.parse(message.toString()) as { ip?: unknown; port?: unknown };
-          if (!config.ip || !config.port) {
-            throw new Error('Missing ip or port');
-          }
-          if (
-            typeof config.ip !== 'string' ||
-            typeof config.port !== 'number' ||
-            !Number.isInteger(config.port) ||
-            config.port < 1 ||
-            config.port > 65_535
-          ) {
-            throw new Error('Invalid ip or port');
-          }
-          targetIp = config.ip;
-          targetPort = config.port;
-
-          udpSocket = dgram.createSocket('udp4');
-
-          udpSocket.on('message', (msg, rinfo) => {
-            if (ws.readyState === WebSocket.OPEN) {
-              ws.send(msg);
-            }
-          });
-
-          udpSocket.on('error', (err) => {
-            console.error(`[UDP Error] ${err.message}`);
-            ws.close();
-          });
-
-          ws.send(JSON.stringify({ status: 'connected' }));
-          console.log(`[UDP Proxy] Bridged to ${targetIp}:${targetPort}`);
-        } catch (e) {
-          console.error('[UDP Proxy] Invalid initialization message:', e);
-          ws.close();
-        }
-      } else {
-        // Forward binary WebSocket messages to UDP
-        if (targetIp && targetPort) {
-          let datagram: string | Buffer;
-          if (typeof message === 'string' || Buffer.isBuffer(message)) {
-            datagram = message;
-          } else if (message instanceof ArrayBuffer) {
-            datagram = Buffer.from(new Uint8Array(message));
-          } else {
-            datagram = Buffer.concat(message);
-          }
-          udpSocket.send(datagram, targetPort, targetIp, (err) => {
-            if (err) console.error('[UDP Proxy] Send error:', err);
-          });
-        }
-      }
-    });
-
-    ws.on('close', () => {
-      if (udpSocket) {
-        udpSocket.close();
-      }
-      console.log(`[UDP Proxy] Disconnected from ${targetIp}:${targetPort}`);
-    });
+    if (pathname === '/api/udp-proxy' || process.env.NODE_ENV === 'production') {
+      socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+    }
   });
 
   server.listen(PORT, '0.0.0.0', () => {

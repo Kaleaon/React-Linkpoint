@@ -1749,11 +1749,16 @@ export class InventoryManager extends Utils.EventEmitter {
 
       const directCapUrl = this.resolveDirectCapabilityUrl('UpdateInventoryItem');
       const protoWithUdp = this.protocol as unknown as {
-        sendPacket?: (
-          name: string,
-          payload: Record<string, unknown>,
-          reliable?: boolean,
-        ) => Promise<unknown> | unknown;
+        circuit?: {
+          sendMessage?: (msg: unknown, flags?: number) => Promise<unknown> | unknown;
+          sessionID?: unknown;
+        };
+        currentRegion?: {
+          circuit?: {
+            sendMessage?: (msg: unknown, flags?: number) => Promise<unknown> | unknown;
+            sessionID?: unknown;
+          };
+        };
       };
 
       if (directCapUrl) {
@@ -1805,11 +1810,74 @@ export class InventoryManager extends Utils.EventEmitter {
         transport = bridgeRes.transport || 'udp';
         chunkCount = bridgeRes.chunkCount || 1;
         report(total, 'persisting', 'Batch confirmed. Updating inventory cache…');
-      } else if (typeof protoWithUdp?.sendPacket === 'function') {
+      } else if (
+        typeof (
+          protoWithUdp?.circuit?.sendMessage ?? protoWithUdp?.currentRegion?.circuit?.sendMessage
+        ) === 'function'
+      ) {
+        const circuit = protoWithUdp?.circuit ?? protoWithUdp?.currentRegion?.circuit;
         const chunks = chunkUpdatesForUdp(updates);
         transport = 'udp';
         chunkCount = chunks.length;
         let sentCount = 0;
+
+        const nulTerminateVar1 = (value: string): Uint8Array => {
+          const clean = String(value || '').replace(/\0/g, '');
+          const raw = new TextEncoder().encode(clean);
+          const payloadLen = Math.min(raw.length, 254);
+          const out = new Uint8Array(payloadLen + 1);
+          out.set(raw.subarray(0, payloadLen), 0);
+          out[payloadLen] = 0;
+          return out;
+        };
+
+        const computeInventoryItemCrc = (item: {
+          itemId: string;
+          parentId: string;
+          creatorId: string;
+          ownerId: string;
+          groupId: string;
+          baseMask: number;
+          ownerMask: number;
+          groupMask: number;
+          everyoneMask: number;
+          nextOwnerMask: number;
+          groupOwned: boolean;
+          assetType: number;
+          inventoryType: number;
+          flags: number;
+          saleType: number;
+          salePrice: number;
+          creationDate: number;
+        }): number => {
+          const uuidCrc = (u: string): number => {
+            const hex = (u || ZERO_UUID).replace(/-/g, '').padEnd(32, '0');
+            let acc = 0;
+            for (let i = 0; i < 32; i += 8) {
+              acc = (acc + (parseInt(hex.slice(i, i + 8), 16) >>> 0)) >>> 0;
+            }
+            return acc >>> 0;
+          };
+          let crc = 0;
+          crc = (crc + uuidCrc(item.itemId)) >>> 0;
+          crc = (crc + uuidCrc(item.parentId)) >>> 0;
+          crc = (crc + uuidCrc(item.creatorId)) >>> 0;
+          crc = (crc + uuidCrc(item.ownerId)) >>> 0;
+          crc = (crc + uuidCrc(item.groupId)) >>> 0;
+          crc = (crc + (item.baseMask >>> 0)) >>> 0;
+          crc = (crc + (item.ownerMask >>> 0)) >>> 0;
+          crc = (crc + (item.groupMask >>> 0)) >>> 0;
+          crc = (crc + (item.everyoneMask >>> 0)) >>> 0;
+          crc = (crc + (item.nextOwnerMask >>> 0)) >>> 0;
+          crc = (crc + (item.groupOwned ? 1 : 0)) >>> 0;
+          crc = (crc + (item.assetType & 0xff)) >>> 0;
+          crc = (crc + (item.inventoryType & 0xff)) >>> 0;
+          crc = (crc + (item.flags >>> 0)) >>> 0;
+          crc = (crc + (item.saleType & 0xff)) >>> 0;
+          crc = (crc + (item.salePrice >>> 0)) >>> 0;
+          crc = (crc + (item.creationDate >>> 0)) >>> 0;
+          return crc >>> 0;
+        };
 
         for (let idx = 0; idx < chunks.length; idx += 1) {
           const chunk = chunks[idx];
@@ -1818,21 +1886,32 @@ export class InventoryManager extends Utils.EventEmitter {
             'updating',
             `Sending reliable UDP batch ${idx + 1} of ${chunks.length}…`,
           );
-          await protoWithUdp.sendPacket(
-            'UpdateInventoryItem',
-            {
-              AgentData: {
-                AgentID: this.protocol?.agentId || ZERO_UUID,
-                SessionID: this.protocol?.sessionId || ZERO_UUID,
-                TransactionID: Utils.generateUUID(),
-              },
-              InventoryData: chunk.map((u, blockIdx) => ({
+          const msg = {
+            name: 'UpdateInventoryItem',
+            id: 0xffff010a >>> 0,
+            AgentData: {
+              AgentID: this.protocol?.agentId || ZERO_UUID,
+              SessionID: this.protocol?.sessionId || ZERO_UUID,
+              TransactionID: Utils.generateUUID(),
+            },
+            InventoryData: chunk.map((u, blockIdx) => {
+              const parentId = u.parentId || ZERO_UUID;
+              const creatorId = u.creatorId || ZERO_UUID;
+              const ownerId = u.ownerId || ZERO_UUID;
+              const groupId = u.groupId || ZERO_UUID;
+              const assetType = u.assetType ?? 0;
+              const inventoryType = u.inventoryType ?? 0;
+              const flags = u.flags ?? 0;
+              const saleType = u.saleType ?? 0;
+              const salePrice = u.salePrice ?? 0;
+              const creationDate = u.creationDate ?? 0;
+              return {
                 ItemID: u.itemId,
-                FolderID: u.parentId || ZERO_UUID,
+                FolderID: parentId,
                 CallbackID: blockIdx + 1,
-                CreatorID: u.creatorId || ZERO_UUID,
-                OwnerID: u.ownerId || ZERO_UUID,
-                GroupID: u.groupId || ZERO_UUID,
+                CreatorID: creatorId,
+                OwnerID: ownerId,
+                GroupID: groupId,
                 BaseMask: u.permissions.baseMask,
                 OwnerMask: u.permissions.ownerMask,
                 GroupMask: u.permissions.groupMask,
@@ -1840,18 +1919,37 @@ export class InventoryManager extends Utils.EventEmitter {
                 NextOwnerMask: u.permissions.nextOwnerMask,
                 GroupOwned: u.groupOwned,
                 TransactionID: ZERO_UUID,
-                Type: u.assetType ?? 0,
-                InvType: u.inventoryType ?? 0,
-                Flags: u.flags ?? 0,
-                SaleType: u.saleType ?? 0,
-                SalePrice: u.salePrice ?? 0,
-                Name: u.name,
-                Description: u.description,
-                CreationDate: u.creationDate ?? 0,
-              })),
-            },
-            true,
-          );
+                Type: assetType,
+                InvType: inventoryType,
+                Flags: flags,
+                SaleType: saleType,
+                SalePrice: salePrice,
+                Name: nulTerminateVar1(u.name),
+                Description: nulTerminateVar1(u.description),
+                CreationDate: creationDate,
+                CRC: computeInventoryItemCrc({
+                  itemId: u.itemId,
+                  parentId,
+                  creatorId,
+                  ownerId,
+                  groupId,
+                  baseMask: u.permissions.baseMask,
+                  ownerMask: u.permissions.ownerMask,
+                  groupMask: u.permissions.groupMask,
+                  everyoneMask: u.permissions.everyoneMask,
+                  nextOwnerMask: u.permissions.nextOwnerMask,
+                  groupOwned: Boolean(u.groupOwned),
+                  assetType,
+                  inventoryType,
+                  flags,
+                  saleType,
+                  salePrice,
+                  creationDate,
+                }),
+              };
+            }),
+          };
+          await circuit?.sendMessage?.(msg, 0x40);
           sentCount += chunk.length;
           report(sentCount, 'updating', `Confirmed UDP batch ${idx + 1} of ${chunks.length}`);
         }

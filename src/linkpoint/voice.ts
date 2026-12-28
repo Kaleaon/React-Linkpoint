@@ -40,6 +40,20 @@ const isMicrophoneError = (error: unknown) =>
     'OverconstrainedError',
   ].includes((error as { name?: string }).name || '');
 
+/** Errors that will not be resolved by re-provisioning on the retry schedule. */
+const isNonRetryableVoiceError = (error: unknown) => {
+  if (isMicrophoneError(error)) return true;
+  const message = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+  return (
+    /webrtc voice is not supported/i.test(message) ||
+    /only webrtc voice is supported/i.test(message) ||
+    /voice is not available in (this|that) region/i.test(message) ||
+    /voice is not allowed on this parcel/i.test(message) ||
+    /capability (ProvisionVoiceAccountRequest|SimulatorFeatures) not available/i.test(message) ||
+    /returned an invalid answer/i.test(message)
+  );
+};
+
 export type VoiceState = 'off' | 'connecting' | 'connected' | 'error';
 
 export interface SpeakerInfo {
@@ -158,7 +172,7 @@ export class VoiceManager extends Utils.EventEmitter {
   private lastNeighborSync = -Infinity;
   private avatar: { position?: Vec3; rotation?: Quat } = {};
   private camera: { position?: Vec3; rotation?: Quat } = {};
-  private earLocation: EarLocation = EarLocation.Avatar;
+  private earLocation: EarLocation = EarLocation.Camera;
   private spatialDirty = false;
   private lastSpatialSent = -Infinity;
   private spatialTimer: ReturnType<typeof setInterval> | null = null;
@@ -319,8 +333,8 @@ export class VoiceManager extends Utils.EventEmitter {
       await closing;
       if (cleanupGeneration !== this.generation || !this.wanted) return;
       this.setState('error', error instanceof Error ? error.message : 'Voice connection failed');
-      // A refused microphone will not be fixed by trying again; anything else follows the viewer's retry schedule.
-      if (isMicrophoneError(error)) this.wanted = false;
+      // Refused microphones, unsupported voice servers, and invalid answers will not be fixed by trying again.
+      if (isNonRetryableVoiceError(error)) this.wanted = false;
       else this.scheduleRetry();
       throw error;
     }

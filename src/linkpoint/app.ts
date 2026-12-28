@@ -13,6 +13,7 @@ import { InventoryManager } from './inventory';
 import { PreferencesManager } from './preferences';
 import { NotificationsManager } from './notifications';
 import { InteractionsManager } from './interactions';
+import { ScriptDebugManager } from './script-debug';
 import { TeleportHistoryManager } from './teleport-history';
 import { ContactsStore } from './contacts';
 import { NoticeStore } from './notices';
@@ -21,6 +22,7 @@ import { slBridge } from './sl-bridge';
 import { AudioManager } from './audio';
 import { VoiceManager } from './voice';
 import { RlvController } from './rlv';
+import { createRlvTransportPolicy } from './rlv-transport-policy';
 import { VoiceInput } from './voice-input';
 import { getStoredKeyOverrides } from './key-bindings';
 import { MuteFlag, MuteList, MuteType } from './mute-list';
@@ -65,6 +67,7 @@ export class LinkpointApp {
   public preferences: PreferencesManager;
   public notifications: NotificationsManager;
   public interactions: InteractionsManager;
+  public scriptDebug: ScriptDebugManager;
   public teleportHistory: TeleportHistoryManager;
   public contacts: ContactsStore;
   public notices: NoticeStore;
@@ -96,6 +99,7 @@ export class LinkpointApp {
   public syncEngine: GroupNoticeSyncEngine;
   /** RLV (off until the user turns it on). `rlv.handler` holds the restrictions. */
   public rlv: RlvController;
+  private rlvReplyDepth = 0;
   private voiceInput: VoiceInput | null = null;
   /** The account's mute list, kept on the grid. */
   public muteList: MuteList;
@@ -120,6 +124,7 @@ export class LinkpointApp {
     this.world.setAnimationInterceptor(this.ao.interceptAnimations);
     this.notifications = new NotificationsManager(this.protocol);
     this.interactions = new InteractionsManager(this.protocol);
+    this.scriptDebug = new ScriptDebugManager(this.chat);
     this.teleportHistory = new TeleportHistoryManager({
       protocol: this.protocol,
       world: this.world,
@@ -206,6 +211,10 @@ export class LinkpointApp {
     this.friends = new FriendsExtended(this.protocol);
     this.rlv = new RlvController(false, this.rlvEnvironment());
     this.chat.setRlv(this.rlv.handler);
+    this.economy.setRlv(this.rlv.handler);
+    this.gestures.setCanPlayGestures(
+      () => !this.rlv.isEnabled() || this.rlv.handler.canPlayGestures(),
+    );
     this.muteList = new MuteList({
       update: (entry) =>
         slBridge.connected ? slBridge.updateMuteEntry(entry) : Promise.resolve({ sent: false }),
@@ -215,6 +224,10 @@ export class LinkpointApp {
         slBridge.connected ? slBridge.requestMuteList() : Promise.resolve({ requested: false }),
     });
     this.chatExtended.attachGridMuteList(this.muteList, (id) => this.nameOfObjectOrAvatar(id));
+    this.interactions.setMuteChecker(
+      (id, name = '') =>
+        this.muteList.isMuted(id, name) || (name ? this.muteList.isMutedByName(name) : false),
+    );
     this.audio.setPolicy({
       // LLViewerParcelMgr::canHearSound; a position outside the current region is in a parcel we know nothing about
       canHearAt: (global) => {
@@ -266,14 +279,22 @@ export class LinkpointApp {
     );
   }
 
-  /** What RLV needs from the viewer. Missing pieces make the commands that use them fail rather than guess. */
+  /** What RLV needs from the viewer. All 18 environment hooks wired to live viewer state. */
   private rlvEnvironment() {
     return {
       selfId: () => String(this.protocol.agentId || ''),
       sendChat: (text: string, channel: number, type: number) => {
-        void this.protocol
-          .sendChat(text, channel, type)
-          .catch((error: unknown) => console.warn('[RLV] reply not sent:', error));
+        this.rlvReplyDepth += 1;
+        try {
+          void this.protocol
+            .sendChat(text, channel, type)
+            .catch((error: unknown) => console.warn('[RLV] reply not sent:', error));
+        } finally {
+          this.rlvReplyDepth -= 1;
+        }
+      },
+      sendInstantMessage: (recipientId: string, text: string) => {
+        void this.protocol.sendInstantMessage(recipientId, text).catch(() => {});
       },
       avatarDistanceSquared: (id: string) => {
         const me = this.world.avatarPosition;
@@ -282,6 +303,48 @@ export class LinkpointApp {
         )?.position;
         if (!me || !other) return null;
         return (me[0] - other[0]) ** 2 + (me[1] - other[1]) ** 2 + (me[2] - other[2]) ** 2;
+      },
+      agentPositionGlobal: (): readonly [number, number, number] | null => {
+        const me = this.world.avatarPosition;
+        if (!Array.isArray(me) || me.length < 3 || !me.every(Number.isFinite)) return null;
+        return [this.regionOriginMeters[0] + me[0], this.regionOriginMeters[1] + me[1], me[2]];
+      },
+      activeGroupName: () => this.groups.getActiveGroup()?.name || null,
+      sitObjectId: () => this.world.getSitObjectId(),
+      isSitting: () => this.world.isSitting(),
+      stand: () => {
+        void this.protocol.stand().catch(() => {});
+      },
+      sit: (objectId: string) => {
+        if (!this.protocol.connected && !slBridge.connected) return false;
+        void this.protocol.sit(objectId).catch(() => {});
+        return true;
+      },
+      sitOnGround: () => {
+        void this.protocol.sit().catch(() => {});
+      },
+      setFlying: (fly: boolean) => {
+        this.world.setFlying(fly);
+      },
+      isFlying: () => this.world.isFlying(),
+      teleportToGlobal: (position: readonly [number, number, number]) => {
+        const [gx, gy, gz] = position;
+        const [ox, oy] = this.regionOriginMeters;
+        const regionName = this.world.region?.name || (this.world as any).regionName;
+        if (regionName && gx >= ox && gx < ox + 256 && gy >= oy && gy < oy + 256) {
+          void this.protocol.teleportCoordinate(regionName, gx - ox, gy - oy, gz).catch(() => {});
+          return;
+        }
+        const lx = ((gx % 256) + 256) % 256;
+        const ly = ((gy % 256) + 256) % 256;
+        void slBridge
+          .call('teleport', { globalX: gx, globalY: gy, x: lx, y: ly, z: gz })
+          .catch(() => {});
+      },
+      teleportToRegion: (region: string, position: readonly [number, number, number]) => {
+        void this.protocol
+          .teleportCoordinate(region, position[0], position[1], position[2])
+          .catch(() => {});
       },
       nearbyAvatars: () =>
         this.world.nearbyUsers
@@ -295,15 +358,30 @@ export class LinkpointApp {
         regions: [this.world.region?.name].filter(Boolean) as string[],
         parcel: this.world.region?.parcel?.Name ?? this.world.region?.parcel?.name ?? null,
       }),
-      sendInstantMessage: (recipientId: string, text: string) => {
-        void this.protocol.sendInstantMessage(recipientId, text).catch(() => {});
-      },
-      activeGroupName: () => this.groups.getActiveGroup()?.name || null,
+      isOwnAttachment: (objectId: string) => this.world.isOwnAttachment(objectId),
     };
   }
 
   private wireRlv() {
     const rlv = this.rlv.handler;
+    const transportPolicy = createRlvTransportPolicy({
+      rlv: this.rlv,
+      resolveObjectInfo: (idOrLocalId) => this.world.getRlvObjectInfo(idOrLocalId),
+      getAgentPositionGlobal: () => {
+        const me = this.world.avatarPosition;
+        if (!Array.isArray(me) || me.length < 3 || !me.every(Number.isFinite)) return null;
+        return [this.regionOriginMeters[0] + me[0], this.regionOriginMeters[1] + me[1], me[2]];
+      },
+      getCurrentRegionName: () => this.world.region?.name || (this.world as any).regionName || null,
+      getRegionOriginMeters: () => this.regionOriginMeters,
+      isInternalRlvReply: () => this.rlvReplyDepth > 0,
+    });
+    const syncTransportPolicy = (enabled: boolean) => {
+      slBridge.setPolicyInterceptor(enabled ? transportPolicy : null);
+    };
+    syncTransportPolicy(rlv.isEnabled());
+    rlv.on('enabled', syncTransportPolicy);
+
     this.world.movementRestrictions = {
       canFly: () => !rlv.isEnabled() || rlv.canFly(),
       canJump: () => !rlv.isEnabled() || rlv.canJump(),
@@ -312,21 +390,35 @@ export class LinkpointApp {
     };
     this.protocol.actionGuard = (action, detail) => {
       if (!rlv.isEnabled()) return null;
+      const currentObject = rlv.getCurrentObject();
       switch (action) {
         case 'teleport':
-          return rlv.canTeleportToLocation('') ? null : RLV_STRINGS.blockedTeleport;
+          return rlv.canTeleportToLocation(currentObject) ? null : RLV_STRINGS.blockedTeleport;
         case 'acceptLure':
           return detail?.senderId
             ? rlv.canAcceptTpOffer(detail.senderId)
               ? null
               : RLV_STRINGS.blockedTeleport
-            : !rlv.hasBehaviour('tplure') && rlv.canStand()
+            : !rlv.hasBehaviour('tplure') && rlv.canStand(currentObject)
               ? null
               : RLV_STRINGS.blockedTeleport;
-        case 'sit':
-          return rlv.canGroundSit() ? null : RLV_STRINGS.blockedGeneric;
+        case 'sit': {
+          if (detail?.objectId) {
+            const info = this.world.getRlvObjectInfo(detail.objectId) ?? {
+              id: detail.objectId,
+              rootId: detail.objectId,
+              isAttachment: false,
+              isHud: false,
+              isOwnedByYou: false,
+              isVolume: true,
+              distanceSquared: 0,
+            };
+            return rlv.canSit(info) ? null : RLV_STRINGS.blockedGeneric;
+          }
+          return rlv.canGroundSit(currentObject) ? null : RLV_STRINGS.blockedGeneric;
+        }
         case 'stand':
-          return rlv.canStand() ? null : RLV_STRINGS.blockedGeneric;
+          return rlv.canStand(currentObject) ? null : RLV_STRINGS.blockedGeneric;
         default:
           return null;
       }
@@ -486,6 +578,7 @@ export class LinkpointApp {
       }, 60000);
     });
     this.protocol.on('disconnected', () => {
+      this.rlv.handler.reset();
       void this.voice.disconnect();
       if (this.balanceTimer) clearInterval(this.balanceTimer);
       this.balanceTimer = null;
@@ -528,7 +621,12 @@ export class LinkpointApp {
           console.warn('[LinkpointApp] Capabilities parseSeedCapability failed:', err);
         }
       }
-      if (caps?.EventQueueGet && !this.eventQueue.isPolling) {
+      if (
+        !slBridge.connected &&
+        typeof caps?.EventQueueGet === 'string' &&
+        caps.EventQueueGet.trim().length > 0 &&
+        !this.eventQueue.isPolling
+      ) {
         this.eventQueue.startPolling(caps.EventQueueGet).catch((err) => {
           console.warn('[LinkpointApp] EventQueue startPolling failed:', err);
         });
@@ -541,8 +639,13 @@ export class LinkpointApp {
     this.auth.on('logout', () => {
       void this.voice.disconnect();
       console.log('User logged out');
+      this.rlv.handler.reset();
       this.gestures.stopAll();
       this.eventQueue.stopPolling();
+      this.capabilities.clearCache();
+      this.capabilities.seedUrl = null;
+      this.protocol.capabilities = {};
+      this.protocol.seedCapability = null;
       this.groupNoticeSyncEngine.stop();
       this.chat.clearHistory();
       this.friends.clear();
@@ -556,6 +659,11 @@ export class LinkpointApp {
 
     // Automated WebRTC voice re-provisioning on region teleports & parcel transitions
     this.world.on('region_changed', (region: any) => {
+      this.capabilities.clearCache();
+      this.capabilities.seedUrl = null;
+      this.protocol.capabilities = {};
+      this.protocol.seedCapability = null;
+      this.protocol.emit('capabilities_ready', this.protocol.capabilities);
       if (region && Number.isFinite(Number(region.x)) && Number.isFinite(Number(region.y))) {
         const origin = CoordinateNormalizer.getRegionOriginMeters(region);
         this.voice.setRegionOrigin(origin);
@@ -570,6 +678,24 @@ export class LinkpointApp {
     // The voice channel follows the avatar's parcel: its own channel, the estate channel, or none (parcel flags).
     this.parcelSound.on('agent_parcel', () => this.updateVoiceChannel());
 
+    const forwardSelfPose = (
+      position = this.world.avatarPosition,
+      rotation = this.world.avatarRotation,
+    ) => {
+      if (!position) return;
+      this.voice.updateSpatial({
+        avatarPosition: position,
+        avatarRotation: rotation ?? [0, 0, 0, 1],
+      });
+    };
+
+    this.world.on('self_pose_changed', (pose?: any) => {
+      forwardSelfPose(
+        pose?.position ?? this.world.avatarPosition,
+        pose?.rotation ?? this.world.avatarRotation,
+      );
+    });
+
     this.world.on('nearby_changed', (users: any[]) => {
       if (Array.isArray(users)) {
         users.forEach((u) => {
@@ -578,24 +704,25 @@ export class LinkpointApp {
           }
         });
       }
-      if (this.world.avatarPosition) {
-        this.voice.updateSpatial({
-          avatarPosition: this.world.avatarPosition,
-          ...(this.world.avatarRotation ? { avatarRotation: this.world.avatarRotation } : {}),
-        });
-      }
+      forwardSelfPose();
     });
   }
 
-  /** The ear follows the camera, the viewer's default (`MediaSoundsEarLocation` 0). */
+  /** The ear follows the camera, the viewer's default (`MediaSoundsEarLocation` / `VoiceEarLocation` 0). */
   private wireSoundListener() {
     this.world.on('camera_changed', () => {
       const camera = this.world.camera3d;
-      if (camera)
+      if (camera) {
+        const position = camera.position as [number, number, number];
         this.audio.setListener({
-          position: camera.position as [number, number, number],
+          position,
           forward: camera.viewDirection(),
         });
+        this.voice.updateSpatial({
+          cameraPosition: position,
+          cameraRotation: camera.slQuaternion(),
+        });
+      }
     });
     // UI sounds the viewer plays for L$ changes, with its threshold (UISndMoneyChangeThreshold).
     let lastBalance: number | null = null;
@@ -815,40 +942,79 @@ export class LinkpointApp {
 
   async modifyGroupRole(
     groupId: string,
-    roleId: string,
-    memberId: string,
+    roleIdOrChanges:
+      string | Array<{ roleId: string; memberId: string; change?: number | 'add' | 'remove' }>,
+    memberId?: string,
     change: number | 'add' | 'remove' = 0,
   ) {
-    const targetGroupId = groupId ? groupId.trim() : '';
-    const targetRoleId = roleId ? roleId.trim() : '';
-    const targetMemberId = memberId ? memberId.trim() : '';
-
+    const targetGroupId = typeof groupId === 'string' ? groupId.trim() : '';
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!uuidRegex.test(targetGroupId)) {
       throw new Error(`Invalid group ID format: ${targetGroupId}`);
     }
-    if (!uuidRegex.test(targetRoleId)) {
-      throw new Error(`Invalid role ID format: ${targetRoleId}`);
-    }
-    if (!uuidRegex.test(targetMemberId)) {
-      throw new Error(`Invalid member ID format: ${targetMemberId}`);
+
+    const isBatched = Array.isArray(roleIdOrChanges);
+    const rawChanges = isBatched
+      ? roleIdOrChanges
+      : [{ roleId: roleIdOrChanges, memberId: memberId ?? '', change }];
+
+    if (rawChanges.length === 0) {
+      throw new Error('At least one role change required');
     }
 
-    if (slBridge.connected) {
-      await slBridge.modifyGroupRole({
-        groupId: targetGroupId,
+    const normalizedChanges = rawChanges.map((entry) => {
+      const targetRoleId = typeof entry?.roleId === 'string' ? entry.roleId.trim() : '';
+      const targetMemberId = typeof entry?.memberId === 'string' ? entry.memberId.trim() : '';
+      if (!uuidRegex.test(targetRoleId)) {
+        throw new Error(`Invalid role ID format: ${targetRoleId}`);
+      }
+      if (!uuidRegex.test(targetMemberId)) {
+        throw new Error(`Invalid member ID format: ${targetMemberId}`);
+      }
+      const entryChange = entry?.change ?? 0;
+      return {
         roleId: targetRoleId,
         memberId: targetMemberId,
-        change,
-      });
+        change: entryChange,
+      };
+    });
+
+    if (slBridge.connected) {
+      if (isBatched) {
+        await slBridge.modifyGroupRole({
+          groupId: targetGroupId,
+          changes: normalizedChanges,
+        });
+      } else {
+        const first = normalizedChanges[0];
+        await slBridge.modifyGroupRole({
+          groupId: targetGroupId,
+          roleId: first.roleId,
+          memberId: first.memberId,
+          change: first.change,
+        });
+      }
     }
-    await this.groups.modifyGroupRole(targetGroupId, targetRoleId, targetMemberId, change);
+
+    for (const entry of normalizedChanges) {
+      await this.groups.modifyGroupRole(targetGroupId, entry.roleId, entry.memberId, entry.change);
+    }
+
+    if (isBatched) {
+      return {
+        success: true,
+        groupId: targetGroupId,
+        changes: normalizedChanges,
+      };
+    }
+
+    const first = normalizedChanges[0];
     return {
       success: true,
       groupId: targetGroupId,
-      roleId: targetRoleId,
-      memberId: targetMemberId,
-      change,
+      roleId: first.roleId,
+      memberId: first.memberId,
+      change: first.change,
     };
   }
 

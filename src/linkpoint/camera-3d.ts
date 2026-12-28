@@ -5,6 +5,7 @@
 import { Utils } from './utils';
 import { multiplyMat4 } from './frustum';
 import { invertMat4, rayFromNDC } from './ray-pick';
+import { axisAngle, multiply as multiplyQuat, shortestArc, type Quat } from './sl-math';
 
 export class Camera3D extends Utils.EventEmitter {
   public position: number[] = [128, 128, 25];
@@ -75,6 +76,26 @@ export class Camera3D extends Utils.EventEmitter {
     const d = [to[0] - this.position[0], to[1] - this.position[1], to[2] - this.position[2]];
     const length = Math.hypot(d[0], d[1], d[2]);
     return length > 1e-6 ? [d[0] / length, d[1] / length, d[2] / length] : [0, 1, 0];
+  }
+
+  /**
+   * Camera orientation as a unit quaternion [x, y, z, w] in the Second Life frame
+   * (+X forward, +Y left, +Z up), matching `viewDirection()` with a level horizon
+   * (plus any explicit roll in `rotation[2]`).
+   */
+  slQuaternion(): Quat {
+    const at = this.viewDirection();
+    const horizontal = Math.hypot(at[0], at[1]);
+    if (horizontal <= 1e-6) {
+      return shortestArc([1, 0, 0], at);
+    }
+    const yaw = Math.atan2(at[1], at[0]);
+    const pitch = Math.atan2(-at[2], horizontal);
+    const roll = Number.isFinite(this.rotation[2]) ? this.rotation[2] : 0;
+    const qPitch = axisAngle(pitch, [0, 1, 0]);
+    const qYaw = axisAngle(yaw, [0, 0, 1]);
+    const q = roll !== 0 ? multiplyQuat(axisAngle(roll, [1, 0, 0]), qPitch) : qPitch;
+    return multiplyQuat(q, qYaw);
   }
 
   /**

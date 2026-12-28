@@ -66,7 +66,7 @@ describe('voice capability bodies', () => {
     });
   });
 
-  it('uses three STUN servers on agni and two elsewhere', () => {
+  it('uses three STUN servers on agni, two on other SL grids, and none for custom grid URLs', () => {
     expect(iceServersForGrid('agni')[0].urls).toEqual([
       'stun:stun1.agni.secondlife.io:3478',
       'stun:stun2.agni.secondlife.io:3478',
@@ -76,6 +76,10 @@ describe('voice capability bodies', () => {
       'stun:stun1.aditi.secondlife.io:3478',
       'stun:stun2.aditi.secondlife.io:3478',
     ]);
+    expect(iceServersForGrid('http://grid.osgrid.org:8002')).toEqual([]);
+    expect(iceServersForGrid('https://login.example.com/cgi-bin/login.cgi')).toEqual([]);
+    expect(iceServersForGrid('osgrid.org:8002')).toEqual([]);
+    expect(iceServersForGrid('')).toEqual([]);
   });
 });
 

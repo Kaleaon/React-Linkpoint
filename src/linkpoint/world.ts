@@ -3,6 +3,7 @@
  */
 
 import { Utils } from './utils';
+import { LLSD } from './llsd';
 import { Graphics3D } from './graphics-3d';
 import { Camera3D } from './camera-3d';
 import { Scene3D } from './scene-3d';
@@ -54,6 +55,7 @@ export interface ParcelBuyPassData {
   agentId?: string;
   sessionId?: string;
   localId: number;
+  sequenceNumber?: number;
 }
 
 export interface ParcelBuyData {
@@ -67,11 +69,11 @@ export interface ParcelBuyData {
   final?: boolean;
   price: number;
   area: number;
+  sequenceNumber?: number;
 }
 
 /**
- * Serializes a ParcelBuy UDP packet (Message ID: 0xFFFF00D5, Low 213).
- * Contains 4-byte message header 0xffff00d5, agent IDs, group flags, parcel IDs, and pricing metrics.
+ * Serializes a canonical ParcelBuy UDP packet (Low 213 = 0xFFFF00D5) with a 6-byte UDP header.
  */
 export function serializeParcelBuy(data: ParcelBuyData): Uint8Array {
   const agentId = data.agentId || '00000000-0000-0000-0000-000000000000';
@@ -84,11 +86,18 @@ export function serializeParcelBuy(data: ParcelBuyData): Uint8Array {
   const price = Number(data.price) || 0;
   const area = Number(data.area) || 0;
 
-  // Low-frequency message 213 (0xFFFF00D5) - ParcelBuy
-  const header = new Uint8Array([0xff, 0xff, 0x00, 0xd5]);
-  // 4 (header) + 16 (agentId) + 16 (sessionId) + 16 (groupId) + 1 (isGroupOwned) + 1 (removeContribution) + 4 (localId) + 1 (final) + 4 (price) + 4 (area) = 67 bytes
-  const buffer = new Uint8Array(67);
-  buffer.set(header, 0);
+  // 6 (UDP header) + 4 (opcode 0xFFFF00D5) + 16 (agentId) + 16 (sessionId) + 16 (groupId) +
+  // 1 (isGroupOwned) + 1 (removeContribution) + 4 (localId) + 1 (final) + 4 (price) + 4 (area) = 73 bytes
+  const buffer = new Uint8Array(73);
+  const view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+
+  // 6-byte UDP packet header: Flags (0x40 Reliable), Sequence (U32 BE), ExtraHeaderLen (0)
+  buffer[0] = 0x40;
+  view.setUint32(1, (data.sequenceNumber ?? 0) >>> 0, false);
+  buffer[5] = 0x00;
+
+  // Low-frequency message 213 (0xFFFF00D5)
+  view.setUint32(6, 0xffff00d5, false);
 
   const writeUuid = (uuidStr: string, offset: number) => {
     const hex = uuidStr.replace(/-/g, '');
@@ -97,18 +106,17 @@ export function serializeParcelBuy(data: ParcelBuyData): Uint8Array {
     }
   };
 
-  writeUuid(agentId, 4);
-  writeUuid(sessionId, 20);
-  writeUuid(groupId, 36);
+  writeUuid(agentId, 10);
+  writeUuid(sessionId, 26);
+  writeUuid(groupId, 42);
 
-  buffer[52] = isGroupOwned ? 1 : 0;
-  buffer[53] = removeContribution ? 1 : 0;
+  buffer[58] = isGroupOwned ? 1 : 0;
+  buffer[59] = removeContribution ? 1 : 0;
 
-  const view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
-  view.setInt32(54, localId, true);
-  buffer[58] = final ? 1 : 0;
-  view.setInt32(59, price, true);
-  view.setInt32(63, area, true);
+  view.setInt32(60, localId, true);
+  buffer[64] = final ? 1 : 0;
+  view.setInt32(65, price, true);
+  view.setInt32(69, area, true);
 
   return buffer;
 }
@@ -138,20 +146,28 @@ export interface ParcelPropertiesUpdateData {
   passHours?: number;
   directoryFee?: number;
   landingType?: number;
+  sequenceNumber?: number;
 }
 
 /**
- * Serializes a ParcelBuyPass UDP packet (Message ID: 0xFFFF00CE, Low 206).
+ * Serializes a canonical ParcelBuyPass UDP packet (Low 206 = 0xFFFF00CE) with a 6-byte UDP header.
  */
 export function serializeParcelBuyPass(data: ParcelBuyPassData): Uint8Array {
   const agentId = data.agentId || '00000000-0000-0000-0000-000000000000';
   const sessionId = data.sessionId || '00000000-0000-0000-0000-000000000000';
   const localId = Number(data.localId) || 0;
 
-  // Low-frequency message 206 (0xFFFF00CE) - ParcelBuyPass
-  const header = new Uint8Array([0xff, 0xff, 0x00, 0xce]);
-  const buffer = new Uint8Array(4 + 16 + 16 + 4);
-  buffer.set(header, 0);
+  // 6 (UDP header) + 4 (opcode 0xFFFF00CE) + 16 (AgentID) + 16 (SessionID) + 4 (LocalID) = 46 bytes
+  const buffer = new Uint8Array(46);
+  const view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+
+  // 6-byte UDP packet header: Flags (0x40 Reliable), Sequence (U32 BE), ExtraHeaderLen (0)
+  buffer[0] = 0x40;
+  view.setUint32(1, (data.sequenceNumber ?? 0) >>> 0, false);
+  buffer[5] = 0x00;
+
+  // Low-frequency message 206 (0xFFFF00CE)
+  view.setUint32(6, 0xffff00ce, false);
 
   const writeUuid = (uuidStr: string, offset: number) => {
     const hex = uuidStr.replace(/-/g, '');
@@ -160,35 +176,34 @@ export function serializeParcelBuyPass(data: ParcelBuyPassData): Uint8Array {
     }
   };
 
-  writeUuid(agentId, 4);
-  writeUuid(sessionId, 20);
+  writeUuid(agentId, 10);
+  writeUuid(sessionId, 26);
 
-  const view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
-  view.setInt32(36, localId, true);
+  view.setInt32(42, localId, true);
 
   return buffer;
 }
 
 /**
- * Serializes a ParcelPropertiesUpdate UDP packet (Message ID: 0xFFFF00C6, Low 198)
- * following the exact Second Life message_template.msg field order and types.
+ * Serializes a canonical ParcelPropertiesUpdate UDP packet (Low 198 = 0xFFFF00C6)
+ * with a 6-byte UDP header and NUL-terminated 1-byte length-prefixed Var1 strings.
  */
 export function serializeParcelPropertiesUpdate(data: ParcelPropertiesUpdateData): Uint8Array {
   const agentId = data.agentId || '00000000-0000-0000-0000-000000000000';
   const sessionId = data.sessionId || '00000000-0000-0000-0000-000000000000';
   const localId = Number(data.localId) || 0;
-  const flags = Number(data.flags ?? 0) >>> 0;
-  const parcelFlags = Number(data.parcelFlags ?? 0) >>> 0;
+  const updateFlags = Number(data.flags ?? 0) >>> 0;
+  const parcelFlags = Number(data.parcelFlags ?? data.flags ?? 0) >>> 0;
   const salePrice = Number(data.salePrice ?? 0) | 0;
   const authBuyerId = data.authBuyerId || '00000000-0000-0000-0000-000000000000';
   const snapshotId = data.snapshotId || '00000000-0000-0000-0000-000000000000';
   const userLoc = data.userLocation || [0, 0, 0];
   const userLook = data.userLookAt || [0, 0, 0];
   const category = Number(data.category || 0) & 0xff;
-  const nameStr = String(data.name || '');
-  const descStr = String(data.desc ?? data.description ?? '');
-  const musicUrlStr = String(data.musicUrl || '');
-  const mediaUrlStr = String(data.mediaUrl || '');
+  const nameStr = String(data.name || '').replace(/\0/g, '');
+  const descStr = String(data.desc ?? data.description ?? '').replace(/\0/g, '');
+  const musicUrlStr = String(data.musicUrl || '').replace(/\0/g, '');
+  const mediaUrlStr = String(data.mediaUrl || '').replace(/\0/g, '');
   const mediaId = data.mediaId || '00000000-0000-0000-0000-000000000000';
   const mediaAutoScale = Number(data.mediaAutoScale || 0) & 0xff;
   const groupId = data.groupId || '00000000-0000-0000-0000-000000000000';
@@ -197,25 +212,64 @@ export function serializeParcelPropertiesUpdate(data: ParcelPropertiesUpdateData
   const landingType = Number(data.landingType || 0) & 0xff;
 
   const encoder = new TextEncoder();
-  const nameBytes = encoder.encode(nameStr);
-  const descBytes = encoder.encode(descStr);
-  const musicBytes = encoder.encode(musicUrlStr);
-  const mediaBytes = encoder.encode(mediaUrlStr);
+  const encodeVar1Nul = (str: string): Uint8Array => {
+    const raw = encoder.encode(str);
+    const payloadLen = Math.min(raw.length, 254);
+    const out = new Uint8Array(payloadLen + 1);
+    out.set(raw.subarray(0, payloadLen), 0);
+    out[payloadLen] = 0;
+    return out;
+  };
 
-  // Name, Desc, MusicURL, MediaURL are all Variable 1 (U8 length prefix) in message_template.msg
-  const cappedNameLen = Math.min(nameBytes.length, 255);
-  const cappedDescLen = Math.min(descBytes.length, 255);
-  const cappedMusicLen = Math.min(musicBytes.length, 255);
-  const cappedMediaLen = Math.min(mediaBytes.length, 255);
+  const nameBytes = encodeVar1Nul(nameStr);
+  const descBytes = encodeVar1Nul(descStr);
+  const musicBytes = encodeVar1Nul(musicUrlStr);
+  const mediaBytes = encodeVar1Nul(mediaUrlStr);
 
-  // Low-frequency message 198 (0xFFFF00C6) - ParcelPropertiesUpdate
-  const header = new Uint8Array([0xff, 0xff, 0x00, 0xc6]);
-
-  // 4 (header) + 147 (fixed fields) + 4 * 1 (Var1 lengths) + variable string bytes
-  const totalLength = 4 + 147 + 4 + cappedNameLen + cappedDescLen + cappedMusicLen + cappedMediaLen;
+  // 6 (UDP header) + 4 (opcode 0xFFFF00C6) + 32 (AgentData) +
+  // 4 (LocalID) + 4 (Flags) + 4 (ParcelFlags) + 4 (SalePrice) +
+  // (1 + nameBytes) + (1 + descBytes) + (1 + musicBytes) + (1 + mediaBytes) +
+  // 16 (MediaID) + 1 (MediaAutoScale) + 16 (GroupID) + 4 (PassPrice) + 4 (PassHours) +
+  // 1 (Category) + 16 (AuthBuyerID) + 16 (SnapshotID) + 12 (UserLocation) + 12 (UserLookAt) +
+  // 1 (LandingType)
+  const totalLength =
+    6 +
+    4 +
+    32 +
+    4 +
+    4 +
+    4 +
+    4 +
+    1 +
+    nameBytes.length +
+    1 +
+    descBytes.length +
+    1 +
+    musicBytes.length +
+    1 +
+    mediaBytes.length +
+    16 +
+    1 +
+    16 +
+    4 +
+    4 +
+    1 +
+    16 +
+    16 +
+    12 +
+    12 +
+    1;
 
   const buffer = new Uint8Array(totalLength);
-  buffer.set(header, 0);
+  const view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+
+  // 6-byte UDP packet header: Flags (0x40 Reliable), Sequence (U32 BE), ExtraHeaderLen (0)
+  buffer[0] = 0x40;
+  view.setUint32(1, (data.sequenceNumber ?? 0) >>> 0, false);
+  buffer[5] = 0x00;
+
+  // Low-frequency message 198 (0xFFFF00C6)
+  view.setUint32(6, 0xffff00c6, false);
 
   const writeUuid = (uuidStr: string, offset: number) => {
     const hex = uuidStr.replace(/-/g, '');
@@ -224,40 +278,37 @@ export function serializeParcelPropertiesUpdate(data: ParcelPropertiesUpdateData
     }
   };
 
-  let offset = 4;
-  // AgentData
+  let offset = 10;
   writeUuid(agentId, offset);
   offset += 16;
   writeUuid(sessionId, offset);
   offset += 16;
 
-  const view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
-
-  // ParcelData (message_template.msg order)
+  // Canonical ParcelData field order
   view.setInt32(offset, localId, true);
   offset += 4;
-  view.setUint32(offset, flags, true);
+  view.setUint32(offset, updateFlags, true);
   offset += 4;
   view.setUint32(offset, parcelFlags, true);
   offset += 4;
   view.setInt32(offset, salePrice, true);
   offset += 4;
 
-  buffer[offset++] = cappedNameLen;
-  buffer.set(nameBytes.subarray(0, cappedNameLen), offset);
-  offset += cappedNameLen;
+  buffer[offset++] = nameBytes.length;
+  buffer.set(nameBytes, offset);
+  offset += nameBytes.length;
 
-  buffer[offset++] = cappedDescLen;
-  buffer.set(descBytes.subarray(0, cappedDescLen), offset);
-  offset += cappedDescLen;
+  buffer[offset++] = descBytes.length;
+  buffer.set(descBytes, offset);
+  offset += descBytes.length;
 
-  buffer[offset++] = cappedMusicLen;
-  buffer.set(musicBytes.subarray(0, cappedMusicLen), offset);
-  offset += cappedMusicLen;
+  buffer[offset++] = musicBytes.length;
+  buffer.set(musicBytes, offset);
+  offset += musicBytes.length;
 
-  buffer[offset++] = cappedMediaLen;
-  buffer.set(mediaBytes.subarray(0, cappedMediaLen), offset);
-  offset += cappedMediaLen;
+  buffer[offset++] = mediaBytes.length;
+  buffer.set(mediaBytes, offset);
+  offset += mediaBytes.length;
 
   writeUuid(mediaId, offset);
   offset += 16;
@@ -890,11 +941,9 @@ export class WorldViewer extends Utils.EventEmitter {
     this.protocol.on('ParcelPropertiesUpdate', handleParcelData);
     this.protocol.on('scene:object-add', (object: any) => {
       this.upsertSceneObject(object);
-      this.followAvatar(object);
     });
     this.protocol.on('scene:object-update', (object: any) => {
       this.upsertSceneObject(object);
-      this.followAvatar(object);
     });
     this.protocol.on('scene:object-remove', (object: any) => this.removeSceneObject(object));
     this.protocol.on('scene:asset-ready', (asset: any) => this.applyAsset(asset));
@@ -2004,6 +2053,10 @@ export class WorldViewer extends Utils.EventEmitter {
       object.rotation.every(Number.isFinite)
     )
       this.avatarRotation = object.rotation as [number, number, number, number];
+    this.emit('self_pose_changed', {
+      position: this.avatarPosition,
+      rotation: this.avatarRotation,
+    });
     if (!this.camera3d || this.camera3d.preset === 'free') return true;
     this.camera3d.setOrbitTarget(object.position[0], object.position[1], object.position[2] + 1.2);
     if (this.camera3d.preset === 'rear' && Array.isArray(object.rotation)) {
@@ -2011,6 +2064,7 @@ export class WorldViewer extends Utils.EventEmitter {
       const heading = Math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z));
       this.camera3d.setRotation(-0.28, -Math.PI / 2 - heading, 0);
     }
+    this.emit('camera_changed', this.getCameraState());
     return true;
   }
 
@@ -2020,10 +2074,142 @@ export class WorldViewer extends Utils.EventEmitter {
     return this.camera3d?.preset === 'first-person' ? 'first_person' : 'third_person';
   }
 
+  private flyingFallback = false;
+
   /** Sitting on an object: the avatar's object has a parent. Sitting on the ground has none, and is not detected. */
   public isSitting(): boolean {
     const me = this.protocol.agentId ? this.sceneObjects.get(this.protocol.agentId) : undefined;
     return Number(me?.parentId) > 0;
+  }
+
+  /** UUID of the object the avatar is currently sitting on, or '' when standing. */
+  public getSitObjectId(): string {
+    const me = this.protocol.agentId ? this.sceneObjects.get(this.protocol.agentId) : undefined;
+    const parentLocalId = Number(me?.parentId);
+    if (!Number.isFinite(parentLocalId) || parentLocalId <= 0) return '';
+    return this.localObjectIds.get(parentLocalId) ?? '';
+  }
+
+  /** Whether the avatar is currently flying according to the active movement controller. */
+  public isFlying(): boolean {
+    if (this.agentKeyboard?.controller) {
+      return Boolean(this.agentKeyboard.controller.flying);
+    }
+    return this.flyingFallback;
+  }
+
+  /** Toggle flying state (used by RLVa `@fly=force` and viewer controls). */
+  public setFlying(fly: boolean): void {
+    const next = Boolean(fly);
+    this.flyingFallback = next;
+    if (this.agentKeyboard) {
+      this.agentKeyboard.setFlying(next);
+      return;
+    }
+    if (this.protocol.connected) {
+      void this.protocol.setMovement({ up: next ? 1 : 0 }).catch(() => {});
+    }
+  }
+
+  /** Whether the given object UUID is an attachment or HUD worn by the logged-in avatar. */
+  public isOwnAttachment(objectId: string): boolean {
+    const selfId = String(this.protocol.agentId || '').toLowerCase();
+    if (!objectId || !selfId) return false;
+    const object = this.sceneObjects.get(objectId);
+    if (!object || object.avatar) return false;
+    let current = object;
+    let attachment = false;
+    const visited = new Set<string>();
+    while (current && !visited.has(current.id)) {
+      visited.add(current.id);
+      if (current.avatar) {
+        return attachment && String(current.id || '').toLowerCase() === selfId;
+      }
+      attachment ||= Boolean(current.attachment || Number(current.attachmentPoint) > 0);
+      const parentId = this.localObjectIds.get(Number(current.parentId));
+      current = parentId ? this.sceneObjects.get(parentId) : null;
+    }
+    return attachment && String(object.ownerId || '').toLowerCase() === selfId;
+  }
+
+  /** Build RLVa object inspection metadata for touch, interact, edit, sit, and hover-text checks. */
+  public getRlvObjectInfo(idOrLocalId: string | number): {
+    id: string;
+    rootId: string;
+    isAttachment: boolean;
+    isHud: boolean;
+    isOwnedByYou: boolean;
+    isVolume: boolean;
+    wearerId?: string;
+    distanceSquared: number;
+  } | null {
+    let object: any = null;
+    if (typeof idOrLocalId === 'number') {
+      const uuid = this.localObjectIds.get(idOrLocalId);
+      object = uuid ? this.sceneObjects.get(uuid) : null;
+    } else if (typeof idOrLocalId === 'string') {
+      object = this.sceneObjects.get(idOrLocalId) ?? null;
+      if (!object && /^\d+$/.test(idOrLocalId)) {
+        const uuid = this.localObjectIds.get(Number(idOrLocalId));
+        object = uuid ? this.sceneObjects.get(uuid) : null;
+      }
+    }
+    if (!object) return null;
+
+    let current = object;
+    let root = object;
+    let isAttachment = Boolean(object.attachment || Number(object.attachmentPoint) > 0);
+    let wearerId: string | undefined;
+    const visited = new Set<string>();
+
+    while (current && !visited.has(current.id)) {
+      visited.add(current.id);
+      if (current.avatar) {
+        wearerId = String(current.id);
+        break;
+      }
+      root = current;
+      isAttachment ||= Boolean(current.attachment || Number(current.attachmentPoint) > 0);
+      const parentId = this.localObjectIds.get(Number(current.parentId));
+      current = parentId ? this.sceneObjects.get(parentId) : null;
+    }
+
+    const isHud = Boolean(this.hudRootOf(object));
+    if (isHud) isAttachment = true;
+    const selfId = String(this.protocol.agentId || '').toLowerCase();
+    const isOwnedByYou = Boolean(
+      selfId &&
+      ((wearerId && wearerId.toLowerCase() === selfId) ||
+        String(object.ownerId || root?.ownerId || '').toLowerCase() === selfId),
+    );
+
+    let distanceSquared = 0;
+    const me = this.avatarPosition;
+    const targetPos = this.worldTransform(object).position;
+    if (
+      Array.isArray(me) &&
+      me.length >= 3 &&
+      Array.isArray(targetPos) &&
+      targetPos.length >= 3 &&
+      me.every(Number.isFinite) &&
+      targetPos.every(Number.isFinite)
+    ) {
+      const dx = me[0] - targetPos[0];
+      const dy = me[1] - targetPos[1];
+      const dz = me[2] - targetPos[2];
+      distanceSquared = dx * dx + dy * dy + dz * dz;
+    }
+
+    return {
+      id: String(object.id),
+      rootId: String(root?.id || object.id),
+      isAttachment,
+      isHud,
+      isOwnedByYou,
+      isVolume: !object.avatar,
+      ...(wearerId ? { wearerId } : {}),
+      distanceSquared,
+    };
   }
 
   /** Alt+click: zoom the orbit camera onto the avatar or object under the pointer. */
@@ -2552,6 +2738,7 @@ export class WorldViewer extends Utils.EventEmitter {
     // A root prim moving changes every child prim's world transform even when
     // the simulator quite correctly sends no update for those children.
     if (merged.localId) this.reapplyChildren(merged.localId);
+    this.followAvatar(merged);
     this.syncHuds();
     if (emitChanged) {
       this.emit('objects_changed', this.objects);
@@ -3357,6 +3544,7 @@ export class WorldViewer extends Utils.EventEmitter {
     const agents = data?.AgentData_Fields || data?.agents || [];
     const you = Number(data?.Index_Field?.You ?? data?.youIndex ?? -1);
     const next: any[] = [];
+    let selfPoseUpdated = false;
     for (let index = 0; index < locations.length; index++) {
       const location = locations[index];
       const rawPos = [
@@ -3370,6 +3558,7 @@ export class WorldViewer extends Utils.EventEmitter {
       );
       if (index === you) {
         this.avatarPosition = position;
+        selfPoseUpdated = true;
         continue;
       }
       const agent = agents[index] || {};
@@ -3383,6 +3572,12 @@ export class WorldViewer extends Utils.EventEmitter {
           )
         : null;
       next.push({ id: String(id), position, distance });
+    }
+    if (selfPoseUpdated) {
+      this.emit('self_pose_changed', {
+        position: this.avatarPosition,
+        rotation: this.avatarRotation,
+      });
     }
     this.nearbyUsers = next;
     this.emit(
@@ -3491,6 +3686,11 @@ export class WorldViewer extends Utils.EventEmitter {
               false,
             );
             objectsChanged = true;
+          } else {
+            this.emit('self_pose_changed', {
+              position: this.avatarPosition,
+              rotation: this.avatarRotation,
+            });
           }
           // Recalculate distance and bearing for all nearby users
           this.nearbyUsers = this.nearbyUsers.map((u) => {
@@ -3680,8 +3880,10 @@ export class WorldViewer extends Utils.EventEmitter {
 
     const packetBytes = serializeParcelBuyPass(payload);
 
-    if (typeof this.protocol?.sendPacket === 'function') {
-      await this.protocol.sendPacket('ParcelBuyPass', payload, packetBytes);
+    if (typeof this.protocol?.circuit?.sendMessage === 'function') {
+      await this.protocol.circuit.sendMessage(packetBytes, 0x40);
+    } else if (typeof this.protocol?.sendMessage === 'function') {
+      await this.protocol.sendMessage('ParcelBuyPass', payload, packetBytes);
     } else if (typeof slBridge?.call === 'function' && slBridge.connected) {
       await slBridge.call('buyParcelPass', { localId: targetLocalId });
     }
@@ -3755,30 +3957,53 @@ export class WorldViewer extends Utils.EventEmitter {
 
     let transport: 'capability' | 'udp' = 'udp';
 
-    if (typeof this.protocol?.sendPacket === 'function') {
+    if (
+      typeof this.protocol?.circuit?.sendMessage === 'function' ||
+      typeof this.protocol?.sendMessage === 'function' ||
+      typeof this.protocol?.getCapability === 'function' ||
+      this.protocol?.capabilities ||
+      this.region?.capabilities
+    ) {
       let capDispatched = false;
       const capCandidates = ['ParcelPropertiesUpdate', 'UpdateParcelProperties'];
-      let capUrl: string | undefined;
+      let capEntry: string | boolean | undefined;
 
       for (const name of capCandidates) {
-        if (typeof this.protocol.getCapability === 'function') {
+        if (typeof this.protocol?.getCapability === 'function') {
           try {
-            capUrl = await Promise.race([
+            capEntry = await Promise.race([
               Promise.resolve(this.protocol.getCapability(name)),
               new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 1000)),
             ]);
           } catch {
-            capUrl = undefined;
+            capEntry = undefined;
           }
-        } else if (this.protocol.capabilities?.[name]) {
-          capUrl = this.protocol.capabilities[name];
+        } else if (this.protocol?.capabilities?.[name]) {
+          capEntry = this.protocol.capabilities[name];
         } else if (this.region?.capabilities?.[name]) {
-          capUrl = this.region.capabilities[name];
+          capEntry = this.region.capabilities[name];
         }
-        if (capUrl) break;
+        if (capEntry) break;
       }
 
-      if (capUrl) {
+      if (
+        capEntry === true &&
+        slBridge.connected &&
+        typeof slBridge?.updateParcelProperties === 'function'
+      ) {
+        try {
+          const res = await slBridge.updateParcelProperties(mergedData);
+          if (res?.transport) {
+            transport = res.transport;
+          } else {
+            transport = 'capability';
+          }
+          capDispatched = true;
+        } catch {
+          capDispatched = false;
+        }
+      } else if (typeof capEntry === 'string' && capEntry.trim().length > 0) {
+        const capUrl = capEntry;
         try {
           const llsdMap = {
             local_id: mergedData.localId,
@@ -3806,7 +4031,7 @@ export class WorldViewer extends Utils.EventEmitter {
             category: mergedData.category,
             Category: mergedData.category,
           };
-          if (typeof this.protocol.postCapability === 'function') {
+          if (typeof this.protocol?.postCapability === 'function') {
             await Promise.race([
               this.protocol.postCapability(capUrl, llsdMap),
               new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 1000)),
@@ -3821,7 +4046,7 @@ export class WorldViewer extends Utils.EventEmitter {
                   'Content-Type': 'application/llsd+xml',
                   Accept: 'application/llsd+xml, application/json',
                 },
-                body: JSON.stringify(llsdMap),
+                body: LLSD.buildXML(llsdMap),
               }),
               new Promise<Response>((_, reject) =>
                 setTimeout(() => reject(new Error('timeout')), 1000),
@@ -3838,8 +4063,18 @@ export class WorldViewer extends Utils.EventEmitter {
       }
 
       if (!capDispatched) {
-        await this.protocol.sendPacket('ParcelPropertiesUpdate', mergedData, packetBytes);
-        transport = 'udp';
+        if (typeof this.protocol?.circuit?.sendMessage === 'function') {
+          await this.protocol.circuit.sendMessage(packetBytes, 0x40);
+          transport = 'udp';
+        } else if (typeof this.protocol?.sendMessage === 'function') {
+          await this.protocol.sendMessage('ParcelPropertiesUpdate', mergedData, packetBytes);
+          transport = 'udp';
+        } else if (typeof slBridge?.call === 'function' && slBridge.connected) {
+          const res = await slBridge.updateParcelProperties(mergedData);
+          if (res?.transport) {
+            transport = res.transport;
+          }
+        }
       }
     } else if (typeof slBridge?.call === 'function' && slBridge.connected) {
       const res = await slBridge.updateParcelProperties(mergedData);
@@ -4045,8 +4280,10 @@ export class WorldViewer extends Utils.EventEmitter {
 
     try {
       // Transmit to active protocol circuit
-      if (typeof this.protocol?.sendPacket === 'function') {
-        await this.protocol.sendPacket('ParcelBuy', buyPayload, packetBytes);
+      if (typeof this.protocol?.circuit?.sendMessage === 'function') {
+        await this.protocol.circuit.sendMessage(packetBytes, 0x40);
+      } else if (typeof this.protocol?.sendMessage === 'function') {
+        await this.protocol.sendMessage('ParcelBuy', buyPayload, packetBytes);
       }
       if (typeof slBridge?.call === 'function' && slBridge.connected) {
         await slBridge.call('buyParcel', {

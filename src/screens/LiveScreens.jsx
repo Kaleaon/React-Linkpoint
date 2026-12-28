@@ -794,6 +794,9 @@ export function GroupsScreen() {
     void refresh();
   }, []);
 
+  const [resolvedMemberNames, setResolvedMemberNames] = useState({});
+  const attemptedMemberIdsRef = useRef(new Set());
+
   useEffect(() => {
     const update = () => refreshNotices((value) => value + 1);
     app.notices.on('notices_changed', update);
@@ -805,6 +808,49 @@ export function GroupsScreen() {
       app.groupNoticeSyncEngine?.off('group_sync_complete', update);
     };
   }, []);
+
+  useEffect(() => {
+    if (!selectedId || section !== 'MEMBERS') return undefined;
+    const currentMembers = Array.from(app.groups.getGroupMembers(selectedId).values());
+    const missingIds = currentMembers
+      .filter((m) => m?.id && !m.name && !attemptedMemberIdsRef.current.has(String(m.id)))
+      .map((m) => String(m.id));
+    if (missingIds.length === 0) return undefined;
+    for (const id of missingIds) attemptedMemberIdsRef.current.add(id);
+
+    let cancelled = false;
+    const resolvePromise =
+      typeof app.inventory?.resolveAvatarNames === 'function'
+        ? app.inventory.resolveAvatarNames(missingIds)
+        : typeof slBridge?.resolveAvatarNames === 'function'
+          ? slBridge.resolveAvatarNames(missingIds).then((res) => res?.names || {})
+          : null;
+
+    if (resolvePromise) {
+      Promise.resolve(resolvePromise)
+        .then((resolved) => {
+          if (cancelled || !resolved || typeof resolved !== 'object') return;
+          const entries = Object.entries(resolved).filter(
+            ([, name]) => typeof name === 'string' && name.trim().length > 0,
+          );
+          if (entries.length === 0) return;
+          setResolvedMemberNames((prev) => {
+            const next = { ...prev };
+            for (const [id, name] of entries) {
+              next[id] = name;
+              next[id.toLowerCase()] = name;
+            }
+            return next;
+          });
+        })
+        .catch(() => {
+          // Leave unresolvable names absent so member rows render "—"
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedId, section, detailStatus, detailRefresh, groups]);
 
   useEffect(() => {
     if (selectedId && section === 'NOTICES') {
@@ -848,7 +894,15 @@ export function GroupsScreen() {
     );
   }, [groups, query]);
   const selected = groups.find((group) => group.id === selectedId) || null;
-  const members = selected ? Array.from(app.groups.getGroupMembers(selected.id).values()) : [];
+  const members = selected
+    ? Array.from(app.groups.getGroupMembers(selected.id).values()).map((member) => {
+        if (member.name) return member;
+        const resolved =
+          resolvedMemberNames[member.id] ||
+          resolvedMemberNames[String(member.id || '').toLowerCase()];
+        return resolved ? { ...member, name: resolved } : member;
+      })
+    : [];
   const roles = selected ? Array.from(app.groups.getGroupRoles(selected.id).values()) : [];
 
   const ZERO_GROUP_UUID = '00000000-0000-0000-0000-000000000000';
@@ -2102,7 +2156,9 @@ function GroupDetailList({
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <strong style={{ fontSize: 13 }}>
-                    {item.name || item.subject || item.title || item.id || 'Group record'}
+                    {isMembers
+                      ? item.name || '—'
+                      : item.name || item.subject || item.title || item.id || 'Group record'}
                   </strong>
                   {item.isOwner ? (
                     <span
@@ -2144,7 +2200,9 @@ function GroupDetailList({
                     {item.timestamp ? ` · ${new Date(item.timestamp).toLocaleString()}` : ''}
                   </small>
                 ) : null}
-                {item.description || item.message || (item.title && item.name) ? (
+                {item.description ||
+                item.message ||
+                (isMembers ? item.title : item.title && item.name) ? (
                   <small
                     style={{
                       display: 'block',
@@ -2302,10 +2360,47 @@ export function NoticeAttachmentBanner({ notice, V: propV = undefined, t: propT 
 
   const handleTeleport = async () => {
     if (!app.protocol) return;
+    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const ZERO_UUID = '00000000-0000-0000-0000-000000000000';
+    const isValidAssetId = (id) =>
+      typeof id === 'string' && UUID_RE.test(id.trim()) && id.trim() !== ZERO_UUID;
+    const label = (attName || notice.subject || 'Landmark').trim();
+    const itemId = attachment?.attachmentItemId || notice.attachmentItemId;
+    let assetId =
+      attachment?.assetId ||
+      notice.assetId ||
+      attachment?.attachmentAssetId ||
+      notice.attachmentAssetId ||
+      (itemId ? app.inventory?.getItem?.(itemId)?.assetId : null) ||
+      null;
+
     try {
-      const destination = attName || notice.subject;
-      await app.protocol.teleportTo(destination);
-      Utils.showToast(`Teleporting to ${destination}...`, 'info');
+      if (!isSaved || !isValidAssetId(assetId)) {
+        if (typeof app.protocol.acceptGroupNoticeAttachment === 'function') {
+          const accepted = await app.protocol.acceptGroupNoticeAttachment({
+            id: notice.id,
+            noticeId: notice.id,
+            groupId: notice.groupId,
+            attachmentItemId: itemId,
+            attachmentOwnerId: attachment?.attachmentOwnerId || notice.attachmentOwnerId,
+          });
+          app.notices.markAttachmentSaved(notice.id);
+          const acceptedAssetId =
+            accepted?.assetId ||
+            (accepted?.attachmentItemId
+              ? app.inventory?.getItem?.(accepted.attachmentItemId)?.assetId
+              : null) ||
+            (itemId ? app.inventory?.getItem?.(itemId)?.assetId : null);
+          if (isValidAssetId(acceptedAssetId)) {
+            assetId = acceptedAssetId.trim();
+          }
+        }
+      }
+      if (!isValidAssetId(assetId)) {
+        throw new Error('Landmark asset ID is unavailable for this notice attachment');
+      }
+      await app.protocol.teleportLandmark(assetId, label);
+      Utils.showToast(`Teleporting to ${label}...`, 'info');
     } catch (err) {
       if (!app.interactions.teleportSession) {
         const msg = err instanceof Error ? err.message : String(err || 'Teleport failed');
