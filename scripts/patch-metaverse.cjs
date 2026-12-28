@@ -161,6 +161,24 @@ function patchCapsSeedRetry(content) {
   return content.replace(original, replacement);
 }
 
+/**
+ * node-metaverse's Comms.js omits `im.MessageBlock.Offline` and `im.MessageBlock.Dialog`
+ * when creating InstantMessageEvent instances. Preserve both so offline IM deliveries
+ * can be distinguished from live IMs (suppressing Away auto-replies) and dialog codes
+ * remain available to ViewerSession.
+ */
+function patchCommsInstantMessage(content) {
+  if (content.includes('imEvent.offline = im.MessageBlock.Offline;')) {
+    return content;
+  }
+  const target = 'imEvent.flags = InstantMessageEventFlags_1.InstantMessageEventFlags.';
+  if (!content.includes(target)) return null;
+  return content.replace(
+    /(imEvent\.flags = InstantMessageEventFlags_1\.InstantMessageEventFlags\.[a-zA-Z0-9_]+;)/g,
+    '$1\n                                    imEvent.offline = im.MessageBlock.Offline;\n                                    imEvent.dialog = im.MessageBlock.Dialog;',
+  );
+}
+
 function applyPatches(options = {}) {
   // When running from an asar archive, packages were already patched at build time.
   if (__dirname.includes('.asar')) return;
@@ -435,68 +453,6 @@ function applyPatches(options = {}) {
     }
   }
 
-  // 8. Clean up any legacy AgentTyping patch that previously collided with
-  // SetSimStatusInDatabase (Low 22 = 0xFFFF0016 = 4294901782). Standard Second Life
-  // local typing uses ChatFromViewer (Type 4 = StartTyping, Type 5 = StopTyping)
-  // and AgentAnimation (ANIM_AGENT_TYPE).
-  const messageEnumPath = path.join(
-    __dirname,
-    '../node_modules/@caspertech/node-metaverse/dist/lib/enums/Message.js',
-  );
-  if (fs.existsSync(messageEnumPath)) {
-    let enumCode = fs.readFileSync(messageEnumPath, 'utf8');
-    const legacyLine = '\n    Message[Message["AgentTyping"] = 4294901782] = "AgentTyping";';
-    if (enumCode.includes(legacyLine)) {
-      enumCode = enumCode.replace(legacyLine, '');
-      fs.writeFileSync(messageEnumPath, enumCode, 'utf8');
-    }
-  }
-
-  const messageEnumDtsPath = path.join(
-    __dirname,
-    '../node_modules/@caspertech/node-metaverse/dist/lib/enums/Message.d.ts',
-  );
-  if (fs.existsSync(messageEnumDtsPath)) {
-    let enumDtsCode = fs.readFileSync(messageEnumDtsPath, 'utf8');
-    const legacyDtsLine = '\n    AgentTyping = 4294901782,';
-    if (enumDtsCode.includes(legacyDtsLine)) {
-      enumDtsCode = enumDtsCode.replace(legacyDtsLine, '');
-      fs.writeFileSync(messageEnumDtsPath, enumDtsCode, 'utf8');
-    }
-  }
-
-  const messageClassesPath = path.join(
-    __dirname,
-    '../node_modules/@caspertech/node-metaverse/dist/lib/classes/MessageClasses.js',
-  );
-  if (fs.existsSync(messageClassesPath)) {
-    let mcCode = fs.readFileSync(messageClassesPath, 'utf8');
-    let mcModified = false;
-    if (mcCode.includes('\n__exportStar(require("./messages/AgentTyping"), exports);')) {
-      mcCode = mcCode.replace('\n__exportStar(require("./messages/AgentTyping"), exports);', '');
-      mcModified = true;
-    }
-    if (mcCode.includes('messages[4294901782] = "AgentTypingMessage";\n')) {
-      mcCode = mcCode.replace('messages[4294901782] = "AgentTypingMessage";\n', '');
-      mcModified = true;
-    }
-    if (mcModified) {
-      fs.writeFileSync(messageClassesPath, mcCode, 'utf8');
-    }
-  }
-
-  const messageClassesDtsPath = path.join(
-    __dirname,
-    '../node_modules/@caspertech/node-metaverse/dist/lib/classes/MessageClasses.d.ts',
-  );
-  if (fs.existsSync(messageClassesDtsPath)) {
-    let mcDtsCode = fs.readFileSync(messageClassesDtsPath, 'utf8');
-    if (mcDtsCode.includes('\nexport * from "./messages/AgentTyping";\n')) {
-      mcDtsCode = mcDtsCode.replace('\nexport * from "./messages/AgentTyping";\n', '');
-      fs.writeFileSync(messageClassesDtsPath, mcDtsCode, 'utf8');
-    }
-  }
-
   // 8. TextureEntry.js: use BigInt face bitfields so BoM avatar texture slots 32..43+ do not overflow 32-bit shifts
   const tePath = path.join(
     __dirname,
@@ -626,6 +582,24 @@ function applyPatches(options = {}) {
       );
     }
   }
+
+  // 10. Comms.js: preserve ImprovedInstantMessage Offline and Dialog fields on InstantMessageEvent
+  const commsPath = path.join(
+    __dirname,
+    '../node_modules/@caspertech/node-metaverse/dist/lib/classes/Comms.js',
+  );
+  if (fs.existsSync(commsPath)) {
+    const commsContent = fs.readFileSync(commsPath, 'utf8');
+    const patchedComms = patchCommsInstantMessage(commsContent);
+    if (patchedComms === null) {
+      const msg = '[patch-metaverse] Could not patch Comms.js for offline/dialog IM fields.';
+      if (strict) throw new Error(msg);
+      console.warn(msg);
+    } else if (patchedComms !== commsContent) {
+      fs.writeFileSync(commsPath, patchedComms, 'utf8');
+      console.log('[patch-metaverse] Patched Comms.js successfully for offline/dialog IM fields.');
+    }
+  }
 }
 
 module.exports = {
@@ -633,6 +607,7 @@ module.exports = {
   patchLoginIdentity,
   patchLoginHardwareIdentity,
   patchCapsSeedRetry,
+  patchCommsInstantMessage,
   applyPatches,
 };
 

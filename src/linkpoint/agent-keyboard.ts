@@ -23,6 +23,8 @@ export interface AgentKeyboardOptions {
   now?: () => number;
   /** Poll interval while a movement key is held, in ms (nudge→walk transitions need a tick). */
   tickMs?: number;
+  /** When true, bind mousedown/mouseup on target for LBUTTON_DOWN / ML_LBUTTON_DOWN flags. */
+  bindMouse?: boolean;
 }
 
 /**
@@ -41,6 +43,10 @@ export class AgentKeyboard {
     this.target.addEventListener('keydown', this.onKeyDown as EventListener);
     this.target.addEventListener('keyup', this.onKeyUp as EventListener);
     this.target.addEventListener('blur', this.release);
+    if (options.bindMouse) {
+      this.target.addEventListener('mousedown', this.onMouseDown as EventListener);
+      this.target.addEventListener('mouseup', this.onMouseUp as EventListener);
+    }
   }
 
   private mode(): KeyMode {
@@ -82,6 +88,25 @@ export class AgentKeyboard {
     this.flush();
   };
 
+  private onMouseDown = (event: MouseEvent) => {
+    if (event.button !== 0) return;
+    if (this.options.enabled && !this.options.enabled()) return;
+    if (isTypingTarget(event.target)) return;
+    this.setMouseButton(true);
+  };
+
+  private onMouseUp = (event: MouseEvent) => {
+    if (event.button !== 0) return;
+    this.setMouseButton(false);
+  };
+
+  /** Set primary mouse button state for LBUTTON_DOWN/UP or ML_LBUTTON_DOWN/UP. */
+  setMouseButton(down: boolean): void {
+    this.controller.setMouselook(this.mode() === 'first_person' || this.controller.mouselook);
+    this.controller.setLeftButton(down);
+    this.flush();
+  }
+
   /** Analog movement from a gamepad, layered over the keys; null stops it. */
   setAnalog(analog: Parameters<AgentController['setAnalog']>[0]): void {
     this.controller.setAnalog(analog);
@@ -120,6 +145,10 @@ export class AgentKeyboard {
     this.target.removeEventListener('keydown', this.onKeyDown as EventListener);
     this.target.removeEventListener('keyup', this.onKeyUp as EventListener);
     this.target.removeEventListener('blur', this.release);
+    if (this.options.bindMouse) {
+      this.target.removeEventListener('mousedown', this.onMouseDown as EventListener);
+      this.target.removeEventListener('mouseup', this.onMouseUp as EventListener);
+    }
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     this.controller.releaseAll();

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useApp } from '../context/AppContext.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
+import { useRlvState, RLV_STRINGS } from '../hooks/useRlvState.ts';
 import { app } from '../linkpoint/app';
 import Icon from './Icon.jsx';
 import CrystalLoader from './CrystalLoader.jsx';
@@ -36,6 +37,7 @@ export default function NotecardFloater({
 }) {
   const { state, actions } = useApp();
   const { V, t } = useTheme();
+  const rlv = useRlvState();
 
   const kind = deskKind(t);
   const G = deskGeometry(kind);
@@ -300,7 +302,26 @@ export default function NotecardFloater({
           position: 'relative',
         }}
       >
-        {!currentItem ? (
+        {!rlv.canViewNotecard ? (
+          <div
+            data-testid="notecard-rlv-restricted"
+            style={{
+              flex: 1,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '10px',
+              padding: '20px',
+              color: V.ink2,
+              textAlign: 'center',
+            }}
+          >
+            <Icon name="lock" size={28} style={{ color: V.pri }} />
+            <strong style={{ color: V.ink, fontSize: '13px' }}>Notecard Restricted</strong>
+            <p style={{ margin: 0, fontSize: '12px' }}>{RLV_STRINGS.blockedGeneric}</p>
+          </div>
+        ) : !currentItem ? (
           <div
             className="notecard-empty honest-empty"
             style={{

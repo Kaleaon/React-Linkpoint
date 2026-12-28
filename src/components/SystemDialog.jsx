@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useApp } from '../context/AppContext.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
-import { DIALOGS } from '../theme/dialogs.js';
+import { DIALOGS, buildLiveSystemDialog } from '../theme/dialogs.js';
 import { app } from '../linkpoint/app';
 import Icon from './Icon.jsx';
 import TeleportCrystalHero from './TeleportCrystalHero.jsx';
@@ -142,7 +142,12 @@ export default function SystemDialog() {
     }
   }, [teleport]);
 
-  const dlg = state.dialog && DIALOGS[state.dialog];
+  const dlg =
+    typeof state.dialog === 'string'
+      ? DIALOGS[state.dialog]
+      : state.dialog && typeof state.dialog === 'object'
+        ? buildLiveSystemDialog(state.dialog)
+        : null;
 
   useEffect(() => {
     const node = teleportRef.current;

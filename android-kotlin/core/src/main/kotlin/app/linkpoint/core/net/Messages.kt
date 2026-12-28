@@ -117,6 +117,9 @@ object Messages {
             true,
         )
 
+    fun retrieveInstantMessages(agentId: UUID, sessionId: UUID) =
+        Outgoing(Msg.RetrieveInstantMessages, agentData(agentId, sessionId).toByteArray(), true)
+
     /** The id of a one-to-one IM session: the two agent ids combined with XOR. */
     fun imSessionId(a: UUID, b: UUID) = UUID(a.mostSignificantBits xor b.mostSignificantBits, a.leastSignificantBits xor b.leastSignificantBits)
 

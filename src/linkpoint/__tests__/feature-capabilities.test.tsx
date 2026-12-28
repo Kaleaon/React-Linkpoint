@@ -59,7 +59,6 @@ describe('Settings Capability-Based Visibility Filtering', () => {
     'typing',
     'push',
     'show-online',
-    'rlv',
     'cache-exit',
   ];
 
@@ -73,13 +72,23 @@ describe('Settings Capability-Based Visibility Filtering', () => {
     'settings-cache-location-select',
   ];
 
-  it('omits all nine unsupported disabled toggle switches in standard mode', async () => {
+  it('omits all eight unsupported disabled toggle switches in standard mode', async () => {
     mounted = await mountScreen(Settings);
 
     for (const toggleId of UNSUPPORTED_TOGGLE_IDS) {
       const toggleLabel = mounted.host.querySelector(`#${toggleId}-label`);
       expect(toggleLabel, `Expected ${toggleId} to be omitted in standard mode`).toBeNull();
     }
+
+    const rlvToggle = mounted.host
+      .querySelector('#rlv-label')
+      ?.closest('.settings-switch-row')
+      ?.querySelector('[role="switch"]') as HTMLElement | null;
+    expect(rlvToggle).not.toBeNull();
+    expect(rlvToggle?.getAttribute('aria-disabled')).not.toBe('true');
+    expect((rlvToggle as HTMLButtonElement)?.disabled).not.toBe(true);
+    expect(getFeatureCapability('rlv')).toBe(CAPABILITY_STATES.SUPPORTED);
+    expect(isFeatureVisible('rlv', false)).toBe(true);
   });
 
   it('omits all seven unsupported disabled select menus in standard mode', async () => {

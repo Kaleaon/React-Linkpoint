@@ -2,7 +2,7 @@ package app.linkpoint.core.model
 
 import java.util.UUID
 
-enum class ChatKind { LOCAL, IM, OBJECT_IM, SYSTEM }
+enum class ChatKind { LOCAL, IM, GROUP, OBJECT_IM, SYSTEM }
 
 /** One line of conversation. Everything here came from the grid or the resident; nothing is invented. */
 data class ChatEntry(

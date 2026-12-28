@@ -74,7 +74,9 @@ const bufferText = (buffer) =>
 
 /**
  * Requests the mute list and receives it. One request at a time. `onList({ state, mutes, legacy })` gets
- * `state: 'loaded'` with the entries, or `state: 'failed'` (nothing arrived in time, or the transfer was aborted).
+ * `state: 'loaded'` with the entries (or empty arrays when the simulator stays silent on an open circuit,
+ * which is how Second Life signals an account with no mute list), or `state: 'failed'` when the circuit
+ * is closed/replaced, the Xfer stalls, or the transfer is aborted.
  */
 class MuteListLoader {
   constructor(
@@ -116,9 +118,28 @@ class MuteListLoader {
     message.AgentData = { AgentID: this.agentId, SessionID: circuit.sessionID };
     message.MuteData = { MuteCRC: 0 };
     circuit.sendMessage(message, PacketFlags.Reliable);
-    this.timer = setTimeout(() => this.finish({ state: 'failed' }), this.timeoutMs);
+    this.timer = setTimeout(() => this.onTimeout(), this.timeoutMs);
     this.timer.unref?.();
     return true;
+  }
+
+  isCircuitOpen() {
+    const current = this.getCircuit?.();
+    if (!current || current !== this.circuit) return false;
+    if (current.closed === true || current.connected === false || current.open === false) {
+      return false;
+    }
+    return typeof current.sendMessage === 'function';
+  }
+
+  onTimeout() {
+    // If an Xfer already started and stalled, or the circuit is no longer open, report failure.
+    if (this.xfer || !this.isCircuitOpen()) {
+      this.finish({ state: 'failed' });
+      return;
+    }
+    // Second Life sends no reply to MuteListRequest when an account has zero mute entries.
+    this.finish({ state: 'loaded', mutes: [], legacy: [] });
   }
 
   cancel() {
