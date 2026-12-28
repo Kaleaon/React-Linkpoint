@@ -377,6 +377,7 @@ describe('lures', () => {
     expect(sendInstantMessage).toHaveBeenCalledWith(
       '22222222-2222-2222-2222-222222222222',
       'Teleport offer declined',
+      24,
     );
     expect(pending.size).toBe(0);
   });

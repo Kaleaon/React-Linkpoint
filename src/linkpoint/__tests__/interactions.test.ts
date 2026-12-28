@@ -283,7 +283,7 @@ describe('InteractionsManager', () => {
       to: 'agent-123',
       recipientId: 'agent-123',
       toAgentId: 'agent-123',
-      dialog: 10,
+      dialog: 6,
       id: 'req-789',
       message: 'Gift item',
     });
